@@ -52,6 +52,7 @@ const { ElectronChromeExtensions } = require('electron-chrome-extensions')
 const webStore = require('electron-chrome-web-store')
 const extensionStore = require('./extensions')
 const { createExtensionRequests } = require('./extension-requests')
+const { createUserScripts } = require('./extension-scripts')
 const extensionHost = require('./extension-host')
 
 // Keep in sync with .strip and .bar heights in index.html.
@@ -91,6 +92,8 @@ const PRELOAD = path.join(__dirname, 'preload.js')
 // What runs in web pages.
 const PAGE_PRELOAD = path.join(__dirname, 'page.js')
 const PASSKEYS_PRELOAD = path.join(__dirname, 'passkeys.js')
+// How wide an extension's side panel is, at most half the pages' width.
+const SIDE_PANEL_WIDTH = 360
 // The chrome.* APIs Lit answers itself, in extensions' pages and workers.
 const EXTENSION_APIS_PRELOAD = path.join(__dirname, 'extension-apis.js')
 // Keep in sync with .menu padding and .row height in suggestions.html.
@@ -649,7 +652,7 @@ function setUpExtensions(profile) {
   }
   const lastWindow = () => windowsOf(profile).filter((each) => !each.isPrivate).at(-1)
   const downloadsHere = () => downloadsOf(ses)
-  extensionHost.setUpHost({
+  profile.extensionHost = extensionHost.setUpHost({
     router,
     api: profile.extensions.api,
     ses,
@@ -713,8 +716,29 @@ function setUpExtensions(profile) {
         await fs.promises.rm(download.path, { force: true })
       },
       signIn: (url, finish, interactive) => extensionSignIn(profile, url, finish, interactive),
+      // Side panels: in the window named, else the tab's, else the one used last.
+      openSidePanel: (id, windowId, tabId) => panelWindow(windowId, tabId)?.openSidePanel(id),
+      closeSidePanel: (id, windowId, tabId) => {
+        for (const controls of windowsOf(profile)) {
+          if (Number.isInteger(windowId) || Number.isInteger(tabId) ? controls === panelWindow(windowId, tabId) : true) controls.closeSidePanel(id)
+        }
+      },
+      toggleSidePanel: (id, tabId) => panelWindow(undefined, tabId)?.toggleSidePanel(id),
+      sidePanelChanged: (id) => { for (const controls of windowsOf(profile)) controls.refreshSidePanel(id) },
     },
   })
+  // Their user scripts (chrome.userScripts, src/extension-scripts.js), in the profile's tabs.
+  profile.userScripts = createUserScripts({
+    ses,
+    router,
+    folder: profile.folder,
+    tabOf: (contents) => (windowsOf(profile).some((each) => !each.isPrivate && each.indexOfPage(contents) >= 0) ? {} : null),
+    tabDetails: async (extension, contents) => router.handlers.get('tabs.get').callback({ extension }, contents.id),
+  })
+  const panelWindow = (windowId, tabId) => windowsOf(profile).find((each) => !each.isPrivate && each.win.id === windowId)
+    || (Number.isInteger(tabId) && tabOf(tabId)?.controls)
+    || lastWindow()
+  ses.extensions.on('extension-unloaded', (_event, extension) => { for (const controls of windowsOf(profile)) controls.closeSidePanel(extension.id) })
   // Pages that fail to load (webNavigation.onErrorOccurred), which the
   // library never says.
   profile.extensions.ctx.store.on('tab-added', (page) => {
@@ -894,6 +918,13 @@ function extensionWindow(profile, { url } = {}) {
   return controls.win
 }
 
+// The new tab page an extension gives (chrome_url_overrides.newtab), the
+// one added last if more do; null if none.
+function extensionNewTab(profile) {
+  const extension = profile.session.extensions.getAllExtensions().filter((each) => typeof each.manifest.chrome_url_overrides?.newtab === 'string').at(-1)
+  return extension ? `chrome-extension://${extension.id}/${extension.manifest.chrome_url_overrides.newtab.replace(/^\//, '')}` : null
+}
+
 // The profile's extensions' keyboard shortcuts (chrome.commands), each
 // extension's [{ name, description, accelerator }]: what was chosen in
 // Settings (kept in extension-shortcuts.json), else what it suggests,
@@ -1026,6 +1057,7 @@ async function removeExtension(win, profile, id) {
   try {
     await webStore.uninstallExtension(id, { session: profile.session, extensionsPath: profile.extensionsPath })
     await profile.extensionRequests.forget(id)
+    await profile.userScripts.forget(id)
     return settingsState(profile)
   } catch {
     return settingsState(profile, 'Couldn’t remove the extension.')
@@ -2068,6 +2100,13 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (chosenSidebar() !== sentSidebar) { sentSidebar = chosenSidebar(); win.webContents.send('sidebar-width', sentSidebar) }
     const pageLeft = Math.round(sidebarShown * sidebarShowing(sentSidebar, width))
     area = { x: pageLeft + inset, y: pageTop, width: Math.max(width - pageLeft - 2 * inset, 0), height: Math.max(height - pageTop - inset, 0) }
+    // An extension's side panel takes the pages' right, up to half of it.
+    if (sidePanel) {
+      const panelWidth = Math.min(SIDE_PANEL_WIDTH, Math.round(area.width / 2))
+      area.width = Math.max(area.width - panelWidth - SPLIT_GAP, 0)
+      sidePanel.view.setBounds({ x: area.x + area.width + SPLIT_GAP, y: area.y, width: panelWidth, height: area.height })
+      sidePanel.view.setBorderRadius(framed ? PAGE_RADIUS : 0)
+    }
     below = { x: pageLeft, y: pageTop, width: Math.max(width - pageLeft, 0), height: Math.max(height - pageTop, 0) }
     const pair = paneTabs()
     const placed = pair && splitLayout(split, area, SPLIT_GAP, SPLIT_MIN)
@@ -2081,6 +2120,40 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (dropView?.getVisible()) dropView.setBounds(below)
     reveal()
     win.webContents.send('panes', pair && { ids: splitIds(split), rects: placed.panes.map(({ id, ...rect }) => rect), dividers: placed.dividers, gap: SPLIT_GAP })
+  }
+
+  // An extension's side panel (chrome.sidePanel), at the pages' right: {
+  // id, url, view }, or null. One at a time, for the tab on show: switching
+  // tabs shows what the extension set for that one (refreshSidePanel).
+  let sidePanel = null
+  function setSidePanel(id, url) {
+    if (sidePanel && (sidePanel.id !== id || sidePanel.url !== url)) {
+      const closed = sidePanel
+      sidePanel = null
+      win.contentView.removeChildView(closed.view)
+      closed.view.webContents.close()
+      profile.extensions.ctx.router.sendEvent(closed.id, 'sidePanel.onClosed', { windowId: win.id, path: closed.url.replace(/^chrome-extension:\/\/[^/]+\//, '') })
+    }
+    if (id && url && !sidePanel) {
+      const view = new WebContentsView({ webPreferences: { session: ses, sandbox: true, contextIsolation: true } })
+      // Its links open as tabs, as a popup's do.
+      view.webContents.setWindowOpenHandler(({ url: link }) => {
+        if (/^(https?|chrome-extension):/i.test(link)) addTab({ url: link })
+        return { action: 'deny' }
+      })
+      view.webContents.on('context-menu', (_event, params) => showPageMenu(view.webContents, params, false))
+      win.contentView.addChildView(view)
+      for (const overlay of Object.values(popups)) win.contentView.addChildView(overlay)
+      view.webContents.loadURL(url).catch(() => {})
+      sidePanel = { id, url, view }
+      profile.extensions.ctx.router.sendEvent(id, 'sidePanel.onOpened', { windowId: win.id, path: url.replace(/^chrome-extension:\/\/[^/]+\//, '') })
+    }
+    layout()
+  }
+  // The panel `id` shows for the tab on show, or null.
+  const panelUrl = (id) => profile.extensionHost.sidePanelUrl(id, active()?.page.id)
+  function refreshSidePanel(id = sidePanel?.id) {
+    if (sidePanel && sidePanel.id === id) setSidePanel(id, panelUrl(id))
   }
 
   // Starts the pages right of the sidebar (`beside`) or at the window's
@@ -2142,7 +2215,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     } else if (tab.error) {
       win.webContents.focus()
       win.webContents.send('focus-error')
-    } else if (tab.started) tab.page.focus()
+    } else if (tab.started && !isNewTabPage(tab.pageUrl() || tab.pendingUrl)) tab.page.focus()
+    // A new tab page waits for an address, as the search box does.
     else focusAddress()
   }
 
@@ -2160,6 +2234,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     activeId = id
     // A page stays full screen only while it is the one on show.
     for (const other of tabs) if (other !== tab) other.leaveFullScreen()
+    if (sidePanel && !isPrivate) refreshSidePanel()
     show(tab, focus)
     sync()
   }
@@ -2183,9 +2258,17 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     for (const tab of tabs) if (tab.maySleep(now, minutes, shown.includes(tab))) tab.sleep()
   }
 
+  // What a new tab opens: the New tabs open setting's address, else an
+  // extension's new tab page (not in a private window, where none run), else
+  // nothing, for the search box.
+  const newTabUrl = () => (profile.settings.newTabPage
+    ? toUrl(profile.settings.newTabPage, profile.settings.searchEngine)
+    : (!isPrivate && extensionNewTab(profile)) || undefined)
+  const isNewTabPage = (url) => Boolean(url) && !isPrivate && url === extensionNewTab(profile)
+
   // A new tab from ⌘T or the + button, filled as Settings says. ⌘T places it
   // as Settings says too; the + button (`atEnd`) always adds it last.
-  function newTab(url = profile.settings.newTabPage ? toUrl(profile.settings.newTabPage, profile.settings.searchEngine) : undefined, atEnd = false) {
+  function newTab(url = newTabUrl(), atEnd = false) {
     const current = active()
     addTab({
       url,
@@ -2800,7 +2883,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     const extension = !isPrivate && ses.extensions.getExtension(id)
     if (!extension) return
     const options = extensionStore.optionsUrl(extension)
-    popup(extensionMenu({ name: extensionStore.describe(extension).name, options: Boolean(options) }), (command) => {
+    const panel = profile.extensionHost.hasSidePanel(id) ? (controls.sidePanelOpen(id) ? 'close' : 'open') : null
+    popup(extensionMenu({ name: extensionStore.describe(extension).name, options: Boolean(options), sidePanel: panel }), (command) => {
+      if (command === 'sidePanel') return controls.toggleSidePanel(id)
       if (command === 'store') return newTab(`${extensionStore.STORE_URL}detail/${id}`)
       if (command === 'options' && options) return newTab(options)
       if (command === 'manage') return openPopup('settings', 'extensions')
@@ -3206,6 +3291,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     profile,
     isPrivate,
     permissionStore,
+    isNewTabPage,
     mediaPages,
     has: (tab) => !win.isDestroyed() && tabs.includes(tab),
     isActive: (tab) => tab.id === activeId,
@@ -3427,9 +3513,14 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     },
     // An extension's button, clicked by its shortcut or action.openPopup.
     clickExtension: (id) => win.webContents.send('extension-click', id),
+    openSidePanel: (id) => setSidePanel(id, panelUrl(id)),
+    closeSidePanel: (id) => { if (sidePanel?.id === id) setSidePanel(null) },
+    toggleSidePanel: (id) => setSidePanel(sidePanel?.id === id ? null : id, sidePanel?.id === id ? null : panelUrl(id)),
+    sidePanelOpen: (id) => sidePanel?.id === id,
+    refreshSidePanel,
     openForExtension({ url, active = true, index }) {
       if (active) closePopup()
-      return addTab({ url, background: !active, index: Number.isInteger(index) && index >= 0 && index <= tabs.length ? index : tabs.length }).page
+      return addTab({ url: url || newTabUrl(), background: !active, index: Number.isInteger(index) && index >= 0 && index <= tabs.length ? index : tabs.length }).page
     },
     activePage: () => active()?.page,
     // An extension was added, updated or removed: Settings lists them.
@@ -3592,6 +3683,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     clearTimeout(loginsHide)
     loginsView?.webContents.close()
     dropView?.webContents.close()
+    sidePanel?.view.webContents.close()
     if (isPrivate) {
       dropDownloads(ses)
       forgetSession(ses, open)

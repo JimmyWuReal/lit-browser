@@ -124,7 +124,11 @@ function mainWorld(key) {
     return kept
   }
 
+  // The library copies chrome.runtime, losing Chromium's lastError (a
+  // getter), so the first run keeps Chromium's for the second to read.
+  const NATIVE_RUNTIME = Symbol.for('lit.nativeRuntime')
   if (!Object.isFrozen(chrome)) {
+    Object.defineProperty(globalThis, NATIVE_RUNTIME, { value: chrome.runtime, configurable: true })
     // Before electron-chrome-extensions: whole APIs.
     const add = (name, api) => Object.defineProperty(chrome, name, { value: api, enumerable: true, configurable: true, writable: true })
     if (chrome.declarativeNetRequest) {
@@ -168,6 +172,19 @@ function mainWorld(key) {
       add('sessions', { ...api('sessions', ['getRecentlyClosed', 'getDevices', 'restore']), ...events('sessions', ['onChanged']), MAX_SESSION_RESULTS: 25 })
     }
     if (permissions.has('search') && !chrome.search) add('search', { query: call('search.query') })
+    if (permissions.has('userScripts') && !chrome.userScripts) {
+      add('userScripts', {
+        ...api('userScripts', ['register', 'update', 'unregister', 'getScripts', 'configureWorld', 'getWorldConfigurations', 'resetWorldConfiguration', 'execute']),
+        ExecutionWorld: { MAIN: 'MAIN', USER_SCRIPT: 'USER_SCRIPT' },
+      })
+    }
+    if (permissions.has('sidePanel') && !chrome.sidePanel) {
+      add('sidePanel', {
+        ...api('sidePanel', ['setOptions', 'getOptions', 'setPanelBehavior', 'getPanelBehavior', 'open', 'close', 'getLayout']),
+        ...events('sidePanel', ['onOpened', 'onClosed']),
+        Side: { LEFT: 'left', RIGHT: 'right' },
+      })
+    }
     // Lit has no tab groups: there are none to find, and none can be made.
     if (permissions.has('tabGroups') && !chrome.tabGroups) {
       const none = () => Promise.reject(new Error('Lit has no tab groups.'))
@@ -201,6 +218,18 @@ function mainWorld(key) {
   }
 
   // After electron-chrome-extensions: mending its APIs.
+  const nativeRuntime = globalThis[NATIVE_RUNTIME]
+  delete globalThis[NATIVE_RUNTIME]
+  if (nativeRuntime && chrome.runtime !== nativeRuntime) {
+    // Chromium's error for its own calls, else the one Lit set for its own.
+    let own
+    Object.defineProperty(chrome.runtime, 'lastError', {
+      get: () => own ?? nativeRuntime.lastError,
+      set: (value) => { own = value },
+      configurable: true,
+      enumerable: true,
+    })
+  }
   // Main redirects to files the extension lets pages load only by its id
   // for this run (see hostFor in src/extension-requests.js).
   if (chrome.runtime.dynamicId) bridge.invoke(id, 'lit.dynamicId', chrome.runtime.dynamicId).catch(() => {})
@@ -240,6 +269,82 @@ function mainWorld(key) {
     for (const name of ['download', 'search', 'pause', 'resume', 'cancel', 'erase', 'open', 'show', 'showDefaultFolder', 'removeFile', 'getFileIcon', 'setUiOptions', 'acceptDanger']) chrome.downloads[name] = call(`downloads.${name}`)
   }
   if (chrome.topSites) chrome.topSites.get = call('topSites.get')
+
+  // Messages from the extension's user scripts (see src/extension-scripts.js):
+  // a listener answers with sendResponse, or returns true (or a promise) to
+  // answer later; with none to answer, the script hears so.
+  if (permissions.has('userScripts')) {
+    const respond = (request, response, none) => bridge.invoke(id, 'userScripts.respond', request, response, none).catch(() => {})
+    const onMessage = new Event()
+    onMessage.dispatch = (request, message, sender) => {
+      let answered = false
+      let later = false
+      const sendResponse = (response) => {
+        if (answered) return
+        answered = true
+        respond(request, response)
+      }
+      for (const listener of [...onMessage.listeners]) {
+        try {
+          const result = listener(message, sender, sendResponse)
+          if (result === true) later = true
+          else if (result && typeof result.then === 'function') {
+            later = true
+            result.then(sendResponse, () => sendResponse())
+          }
+        } catch (error) {
+          console.error(error)
+        }
+      }
+      if (!answered && !later) {
+        answered = true
+        respond(request, undefined, true)
+      }
+    }
+    // Ports a script opened, by id.
+    const ports = new Map()
+    const onConnect = new Event()
+    onConnect.dispatch = (portId, name, sender) => {
+      const port = {
+        name,
+        sender,
+        onMessage: new Event(),
+        onDisconnect: new Event(),
+        postMessage: (message) => { bridge.invoke(id, 'userScripts.portMessage', portId, 'message', message).catch(() => {}) },
+        disconnect: () => {
+          if (!ports.delete(portId)) return
+          bridge.invoke(id, 'userScripts.portMessage', portId, 'disconnect').catch(() => {})
+        },
+      }
+      ports.set(portId, port)
+      for (const listener of [...onConnect.listeners]) {
+        try {
+          listener(port)
+        } catch (error) {
+          console.error(error)
+        }
+      }
+    }
+    const listenTo = (event, name) => {
+      const add = event.addListener.bind(event)
+      event.addListener = (listener) => {
+        add(listener)
+        bridge.listen(id, name, (...args) => event.dispatch(...args))
+      }
+    }
+    listenTo(onMessage, 'runtime.onUserScriptMessage')
+    listenTo(onConnect, 'runtime.onUserScriptConnect')
+    bridge.listen(id, 'lit.userScriptPort', (portId, kind, message) => {
+      const port = ports.get(portId)
+      if (!port) return
+      if (kind === 'disconnect') {
+        ports.delete(portId)
+        port.onDisconnect.dispatch(port)
+      } else port.onMessage.dispatch(message, port)
+    })
+    chrome.runtime.onUserScriptMessage = onMessage
+    chrome.runtime.onUserScriptConnect = onConnect
+  }
 
   // chrome.webRequest: each listener's filter goes to main, which sends a
   // request to the listeners whose filters it passes (by key).

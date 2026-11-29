@@ -243,11 +243,13 @@ function adsMenu({ ads, label }) {
 }
 
 // The menu for a right-click on an extension's toolbar button: its page in
-// the Chrome Web Store, its options (if it has them), Settings, and removing it.
-function extensionMenu({ name, options }) {
+// the Chrome Web Store, its side panel (`sidePanel` 'open' or 'close', or
+// null if it has none), its options (if it has them), Settings, and removing it.
+function extensionMenu({ name, options, sidePanel = null }) {
   return joinGroups([
     [{ label: name, command: 'store' }],
     [
+      ...(sidePanel ? [{ label: sidePanel === 'close' ? 'Close Side Panel' : 'Open Side Panel', command: 'sidePanel' }] : []),
       { label: 'Options', command: 'options', enabled: options },
       { label: 'Manage Extensions…', command: 'manage' },
     ],

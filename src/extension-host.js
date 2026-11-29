@@ -214,10 +214,16 @@ function setUpHost({ router, api, ses, lit }) {
   handle('browserAction.isEnabled', ({ extension }, tabId) => enabled(extension.id, tabId))
   handle('browserAction.setBadgeTextColor', ({ extension }, { tabId, color } = {}) => setAction(extension.id, tabId, { textColor: color }))
   handle('browserAction.getBadgeTextColor', ({ extension }, { tabId } = {}) => actionValue(extension.id, tabId, 'textColor', [255, 255, 255, 255]))
-  // A turned off button opens nothing.
+  // A turned off button opens nothing; one whose extension opens its side
+  // panel on a click (sidePanel.setPanelBehavior) opens or closes that.
   const activate = router.handlers.get('browserAction.activate')
   const activateClick = activate.callback
-  activate.callback = (event, details = {}) => (details.eventType === 'click' && !enabled(details.extensionId, details.tabId) ? undefined : activateClick(event, details))
+  activate.callback = (event, details = {}) => {
+    if (details.eventType !== 'click') return activateClick(event, details)
+    if (!enabled(details.extensionId, details.tabId)) return undefined
+    if (panels.get(details.extensionId)?.openOnClick) return lit.toggleSidePanel(details.extensionId, details.tabId)
+    return activateClick(event, details)
+  }
   // action.openPopup, and the _execute_action shortcut: the toolbar clicks the
   // button, so the popup hangs from it.
   handle('browserAction.openPopup', ({ extension }, options = {}) => lit.clickAction(extension.id, options?.windowId))
@@ -434,12 +440,66 @@ function setUpHost({ router, api, ses, lit }) {
   downloads('setUiOptions', () => undefined)
   downloads('acceptDanger', () => undefined)
 
+  // Side panels (chrome.sidePanel): each extension's options, for all tabs
+  // and per tab ({ path, enabled }), and whether a click on its button opens
+  // it. Main shows one panel at a time per window, at the pages' right (see
+  // setSidePanel there), for the tab on show.
+  const panels = new Map()
+  const panelOf = (extension) => {
+    if (!panels.has(extension.id)) {
+      const path = typeof extension.manifest.side_panel?.default_path === 'string' ? extension.manifest.side_panel.default_path : undefined
+      panels.set(extension.id, { path, enabled: true, tabs: new Map(), openOnClick: false })
+    }
+    return panels.get(extension.id)
+  }
+  const sidePanel = (name, callback) => handle(`sidePanel.${name}`, (event, ...args) => {
+    needs(event.extension, 'sidePanel')
+    return callback(event.extension, ...args)
+  })
+  const optionsFor = (panel, tabId) => ({ path: panel.path, enabled: panel.enabled, ...(Number.isInteger(tabId) && panel.tabs.get(tabId)) })
+  sidePanel('setOptions', (extension, { tabId, path, enabled } = {}) => {
+    const panel = panelOf(extension)
+    const target = Number.isInteger(tabId) ? panel.tabs.get(tabId) || {} : panel
+    if (typeof path === 'string') target.path = path
+    if (typeof enabled === 'boolean') target.enabled = enabled
+    if (Number.isInteger(tabId)) panel.tabs.set(tabId, target)
+    lit.sidePanelChanged(extension.id)
+  })
+  sidePanel('getOptions', (extension, { tabId } = {}) => optionsFor(panelOf(extension), tabId))
+  sidePanel('setPanelBehavior', (extension, { openPanelOnActionClick } = {}) => {
+    if (typeof openPanelOnActionClick === 'boolean') panelOf(extension).openOnClick = openPanelOnActionClick
+  })
+  sidePanel('getPanelBehavior', (extension) => ({ openPanelOnActionClick: panelOf(extension).openOnClick }))
+  sidePanel('getLayout', () => ({ side: 'right' }))
+  sidePanel('open', (extension, { windowId, tabId } = {}) => {
+    if (!sidePanelUrl(extension.id, Number.isInteger(tabId) ? tabId : lit.activeTab(windowId)?.page.id)) throw new Error('No active side panel for the tab.')
+    lit.openSidePanel(extension.id, windowId, tabId)
+  })
+  sidePanel('close', (extension, { windowId, tabId } = {}) => lit.closeSidePanel(extension.id, windowId, tabId))
+  // The page an extension's side panel shows for a tab, or null if none.
+  function sidePanelUrl(extensionId, tabId) {
+    const extension = ses.extensions.getExtension(extensionId)
+    if (!extension || !has(extension, 'sidePanel')) return null
+    const { path, enabled: on } = optionsFor(panelOf(extension), tabId)
+    return on && typeof path === 'string' && path ? `chrome-extension://${extension.id}/${path.replace(/^\//, '')}` : null
+  }
+  ses.extensions.on('extension-unloaded', (_event, extension) => panels.delete(extension.id))
+
   // identity: a sign-in in a window of its own, which ends at the
   // extension's own address (https://<id>.chromiumapp.org/).
   handle('identity.launchWebAuthFlow', ({ extension }, { url, interactive } = {}) => {
     if (typeof url !== 'string' || !/^https?:/i.test(url)) throw new Error('Invalid URL.')
     return lit.signIn(url, `https://${extension.id}.chromiumapp.org/`, interactive !== false)
   })
+
+  return {
+    sidePanelUrl,
+    // Whether an extension has a side panel to open from its button's menu.
+    hasSidePanel: (extensionId) => {
+      const extension = ses.extensions.getExtension(extensionId)
+      return Boolean(extension && has(extension, 'sidePanel') && (panels.has(extensionId) || extension.manifest.side_panel?.default_path))
+    },
+  }
 }
 
 // Bookmark events to send for a change of the profile's list, by name.

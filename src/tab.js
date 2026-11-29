@@ -1066,7 +1066,9 @@ class Tab {
 
   // What the toolbar draws for the tab (see onTabs in src/preload.js).
   forToolbar() {
-    const { host, id, title, url, favicon, loading, started, find, zoom: factor, pdf: isPdf, page, signIns, error, asleep } = this
+    const { host, id, title, favicon, loading, started, find, zoom: factor, pdf: isPdf, page, signIns, error, asleep } = this
+    // An extension's new tab page shows no address, as the search box doesn't.
+    const url = host.isNewTabPage?.(this.url) ? '' : this.url
     const { settings } = host.profile
     // The page asking to sign in, which hides the tab's.
     const asking = this.signInPage()

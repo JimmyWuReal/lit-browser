@@ -192,4 +192,7 @@ test('an extension\'s button menu goes to its store page, options, Settings, or 
   assert.deepEqual(commands(items), ['store', 'options', 'manage', 'remove'])
   assert.equal(items[2].enabled, false)
   assert.equal(extensionMenu({ name: 'x', options: true })[2].enabled, true)
+  // One with a side panel opens or closes it.
+  assert.deepEqual(commands(extensionMenu({ name: 'x', options: true, sidePanel: 'open' })), ['store', 'sidePanel', 'options', 'manage', 'remove'])
+  assert.equal(extensionMenu({ name: 'x', options: true, sidePanel: 'close' })[2].label, 'Close Side Panel')
 })
