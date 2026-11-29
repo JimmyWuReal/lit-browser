@@ -1032,6 +1032,10 @@ function extensionSignIn(profile, url, finish, interactive) {
     win.webContents.on('did-navigate', (_event, next) => check(null, next))
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.on('closed', () => end(new Error('The user did not approve access.')))
+    // A page that can't load ends it (one Lit stops at the callback aborts, which doesn't).
+    win.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+      if (isMainFrame && code !== -3) end(new Error(`The sign-in page couldn’t load (${description}).`))
+    })
     if (interactive) win.once('ready-to-show', () => win.show())
     else setTimeout(() => end(new Error('User interaction required.')), 10_000)
     win.loadURL(url).catch(() => {})
@@ -1442,7 +1446,8 @@ const askWhereToSave = (ses, profile) => profile.settings.downloadLocation !== '
 function trackDownload(item, ses, profile, contents) {
   let file = null
   // One an extension started (chrome.downloads.download) goes where it said.
-  const asked = takeExtensionDownload(ses, item.getURL(), contents)
+  // Matched by the address asked for, before any redirect.
+  const asked = takeExtensionDownload(ses, item.getURLChain()[0] || item.getURL(), contents)
   const parts = asked?.options.filename ? asked.options.filename.split(/[\\/]+/).filter(Boolean) : []
   const named = parts.length ? parts : null
   const ask = asked

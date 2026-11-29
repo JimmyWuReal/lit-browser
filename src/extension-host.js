@@ -7,6 +7,7 @@
 // are src/extension-requests.js's.
 const shortcuts = require('./shortcuts')
 const bookmarkStore = require('./bookmarks')
+const { matches } = require('./extensions')
 
 // Keyboard shortcuts (chrome.commands). A manifest's suggested key, in
 // Chrome's words ("Ctrl+Shift+Y", "Command+Shift+X", "MacCtrl+Comma"), as a
@@ -451,8 +452,25 @@ function setUpHost({ router, api, ses, lit }) {
     needs(event.extension, 'sessions')
     return callback(...args)
   })
-  sessions('getRecentlyClosed', ({ maxResults = 25 } = {}) => lit.recentlyClosed().slice(0, maxResults))
-  sessions('restore', (sessionId) => lit.restoreClosed(sessionId))
+  // Their tabs show an address and title only to an extension that may
+  // see them: with the tabs permission, or the site.
+  const shownSession = (extension, session) => {
+    const rights = lit.rights(extension)
+    const shownTab = (tab) => {
+      if (rights.permissions.includes('tabs') || rights.origins.some((pattern) => matches(pattern, tab.url))) return tab
+      const { url, title, favIconUrl, ...rest } = tab
+      return rest
+    }
+    return session.tab ? { ...session, tab: shownTab(session.tab) } : { ...session, window: { ...session.window, tabs: session.window.tabs.map(shownTab) } }
+  }
+  handle('sessions.getRecentlyClosed', ({ extension }, { maxResults = 25 } = {}) => {
+    needs(extension, 'sessions')
+    return lit.recentlyClosed().slice(0, maxResults).map((session) => shownSession(extension, session))
+  })
+  handle('sessions.restore', ({ extension }, sessionId) => {
+    needs(extension, 'sessions')
+    return shownSession(extension, lit.restoreClosed(sessionId))
+  })
   sessions('getDevices', () => [])
 
   // search.query, with the profile's search engine.
