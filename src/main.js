@@ -1452,7 +1452,7 @@ function trackDownload(item, ses, profile, contents) {
     const folder = named ? path.join(app.getPath('downloads'), ...named.slice(0, -1)) : app.getPath('downloads')
     const name = named ? named.at(-1) : item.getFilename()
     const overwrite = asked?.options.conflictAction === 'overwrite'
-    try {
+    if (asked) try {
       // A link in Downloads can't take an extension's file elsewhere: what
       // of its folder is there already is checked before anything is made,
       // and the folder again after. Nor can overwriting follow one.
