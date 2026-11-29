@@ -610,6 +610,11 @@ function setUpExtensions(profile) {
       }
       return -1
     },
+    isActive: (tabId) => {
+      const page = webContents.fromId(tabId)
+      const controls = page && windowsOf(profile).find((each) => each.indexOfPage(page) >= 0)
+      return controls ? controls.activePage() === page : undefined
+    },
   })
   guardUpdates(profile)
   // After the library's own preload, which the constructor registered.

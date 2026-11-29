@@ -89,9 +89,14 @@ function fakeRouter() {
   const extensions = {
     none: { id: 'none', manifest: {} },
     tabs: { id: 'tabs', manifest: { permissions: ['tabs'] } },
-    site: { id: 'site', manifest: { permissions: ['cookies', 'webNavigation'], host_permissions: ['https://*.a.com/*'] } },
+    site: { id: 'site', manifest: { permissions: ['cookies', 'webNavigation'], host_permissions: ['https://*.a.com/*'], optional_host_permissions: ['https://c.com/*'] } },
+    sub: { id: 'sub', manifest: { permissions: ['cookies'], host_permissions: ['https://mail.a.com/*'] } },
   }
-  handle('permissions.getAll', ({ extension }) => ({ permissions: extension.manifest.permissions || [], origins: extension.manifest.host_permissions || [] }))
+  // What each was granted, as the library keeps it, changed in place.
+  const granted = new Map(Object.values(extensions).map(({ id, manifest }) => [id, { permissions: [...(manifest.permissions || [])], origins: [...(manifest.host_permissions || [])] }]))
+  handle('permissions.getAll', ({ extension }) => granted.get(extension.id))
+  handle('permissions.request', ({ extension }, asked) => { granted.get(extension.id).origins.push(...(asked.origins || [])); return true })
+  handle('permissions.remove', () => true)
   for (const name of ['cookies.get', 'cookies.set', 'cookies.remove']) handle(name, (_event, details) => ({ name, details }))
   handle('cookies.getAll', () => cookies)
   handle('tabs.get', (_event, id) => tabs.find((tab) => tab.id === id))
@@ -106,7 +111,7 @@ function fakeRouter() {
     listeners: new Map([['tabs.onUpdated', [{ extensionId: 'none' }, { extensionId: 'tabs' }]], ['cookies.onChanged', [{ extensionId: 'none' }, { extensionId: 'site' }]]]),
     sendEvent: (target, name, ...args) => sent.push({ target, name, args }),
   }
-  guard(router, { extensionOf: (id) => extensions[id], indexOf: (id) => (id === 2 ? 1 : -1) })
+  guard(router, { extensionOf: (id) => extensions[id], indexOf: (id) => (id === 2 ? 1 : -1), isActive: (id) => id === 2 })
   const call = (who, name, ...args) => Promise.resolve().then(() => handlers.get(name).callback({ extension: extensions[who] }, ...args))
   return { router, sent, call }
 }
@@ -118,11 +123,30 @@ test('guard lets only extensions with the cookies permission and the site reach 
   await assert.rejects(call('site', 'cookies.set', { url: 'https://b.com/' }), /permission/)
   assert.equal((await call('site', 'cookies.remove', { url: 'https://www.a.com/' })).name, 'cookies.remove')
   assert.deepEqual((await call('site', 'cookies.getAll', {})).map((cookie) => cookie.name), ['a'])
+  // A cookie for the whole domain needs the whole domain.
+  await assert.rejects(call('sub', 'cookies.set', { url: 'https://mail.a.com/', domain: '.a.com' }), /permission/)
+  assert.equal((await call('site', 'cookies.set', { url: 'https://mail.a.com/', domain: '.a.com' })).name, 'cookies.set')
+})
+
+test('guard grants only declared optional sites, and takes back the ones given up', async () => {
+  const { call } = fakeRouter()
+  await assert.rejects(call('site', 'permissions.request', { origins: ['https://evil.com/*'] }), /undeclared/)
+  await call('site', 'permissions.request', { origins: ['https://c.com/*'] })
+  assert.ok((await call('site', 'cookies.get', { url: 'https://c.com/' })))
+  await assert.rejects(call('site', 'permissions.remove', { permissions: ['cookies'] }), /Required/)
+  assert.equal(await call('site', 'permissions.remove', { origins: ['https://c.com/*'] }), true)
+  await assert.rejects(call('site', 'cookies.get', { url: 'https://c.com/' }), /permission/)
+})
+
+test('guard answers which tabs are active by each window, not the library\'s one active tab', async () => {
+  const { call } = fakeRouter()
+  assert.deepEqual((await call('tabs', 'tabs.query', { active: true })).map((tab) => tab.id), [2])
+  assert.deepEqual((await call('tabs', 'tabs.query', { active: false })).map((tab) => tab.id), [1])
 })
 
 test('guard hides tabs\' addresses and titles from extensions without tabs or the site, and gives their place', async () => {
   const { call } = fakeRouter()
-  assert.deepEqual(await call('none', 'tabs.get', 2), { id: 2, windowId: 1, index: 1 })
+  assert.deepEqual(await call('none', 'tabs.get', 2), { id: 2, windowId: 1, index: 1, active: true })
   assert.equal((await call('tabs', 'tabs.get', 2)).url, 'https://b.com/')
   const seen = await call('site', 'tabs.query', {})
   assert.deepEqual(seen.map((tab) => tab.title), ['A', undefined])
@@ -167,7 +191,7 @@ test('addedWarnings asks about a site none before reached, even when the wording
 test('guard counts an https grant for cookies that aren\'t Secure, and an activeTab click shows the tab', () => {
   const sent = []
   const handlers = new Map()
-  for (const name of ['permissions.getAll', 'cookies.get', 'cookies.set', 'cookies.remove', 'cookies.getAll', 'tabs.get', 'tabs.insertCSS', 'tabs.getCurrent', 'tabs.create', 'tabs.update', 'tabs.query', 'tabs.getAllInWindow',
+  for (const name of ['permissions.getAll', 'permissions.request', 'permissions.remove', 'cookies.get', 'cookies.set', 'cookies.remove', 'cookies.getAll', 'tabs.get', 'tabs.insertCSS', 'tabs.getCurrent', 'tabs.create', 'tabs.update', 'tabs.query', 'tabs.getAllInWindow',
     'windows.get', 'windows.getCurrent', 'windows.getLastFocused', 'windows.create', 'windows.update', 'windows.getAll', 'webNavigation.getFrame', 'webNavigation.getAllFrames']) handlers.set(name, { callback: () => undefined })
   const extensions = {
     https: { id: 'https', manifest: { permissions: ['cookies'], host_permissions: ['https://a.com/*'] } },

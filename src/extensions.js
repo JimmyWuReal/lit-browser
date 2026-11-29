@@ -189,10 +189,12 @@ function reachesCookie(granted, { domain = '', path, secure } = {}) {
 // ExtensionRouter: `handlers` by API name, each { callback(event, ...args) }
 // with event.extension; `listeners` by event name; `sendEvent`). Tabs it
 // describes get their place among their window's tabs from `indexOf(tabId)`
-// (-1 if not known), as the library's go stale as tabs move.
-// `extensionOf(id)` is the loaded extension. Throws if the library no longer
+// (-1 if not known), as the library's go stale as tabs move, and whether
+// they are active from `isActive(tabId)` (undefined if not known), as the
+// library keeps one active tab across all windows. `extensionOf(id)` is
+// the loaded extension. Throws if the library no longer
 // has a handler it guards, so an update to it can't drop a check unseen.
-function guard(router, { extensionOf, indexOf }) {
+function guard(router, { extensionOf, indexOf, isActive = () => undefined }) {
   const permissionsOf = router.handlers.get('permissions.getAll')?.callback
   const granted = (extension) => {
     const own = extension && permissionsOf?.({ extension })
@@ -206,6 +208,8 @@ function guard(router, { extensionOf, indexOf }) {
     const shown = { ...tab }
     const index = indexOf(tab.id)
     if (index >= 0) shown.index = index
+    const active = isActive(tab.id)
+    if (typeof active === 'boolean') shown.active = active
     if (!sees(rights, tab.url)) for (const key of TAB_PRIVATE) delete shown[key]
     return shown
   }
@@ -224,7 +228,12 @@ function guard(router, { extensionOf, indexOf }) {
   }
 
   for (const name of ['cookies.get', 'cookies.set', 'cookies.remove']) {
-    wrap(name, (rights, run, [details]) => (rights.permissions.includes('cookies') && reaches(rights, details?.url) ? run(details) : refuse(name)))
+    wrap(name, (rights, run, [details]) => {
+      if (!rights.permissions.includes('cookies') || !reaches(rights, details?.url)) refuse(name)
+      // A cookie set for a domain reaches all of it, so the extension must too.
+      if (name === 'cookies.set' && details.domain && !reachesCookie(rights, { domain: details.domain, path: details.path, secure: details.secure })) refuse(name)
+      return run(details)
+    })
   }
   wrap('cookies.getAll', async (rights, run, [details]) => {
     if (!rights.permissions.includes('cookies')) refuse('cookies.getAll')
@@ -239,12 +248,15 @@ function guard(router, { extensionOf, indexOf }) {
   }
   for (const name of ['tabs.query', 'tabs.getAllInWindow']) {
     wrap(name, async (rights, run, args) => {
-      let tabs = await run(...args)
+      const { active, ...rest } = (name === 'tabs.query' && args[0]) || {}
+      let tabs = await (name === 'tabs.query' ? run(rest) : run(...args))
       if (!Array.isArray(tabs)) return tabs
       // Asking by address or title tells what a tab shows, so only those it may see answer.
       const asked = name === 'tabs.query' ? args[0] || {} : {}
       if (asked.url !== undefined || asked.title !== undefined) tabs = tabs.filter((tab) => sees(rights, tab.url))
-      return tabs.map((tab) => shownTab(rights, tab)).sort((a, b) => a.windowId - b.windowId || a.index - b.index)
+      tabs = tabs.map((tab) => shownTab(rights, tab)).sort((a, b) => a.windowId - b.windowId || a.index - b.index)
+      // Asked by whether they are active, by what is now (see isActive).
+      return asked.active === undefined ? tabs : tabs.filter((tab) => tab.active === asked.active)
     })
   }
   for (const name of ['windows.get', 'windows.getCurrent', 'windows.getLastFocused', 'windows.create', 'windows.update']) {
@@ -253,6 +265,28 @@ function guard(router, { extensionOf, indexOf }) {
   wrap('windows.getAll', async (rights, run, args) => {
     const windows = await run(...args)
     return Array.isArray(windows) ? windows.map((win) => shownWindow(rights, win)) : windows
+  })
+  // The library adds any site asked for, and never takes one away.
+  const ownPermissions = (extension) => (extension && permissionsOf?.({ extension })) || null
+  wrap('permissions.request', (rights, run, [asked = {}], event) => {
+    const manifest = event.extension?.manifest || {}
+    const declared = [...(manifest.host_permissions || []), ...(manifest.optional_host_permissions || [])]
+    if ((asked.origins || []).some((origin) => !declared.some((pattern) => covers(pattern, origin)))) {
+      throw new Error('Permissions request includes an undeclared site.')
+    }
+    return run(asked)
+  })
+  wrap('permissions.remove', (rights, run, [asked = {}], event) => {
+    const manifest = event.extension?.manifest || {}
+    const required = new Set([...(manifest.permissions || []), ...(manifest.host_permissions || [])])
+    const names = [...(asked.permissions || []), ...(asked.origins || [])]
+    if (names.some((name) => required.has(name))) throw new Error('Required permissions can’t be removed.')
+    const own = ownPermissions(event.extension)
+    if (own) {
+      own.permissions = own.permissions.filter((name) => !names.includes(name))
+      own.origins = own.origins.filter((name) => !names.includes(name))
+    }
+    return true
   })
   for (const name of ['webNavigation.getFrame', 'webNavigation.getAllFrames']) {
     wrap(name, (rights, run, args) => (rights.permissions.includes('webNavigation') ? run(...args) : refuse(name)))
