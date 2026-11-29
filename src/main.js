@@ -600,28 +600,23 @@ function setUpExtensions(profile) {
   // Chrome's permission checks, which the library leaves out: cookies, tabs'
   // addresses and titles, navigations (see guard in src/extensions.js). Its
   // router is private, so the library's version is pinned in package.json.
+  // A tab id an extension gives, as the profile's tab: its page and window,
+  // or null. Ids are Electron's, across sessions, so a private window's
+  // pages (in sessions of their own) never answer.
+  const tabOf = (tabId) => {
+    const page = Number.isInteger(tabId) ? webContents.fromId(tabId) : null
+    if (!page || page.isDestroyed() || page.session !== ses) return null
+    const controls = windowsOf(profile).find((each) => !each.isPrivate && each.indexOfPage(page) >= 0)
+    return controls ? { page, controls } : null
+  }
   extensionStore.guard(profile.extensions.ctx.router, {
     extensionOf: (id) => ses.extensions.getExtension(id),
-    indexOf: (tabId) => {
-      const page = webContents.fromId(tabId)
-      for (const controls of windowsOf(profile)) {
-        const index = page ? controls.indexOfPage(page) : -1
-        if (index >= 0) return index
-      }
-      return -1
-    },
-    urlOf: (tabId) => webContents.fromId(tabId)?.getURL(),
-    closeTab(tabId) {
-      const page = webContents.fromId(tabId)
-      if (page) for (const controls of windowsOf(profile)) controls.closePage(page)
-    },
+    indexOf: (tabId) => { const tab = tabOf(tabId); return tab ? tab.controls.indexOfPage(tab.page) : -1 },
+    urlOf: (tabId) => tabOf(tabId)?.page.getURL(),
+    closeTab: (tabId) => { const tab = tabOf(tabId); if (tab) tab.controls.closePage(tab.page) },
     // The profile's window used last, for chrome.tabs.query's currentWindow.
     currentWindowId: () => windowsOf(profile).filter((each) => !each.isPrivate).at(-1)?.win.id,
-    isActive: (tabId) => {
-      const page = webContents.fromId(tabId)
-      const controls = page && windowsOf(profile).find((each) => each.indexOfPage(page) >= 0)
-      return controls ? controls.activePage() === page : undefined
-    },
+    isActive: (tabId) => { const tab = tabOf(tabId); return tab ? tab.controls.activePage() === tab.page : undefined },
   })
   guardUpdates(profile)
   // After the library's own preload, which the constructor registered.

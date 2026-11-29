@@ -252,11 +252,14 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
   }
 
   for (const name of ['cookies.get', 'cookies.set', 'cookies.remove']) {
-    wrap(name, (rights, run, [details]) => {
+    wrap(name, async (rights, run, [details]) => {
       if (!rights.permissions.includes('cookies') || !reaches(rights, details?.url)) refuse(name)
       // A cookie set for a domain reaches all of it, so the extension must too.
       if (name === 'cookies.set' && details.domain && !reachesCookie(rights, { domain: details.domain, path: details.path, secure: details.secure })) refuse(name)
-      return run(details)
+      const result = await run(details)
+      // The library answers set with the first cookie of that name the page
+      // gets, which may be another, its whole domain's.
+      return name === 'cookies.set' && result && !reachesCookie(rights, result) ? null : result
     })
   }
   // Removing takes every cookie of that name the page gets, some maybe its

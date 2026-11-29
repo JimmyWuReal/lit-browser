@@ -97,7 +97,10 @@ function fakeRouter() {
   handle('permissions.getAll', ({ extension }) => granted.get(extension.id))
   handle('permissions.request', ({ extension }, asked) => { granted.get(extension.id).origins.push(...(asked.origins || [])); return true })
   handle('permissions.remove', () => true)
-  for (const name of ['cookies.set', 'cookies.remove']) handle(name, (_event, details) => ({ name, details }))
+  handle('cookies.remove', (_event, details) => ({ name: 'cookies.remove', details }))
+  // Set answers with the first cookie of that name the page gets: for
+  // 'shared', the whole domain's.
+  handle('cookies.set', (_event, details) => (details.name === 'shared' ? { name: 'shared', domain: '.a.com', path: '/', secure: true } : { name: 'cookies.set', domain: details.domain || new URL(details.url).hostname, path: '/', secure: true }))
   handle('cookies.get', (_event, { name }) => ({ name, domain: '.a.com', path: '/', secure: true }))
   handle('cookies.getAll', (_event, { name } = {}) => cookies.filter((cookie) => name === undefined || cookie.name === name))
   handle('tabs.get', (_event, id) => tabs.find((tab) => tab.id === id))
@@ -135,6 +138,8 @@ test('guard lets only extensions with the cookies permission and the site reach 
   await assert.rejects(call('tabs', 'cookies.getAll', {}), /permission/)
   await assert.rejects(call('site', 'cookies.set', { url: 'https://b.com/' }), /permission/)
   assert.equal((await call('site', 'cookies.remove', { url: 'https://www.a.com/', name: 'a' })).name, 'cookies.remove')
+  // Nor does setting one answer with another the extension can't reach.
+  assert.equal(await call('sub', 'cookies.set', { url: 'https://mail.a.com/', name: 'shared' }), null)
   // Removing a cookie of the whole domain needs the whole domain.
   await assert.rejects(call('sub', 'cookies.remove', { url: 'https://mail.a.com/', name: 'a' }), /permission/)
   assert.deepEqual((await call('site', 'cookies.getAll', {})).map((cookie) => cookie.name), ['a'])
