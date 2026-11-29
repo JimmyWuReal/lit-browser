@@ -3497,7 +3497,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (item) openBookmarks({ kind: 'form', tile: true, at, id, folder: false, heading: 'Edit shortcut', values: { title: item.title, url: item.url } })
   }
 
-  // One site gets one shortcut.
+  // One address gets one shortcut; a site can have several, one per page
+  // (github.com/me, github.com/work).
   function saveTile(view, values) {
     const title = String(values?.title ?? '').trim().slice(0, 1024)
     const url = bookmarkStore.address(values?.url)
