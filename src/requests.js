@@ -6,7 +6,8 @@
 // Handlers of the three events that can change a request answer as
 // Electron's callbacks take it, or nothing (maybe through a promise):
 // - onBeforeRequest: { cancel } or { redirectURL }; the first to answer
-//   one decides, and the rest aren't asked.
+//   one decides, and the rest aren't asked, but those set `always` hear of
+//   it (with `decided`), as extensions' listeners must.
 // - onBeforeSendHeaders: { requestHeaders } or { cancel }; each sees the
 //   headers the ones before it left.
 // - onHeadersReceived: { responseHeaders, statusLine } or { cancel }, the
@@ -37,12 +38,19 @@ function createHub(webRequest) {
   }
   const listeners = {
     onBeforeRequest: async (details, callback) => {
-      for (const { handler } of handlers.get('onBeforeRequest') || []) {
+      let decided = null
+      for (const { handler, always } of handlers.get('onBeforeRequest') || []) {
+        // Once one decides, only those that hear of every request are told,
+        // with `decided` set, and their answers don't count.
+        if (decided) {
+          if (always) run(handler, { ...details, decided: true })
+          continue
+        }
         const answer = await run(handler, details)
-        if (answer?.cancel) return callback({ cancel: true })
-        if (answer?.redirectURL) return callback({ redirectURL: answer.redirectURL })
+        if (answer?.cancel) decided = { cancel: true }
+        else if (answer?.redirectURL) decided = { redirectURL: answer.redirectURL }
       }
-      callback({})
+      callback(decided || {})
     },
     onBeforeSendHeaders: async (details, callback) => {
       let requestHeaders = details.requestHeaders
@@ -85,11 +93,12 @@ function createHub(webRequest) {
 
   return {
     // Sets the handler named `name` for `event`, in place of the one before
-    // of that name; null takes it away. Lower `order`s run first.
-    set(name, event, handler, { order = 0 } = {}) {
+    // of that name; null takes it away. Lower `order`s run first. One that
+    // is `always` told of a request hears of it even after another decided.
+    set(name, event, handler, { order = 0, always = false } = {}) {
       if (!listeners[event]) throw new Error(`No request event ${event}.`)
       const list = (handlers.get(event) || []).filter((each) => each.name !== name)
-      if (handler) list.push({ name, handler, order })
+      if (handler) list.push({ name, handler, order, always })
       list.sort((a, b) => a.order - b.order)
       if (list.length) handlers.set(event, list)
       else handlers.delete(event)

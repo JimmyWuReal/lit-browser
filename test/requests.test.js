@@ -59,3 +59,14 @@ test('a handler that throws is skipped, and clear takes every one away', async (
   assert.equal(ses.listeners.onBeforeRequest, null)
   assert.equal(ses.listeners.onCompleted, null)
 })
+
+test('a handler told of every request still hears of one another decided', async () => {
+  const ses = fakeSession()
+  const hub = requests(ses)
+  const heard = []
+  hub.set('lit', 'onBeforeRequest', () => ({ cancel: true }))
+  hub.set('extensions', 'onBeforeRequest', (details) => { heard.push(details.decided === true); return { redirectURL: 'https://x.example/' } }, { order: 1, always: true })
+  hub.set('later', 'onBeforeRequest', () => { heard.push('later') }, { order: 2 })
+  assert.deepEqual(await call(ses.listeners.onBeforeRequest, { url: 'https://a.example/' }), { cancel: true })
+  assert.deepEqual(heard, [true])
+})

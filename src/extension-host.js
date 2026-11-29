@@ -219,6 +219,20 @@ function checkSenders(router) {
 // main lends (see setUpExtensions there).
 function setUpHost({ router, api, ses, lit }) {
   checkSenders(router)
+  // A page's event listeners go when another page loads in its place, which
+  // the library only does when it closes: the next page, maybe another
+  // extension's, would hear the first one's events.
+  const addListener = router.addListener.bind(router)
+  const watched = new WeakSet()
+  router.addListener = (listener, ...rest) => {
+    addListener(listener, ...rest)
+    const host = listener.type === 'frame' ? listener.host : null
+    if (!host || watched.has(host)) return
+    watched.add(host)
+    host.on('did-start-navigation', (navigation) => {
+      if (navigation.isMainFrame && !navigation.isSameDocument) router.filterListeners((each) => each.type !== 'frame' || each.host !== host)
+    })
+  }
   const { browserAction, contextMenus } = api
   const handle = (name, callback, opts) => router.handle(name, callback, opts)
   // What the extension was granted: what it asked for when added, and the

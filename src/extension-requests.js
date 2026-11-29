@@ -434,6 +434,7 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
   // chrome.webRequest: each extension's listeners, by a key the extension
   // gives each one ({ extensionId, event, key, filter, spec, target }).
   const listeners = new Map()
+  const watchedTargets = new WeakSet()
   const targetKey = (event) => (event.type === 'frame' ? `frame:${event.sender.id}` : 'worker')
   router.handle('webRequest.addListener', (event, name, key, filter, spec) => {
     const extension = event.extension
@@ -444,7 +445,16 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     if (!listeners.has(id)) {
       const target = event.type === 'frame' ? event.sender : null
       listeners.set(id, { extensionId: extension.id, event: name, key, filter, spec: Array.isArray(spec) ? spec : [], target })
-      target?.once('destroyed', () => { listeners.delete(id); sync() })
+      if (target && !watchedTargets.has(target)) {
+        // A page's listeners go with it: when it closes, or another page loads in its place.
+        watchedTargets.add(target)
+        const drop = () => {
+          for (const [each, listener] of listeners) if (listener.target === target) listeners.delete(each)
+          sync()
+        }
+        target.once('destroyed', drop)
+        target.on('did-start-navigation', (navigation) => { if (navigation.isMainFrame && !navigation.isSameDocument) drop() })
+      }
     }
     sync()
   })
@@ -504,15 +514,15 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
       // only the headers its own options show.
       const where = listener.target || listener.extensionId
       const spec = [...new Set(listener.spec)].sort()
-      const group = `${typeof where === 'string' ? where : `frame:${where.id}`}|${spec.join(',')}`
-      if (!byTarget.has(group)) byTarget.set(group, { where, keys: [], spec })
+      const group = `${typeof where === 'string' ? where : `frame:${where.id}`}|${listener.extensionId}|${spec.join(',')}`
+      if (!byTarget.has(group)) byTarget.set(group, { where, keys: [], spec, extensionId: listener.extensionId })
       byTarget.get(group).keys.push(listener.key)
     }
-    for (const { where, keys, spec } of byTarget.values()) {
+    for (const { where, keys, spec, extensionId } of byTarget.values()) {
       const sent = chromeDetails(name, details, request, spec)
       if (typeof where === 'string') {
         ses.serviceWorkers.startWorkerForScope(`chrome-extension://${where}/`).then((worker) => worker.send('lit-webRequest', name, keys, sent), () => {})
-      } else if (!where.isDestroyed()) where.send('lit-webRequest', name, keys, sent)
+      } else if (!where.isDestroyed() && originOf(where.getURL()) === `chrome-extension://${extensionId}`) where.send('lit-webRequest', name, keys, sent)
     }
   }
 
@@ -522,8 +532,10 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
   function sync() {
     const any = loaded.size > 0
     const heard = new Set([...listeners.values()].map((listener) => listener.event))
-    const set = (event, handler, on) => hub.set('extensions', event, on ? handler : null, { order: 10 })
+    const set = (event, handler, on) => hub.set('extensions', event, on ? handler : null, { order: 10, always: true })
     set('onBeforeRequest', async (details) => {
+      // Lit's own blocking decided it already: extensions only hear of it.
+      if (details.decided) return tell('onBeforeRequest', details)
       const answer = await beforeRequest(details)
       // Listeners hear of it even when a rule blocks or redirects it.
       tell('onBeforeRequest', details)
