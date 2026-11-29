@@ -1628,12 +1628,13 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     for (const tab of tabs) if (tab.maySleep(now, minutes, shown.includes(tab))) tab.sleep()
   }
 
-  // A new tab from ⌘T or the + button, placed and filled as Settings says.
-  function newTab(url = profile.settings.newTabPage ? toUrl(profile.settings.newTabPage, profile.settings.searchEngine) : undefined) {
+  // A new tab from ⌘T or the + button, filled as Settings says. ⌘T places it
+  // as Settings says too; the + button (`atEnd`) always adds it last.
+  function newTab(url = profile.settings.newTabPage ? toUrl(profile.settings.newTabPage, profile.settings.searchEngine) : undefined, atEnd = false) {
     const current = active()
     addTab({
       url,
-      index: profile.settings.newTabPosition === 'next' && current ? tabs.indexOf(current) + 1 : tabs.length,
+      index: !atEnd && profile.settings.newTabPosition === 'next' && current ? tabs.indexOf(current) + 1 : tabs.length,
     })
   }
 
@@ -2724,7 +2725,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     isPrivate,
     session: ses,
     pages,
-    newTab: () => newTab(),
+    newTab: (atEnd) => newTab(undefined, atEnd),
     // A link from another app, in a new tab over any popup.
     openLink(url) {
       closePopup()
@@ -3193,7 +3194,8 @@ const fromToolbar = (handler) => (event, ...args) => {
   if (controls) handler(controls, ...args)
 }
 ipcMain.on('navigate', fromToolbar((c, input) => typeof input === 'string' && c.navigate(input)))
-ipcMain.on('new-tab', fromToolbar((c) => c.newTab()))
+// The + button, which always adds the tab at the end.
+ipcMain.on('new-tab', fromToolbar((c) => c.newTab(true)))
 ipcMain.on('close-tab', fromToolbar((c, id, focus) => c.closeTab(id, focus !== false)))
 ipcMain.on('move-tab', fromToolbar((c, id, beforeId) => c.moveTab(id, beforeId)))
 ipcMain.on('nudge-tab', fromToolbar((c, id, direction) => (direction === -1 || direction === 1) && c.nudgeTab(id, direction)))

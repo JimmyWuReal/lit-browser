@@ -332,10 +332,7 @@
       transform: translate(var(--thumb-x, 0), var(--thumb-y, 0));
     }
     .vertical .tab { width: auto; height: 32px; flex: 0 0 auto; min-width: 0; }
-    .tabs > .new-tab { width: auto; height: 32px; container-type: inline-size; }
-    @container (min-width: 73px) {
-      .new-tab svg { justify-self: start; margin-left: 10px; }
-    }
+    .tabs > .new-tab { width: auto; height: 32px; }
     .vertical .tab-close, .vertical .tab-audio { top: 6px; }
     /* Where a dragged tab would land: a line in the gap above or below. */
     .vertical .tab::before, .vertical .tab::after { left: 6px; right: 6px; width: auto; height: 2px; }

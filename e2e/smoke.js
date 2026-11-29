@@ -155,7 +155,9 @@ test('the New Tab button follows the last sidebar tab', async (win) => {
     const button = document.getElementById('new-tab')
     const box = button.getBoundingClientRect()
     const last = document.querySelector('.tab:last-child').getBoundingClientRect()
+    const icon = button.querySelector('svg').getBoundingClientRect()
     return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2),
+      off: Math.abs(icon.x + icon.width / 2 - (box.x + box.width / 2)),
       gap: box.top - last.bottom, inStrip: box.bottom <= document.getElementById('strip').offsetHeight }
   })()`)
   assert.ok((await position()).inStrip)
@@ -165,8 +167,9 @@ test('the New Tab button follows the last sidebar tab', async (win) => {
     for (const width of [850, 600]) {
       win.setSize(width, 450)
       await waitFor(() => inToolbar(win, `window.innerWidth === ${width}`), 'the resized sidebar')
-      const { x, y, gap } = await position()
+      const { x, y, gap, off } = await position()
       assert.ok(gap >= 0 && gap < 8)
+      assert.ok(off < 1, 'the + icon is centered')
       const count = (await state(win)).tabs.length
       for (const type of ['mouseDown', 'mouseUp']) {
         win.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 })
@@ -186,6 +189,38 @@ test('the New Tab button follows the last sidebar tab', async (win) => {
     const settings = await waitFor(() => webContents.getAllWebContents().find(each => each.getURL().endsWith('/settings.html')), 'Settings')
     await settings.executeJavaScript("window.lit.settings.set('verticalTabs', false)")
     await settings.executeJavaScript("window.lit.settings.set('tabSidebar', true)")
+  }
+})
+
+test('the + button adds its tab at the end, while ⌘T follows Settings', async (win) => {
+  const setting = async (value) => {
+    await lit(win, 'openSettings')
+    const settings = await waitFor(() => webContents.getAllWebContents().find(each => each.getURL().endsWith('/settings.html')), 'Settings')
+    await settings.executeJavaScript(`window.lit.settings.set('newTabPosition', '${value}')`)
+  }
+  await setting('next')
+  try {
+    clickMenu('New Tab', win)
+    clickMenu('New Tab', win)
+    await waitFor(async () => (await state(win)).tabs.length === 3, 'three tabs')
+    const [first] = (await state(win)).tabs
+    await lit(win, 'activateTab', first.id)
+    await waitFor(async () => (await state(win)).activeId === first.id, 'the first tab')
+    clickMenu('New Tab', win)
+    const next = await waitFor(async () => {
+      const { tabs, activeId } = await state(win)
+      return tabs.length === 4 && activeId
+    }, 'a tab from New Tab')
+    assert.equal((await state(win)).tabs[1].id, next)
+    await lit(win, 'activateTab', first.id)
+    await inToolbar(win, "document.getElementById('new-tab').click()")
+    const { tabs, activeId } = await waitFor(async () => {
+      const now = await state(win)
+      return now.tabs.length === 5 && now
+    }, 'a tab from the + button')
+    assert.equal(tabs.at(-1).id, activeId)
+  } finally {
+    await setting('end')
   }
 })
 

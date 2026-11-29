@@ -268,6 +268,7 @@ const SECTIONS = [
       {
         key: 'newTabPosition',
         label: 'New tab position',
+        description: 'For ⌘T. The + button always adds the tab at the end.',
         type: 'choice',
         options: [{ value: 'end', label: 'At the end' }, { value: 'next', label: 'Next to current' }],
         default: 'end',
