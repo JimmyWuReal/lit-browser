@@ -294,8 +294,11 @@ async function deleteProfile(win, id) {
 // A history is { entries, index } from navigationHistory, so back and
 // forward come back too. Kept in memory only, so Lit forgets them when it
 // quits; the Closed tabs to remember setting caps how many.
+// Each gets an id of its own, which chrome.sessions names it by.
+let closedIds = 0
 function rememberClosed(profile, entry) {
   if (!profile.settings.saveHistory) return
+  entry.closedId = ++closedIds
   remember(profile.closed, entry, profile.settings.closedTabsLimit)
   refreshReopen()
 }
@@ -654,14 +657,14 @@ function setUpExtensions(profile) {
   const downloadsHere = () => downloadsOf(ses)
   // The profile's recently closed tabs and windows as chrome.sessions gives
   // them, the one closed last first.
-  const closedSessions = () => [...profile.closed].reverse().map((entry, i) => {
+  const closedSessions = () => [...profile.closed].reverse().map((entry) => {
     const tab = (history) => {
       const page = history?.entries?.[history.index] || {}
-      return { url: page.url || '', title: page.title || '', sessionId: String(profile.closed.length - 1 - i), index: 0, windowId: -1, active: false, pinned: false, highlighted: false, incognito: false, selected: false, discarded: false, autoDiscardable: true, groupId: -1 }
+      return { url: page.url || '', title: page.title || '', sessionId: String(entry.closedId), index: 0, windowId: -1, active: false, pinned: false, highlighted: false, incognito: false, selected: false, discarded: false, autoDiscardable: true, groupId: -1 }
     }
     const lastModified = Math.floor((entry.time || Date.now()) / 1000)
     return entry.tabs
-      ? { lastModified, window: { sessionId: String(profile.closed.length - 1 - i), tabs: entry.tabs.map(tab), incognito: false, alwaysOnTop: false, focused: false, state: 'normal', type: 'normal' } }
+      ? { lastModified, window: { sessionId: String(entry.closedId), tabs: entry.tabs.map(tab), incognito: false, alwaysOnTop: false, focused: false, state: 'normal', type: 'normal' } }
       : { lastModified, tab: tab(entry.history) }
   })
   profile.extensionHost = extensionHost.setUpHost({
@@ -699,7 +702,7 @@ function setUpExtensions(profile) {
       restoreClosed: (sessionId) => {
         // Only the one closed last comes back, as Reopen Closed Tab does.
         const [last] = closedSessions()
-        if (!last || (sessionId !== undefined && String(sessionId) !== String(profile.closed.length - 1))) throw new Error('Lit can only reopen the tab or window closed last.')
+        if (!last || (sessionId !== undefined && String(sessionId) !== (last.tab || last.window).sessionId)) throw new Error('Lit can only reopen the tab or window closed last.')
         reopenClosed(lastWindow())
         return last
       },
@@ -729,6 +732,7 @@ function setUpExtensions(profile) {
         if (failure) throw new Error(failure)
       },
       grantActiveTab: (id, tabId) => profile.extensionRequests.grantActiveTab(id, tabId),
+      isToolbar: (contents) => windowsByToolbar.has(contents),
       hasActiveTab: (id, tabId) => profile.extensionRequests.hasActiveTab(id, tabId),
       showDownload: (download) => (download ? download.path && shell.showItemInFolder(download.path) : shell.openPath(app.getPath('downloads'))),
       removeDownloadFile: async (download) => {

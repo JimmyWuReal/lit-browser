@@ -260,6 +260,8 @@ function setUpHost({ router, api, ses, lit }) {
   const activate = router.handlers.get('browserAction.activate')
   const activateClick = activate.callback
   activate.callback = (event, details = {}) => {
+    // Only a Lit toolbar clicks buttons; an extension can't, even its own.
+    if (event.extension || !lit.isToolbar(event.sender)) throw new Error('Only the toolbar can activate an extension.')
     if (details.eventType !== 'click') return activateClick(event, details)
     if (!enabled(details.extensionId, details.tabId)) return undefined
     // A click the extension asked for itself (action.openPopup) gives it no tab.

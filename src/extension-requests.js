@@ -200,11 +200,18 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     if (contents.session !== ses) return
     contents.on('did-start-navigation', (navigation) => {
       if (!navigation.isMainFrame || navigation.isSameDocument) return
+      // A frame started it whose origin can't be read: unknown.
       let initiator = null
+      let known = true
       try {
-        initiator = navigation.initiator ? frameOrigin(navigation.initiator) ?? null : null
-      } catch {}
-      navigations.set(contents, { url: navigation.url, initiator })
+        if (navigation.initiator) {
+          initiator = frameOrigin(navigation.initiator) ?? null
+          known = Boolean(initiator)
+        }
+      } catch {
+        known = false
+      }
+      navigations.set(contents, { url: navigation.url, initiator, known })
     })
   })
 
@@ -219,7 +226,8 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     const tab = contents ? tabOf(contents) : null
     const frames = []
     let initiator
-    let initiatorKnown = true
+    // Unknown until something says where it came from.
+    let initiatorKnown = false
     let frameId = -1
     let parentFrameId = -1
     // A frame can go as its request is looked at; then it has none.
@@ -228,9 +236,14 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
       const from = type === 'main_frame' ? null : type === 'sub_frame' ? frame?.parent : frame
       const navigation = type === 'main_frame' && contents ? navigations.get(contents) : null
       if (before) ({ initiator, initiatorKnown } = before)
-      else if (navigation?.url === details.url) initiator = navigation.initiator ?? undefined
-      else if (from) initiator = frameOrigin(from)
-      else {
+      else if (navigation?.url === details.url) {
+        // Started by a frame of that origin, or by the person (none).
+        initiator = navigation.initiator ?? undefined
+        initiatorKnown = navigation.known
+      } else if (from) {
+        initiator = frameOrigin(from)
+        initiatorKnown = Boolean(initiator)
+      } else {
         // Nothing else says: the referrer, if it has one.
         initiator = originOf(details.referrer)
         initiatorKnown = Boolean(initiator)
@@ -291,7 +304,6 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
   }
   // A tab opened a new page: what matched in it before is forgotten.
   function newPage(tabId) {
-    for (const grants of activeTabs.values()) grants.delete(tabId)
     for (const state of loaded.values()) {
       state.matched = state.matched.filter((each) => each.tabId !== tabId)
       if (state.counts.has(tabId)) {
