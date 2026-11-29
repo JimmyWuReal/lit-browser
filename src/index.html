@@ -553,6 +553,92 @@
     .home .chip img { width: 16px; height: 16px; }
     .home .address.has-chip input { padding-left: calc(50px + var(--chip-width, 0px)); }
 
+    /* The new tab's shortcuts: rows of tiles under the search box, from just
+       below it (centered 20vh above the middle, 52px tall) to the card's
+       end, scrolling past that. Rows hold up to seven (96px, 4px apart),
+       and one row shows until Show more; see fitTiles. */
+    .home .bar { position: relative; }
+    .tiles {
+      display: none;
+      position: absolute;
+      top: calc(50% - 10vh + 26px + 36px);
+      bottom: 12px;
+      left: 0;
+      right: 0;
+      max-width: calc(7 * 96px + 6 * 4px + 32px);
+      margin: 0 auto;
+      flex-wrap: wrap;
+      align-content: flex-start;
+      justify-content: center;
+      gap: 4px;
+      padding: 0 16px;
+      overflow: hidden auto;
+      scrollbar-width: none;
+    }
+    .home .tiles.is-on { display: flex; }
+    .tile { position: relative; flex: 0 0 auto; }
+    .tile[hidden] { display: none; }
+    .tile.is-in { animation: tile-in 240ms var(--settle); }
+    @keyframes tile-in { from { opacity: 0; transform: translateY(-4px); } }
+    .tile.is-dragged { opacity: .4; }
+    .tile-open {
+      width: 96px;
+      height: 100px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 0 8px;
+      border: 0;
+      border-radius: 12px;
+      background: transparent;
+      color: #d6d6d6;
+      transition: color 200ms ease, background-color 200ms ease, transform 140ms var(--settle);
+    }
+    .tile-open:hover, .tile:has(.tile-more:hover) .tile-open { color: #fff; background: rgba(255, 255, 255, .06); }
+    .tile-open:active { transform: scale(.97); transition-duration: 55ms; }
+    .tile-icon {
+      width: 48px;
+      height: 48px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      border-radius: 50%;
+      background: #1f1f1f;
+      color: #bdbdbd;
+      font-size: 18px;
+      font-weight: 500;
+    }
+    .tile-icon img { width: 24px; height: 24px; border-radius: 4px; }
+    /* A dark icon on a clear ground would vanish on the circle (see
+       tileIcon): a gray one turns white, a colored one gets a light circle. */
+    .tile-icon.is-gray img { filter: invert(1); }
+    .tile-icon.is-dark { background: #d6d6d6; }
+    .tile-label {
+      max-width: 100%;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      font-size: 12.5px;
+      letter-spacing: -.01em;
+    }
+    /* Each shortcut's menu, also on right-click; it shows on hover or focus. */
+    .tile-expand svg { transition: transform 320ms var(--settle); }
+    .tile-expand[aria-expanded="true"] svg { transform: rotate(180deg); }
+    .tile-more {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      opacity: 0;
+    }
+    .tile:hover .tile-more, .tile:focus-within .tile-more { opacity: 1; }
+    .has-background .tile-icon { background: rgba(9, 9, 9, .62); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+    .has-background .tile-label { text-shadow: 0 1px 12px rgba(0, 0, 0, .9); }
+
     /* Find in page: a field at the end of the address row, shown while the
        active tab has its find open. It slides in; closing just hides it. */
     .find {
@@ -1050,6 +1136,7 @@
       </button>
       <p class="private-note">Private window. Lit forgets its pages, cookies and site data when you close it.</p>
     </form>
+    <div class="tiles" id="tiles" role="group" aria-label="Shortcuts"></div>
     <div class="find" id="find" role="search" aria-label="Find in page">
       <!-- maxlength matches MAX_TEXT in src/find.js. -->
       <input id="find-input" type="text" placeholder="Find in page" aria-label="Find in page"
@@ -1152,6 +1239,21 @@
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
       </button>
     </div>
+  </template>
+  <!-- The new tab's shortcuts: Add shortcut, Show more, a shortcut's menu. -->
+  <template id="tile-add-template">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
+  </template>
+  <template id="tile-expand-template">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+  </template>
+  <template id="tile-more-template">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle>
+    </svg>
   </template>
   <template id="folder-template">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -2213,6 +2315,199 @@
       else document.body.style.removeProperty('--home-image')
     })
 
+    // The new tab's shortcuts ({ visible, room, items } from main), as tiles
+    // under the search box. One row of them shows, its last place a Show
+    // more tile when they don't fit; Add shortcut comes last while there is
+    // room. Dragging a tile moves it among the others as it goes.
+    const tileList = document.getElementById('tiles')
+    let tiles = { visible: false, room: false, items: [] }
+    // [{ item, root }], in order.
+    let tileNodes = []
+    // Whether Show more was pressed; the window keeps it until it closes.
+    let tilesOpen = false
+    let draggedTile = null
+    // What main sent during a drag (an icon arriving, another window's
+    // change), drawn once the drag ends, so the dragged tile stays put.
+    let heldTiles = null
+    const fromTemplate = (id) => document.getElementById(id).content.cloneNode(true)
+    // A form for a shortcut opens centered under the search box.
+    const tileFormAt = () => {
+      const box = addressForm.getBoundingClientRect()
+      return { x: box.left + box.width / 2 - 160, y: box.bottom + 8 }
+    }
+
+    function tileButton(label, icon) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'tile-open'
+      const circle = document.createElement('span')
+      circle.className = 'tile-icon'
+      circle.append(icon)
+      const text = document.createElement('span')
+      text.className = 'tile-label'
+      text.textContent = label
+      button.append(circle, text)
+      return button
+    }
+    const tileRoot = (...children) => {
+      const root = document.createElement('div')
+      root.className = 'tile'
+      root.append(...children)
+      return root
+    }
+
+    // A site without an icon gets its name's first letter.
+    function tileIcon(item) {
+      const letter = () => document.createTextNode(([...item.label][0] || '').toUpperCase())
+      if (!item.icon) return letter()
+      const img = new Image()
+      img.alt = ''
+      img.draggable = false
+      img.onerror = () => img.replaceWith(letter())
+      img.onload = () => img.parentElement?.classList.add(...darkness(img))
+      img.src = item.icon
+      return img
+    }
+
+    // Whether an icon is dark marks on a clear ground (GitHub's black cat),
+    // which the circle would hide: ['is-gray'] or ['is-dark'] for colored,
+    // else []. An icon with a ground of its own (X's black square) is fine.
+    function darkness(img) {
+      const size = 16
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = size
+      const context = canvas.getContext('2d', { willReadFrequently: true })
+      context.drawImage(img, 0, 0, size, size)
+      const pixels = context.getImageData(0, 0, size, size).data
+      let ink = 0
+      let light = 0
+      let color = 0
+      for (let at = 0; at < pixels.length; at += 4) {
+        const [r, g, b, a] = [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3] / 255]
+        ink += a
+        light += a * (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+        color += a * (Math.max(r, g, b) - Math.min(r, g, b)) / 255
+      }
+      const clear = 1 - ink / (size * size)
+      if (!ink || clear < .2 || light / ink > .25) return []
+      return [color / ink < .1 ? 'is-gray' : 'is-dark']
+    }
+
+    function createTile(item) {
+      const open = tileButton(item.label, tileIcon(item))
+      open.title = `${item.label}\n${item.url}`
+      open.addEventListener('click', (event) => window.lit.openTile(item.id, event.metaKey))
+      // Middle click opens a new tab, as in other browsers.
+      open.addEventListener('auxclick', (event) => { if (event.button === 1) window.lit.openTile(item.id, true) })
+      const more = document.createElement('button')
+      more.type = 'button'
+      more.className = 'icon-button tile-more'
+      more.title = 'More'
+      more.setAttribute('aria-label', `More for ${item.label}`)
+      more.setAttribute('aria-haspopup', 'menu')
+      more.append(fromTemplate('tile-more-template'))
+      more.addEventListener('click', () => {
+        const box = more.getBoundingClientRect()
+        window.lit.showTileMenu(item.id, { x: box.left, y: box.bottom + 4 }, tileFormAt())
+      })
+      const root = tileRoot(open, more)
+      root.draggable = true
+      root.addEventListener('contextmenu', (event) => {
+        event.preventDefault()
+        window.lit.showTileMenu(item.id, { x: event.clientX, y: event.clientY }, tileFormAt())
+      })
+      root.addEventListener('dragstart', (event) => {
+        draggedTile = root
+        event.dataTransfer.effectAllowed = 'move'
+        event.dataTransfer.setData('text/plain', item.url)
+        root.classList.add('is-dragged')
+      })
+      // Not dropped on the tiles: back where it was.
+      root.addEventListener('dragend', () => {
+        root.classList.remove('is-dragged')
+        if (draggedTile !== root) return
+        draggedTile = null
+        if (heldTiles) drawTiles(heldTiles)
+        else placeTiles()
+      })
+      return root
+    }
+
+    const addTileButton = tileButton('Add shortcut', fromTemplate('tile-add-template'))
+    addTileButton.addEventListener('click', () => window.lit.addTile(tileFormAt()))
+    const addTileRoot = tileRoot(addTileButton)
+    const expandButton = tileButton('Show more', fromTemplate('tile-expand-template'))
+    expandButton.classList.add('tile-expand')
+    expandButton.setAttribute('aria-expanded', 'false')
+    expandButton.addEventListener('click', () => { tilesOpen = !tilesOpen; fitTiles(true) })
+    const expandRoot = tileRoot(expandButton)
+
+    const placeTiles = () => {
+      tileList.replaceChildren(...tileNodes.map(({ root }) => root), addTileRoot, expandRoot)
+      fitTiles()
+    }
+
+    function drawTiles(next) {
+      if (draggedTile) { heldTiles = next; return }
+      heldTiles = null
+      const changed = JSON.stringify(next.items) !== JSON.stringify(tiles.items)
+      tiles = next
+      tileList.classList.toggle('is-on', next.visible)
+      if (!changed) return placeTiles()
+      // Drawn again whole; focus stays on the same shortcut.
+      const focused = tileNodes.find(({ root }) => root.contains(document.activeElement))?.item.id
+      tileNodes = next.items.map((item) => ({ item, root: createTile(item) }))
+      placeTiles()
+      tileNodes.find(({ item }) => item.id === focused)?.root.querySelector('.tile-open').focus()
+    }
+
+    // As many as fit in a row of up to seven show; with more, the row's last
+    // place is Show more, which shows them all (those it reveals easing in).
+    // Measured from the address row, which is there even when the tiles
+    // aren't.
+    function fitTiles(reveal = false) {
+      const width = tileList.parentElement.clientWidth - 32
+      const columns = Math.max(1, Math.min(7, Math.floor((width + 4) / 100)))
+      addTileRoot.hidden = !tiles.room
+      const all = [...tileNodes.map(({ root }) => root), ...(tiles.room ? [addTileRoot] : [])]
+      const folded = all.length > columns
+      const shown = folded && !tilesOpen ? columns - 1 : all.length
+      all.forEach((root, at) => {
+        const hide = at >= shown
+        if (reveal && root.hidden && !hide) root.classList.add('is-in')
+        root.hidden = hide
+      })
+      expandRoot.hidden = !folded
+      expandButton.setAttribute('aria-expanded', String(folded && tilesOpen))
+      expandButton.querySelector('.tile-label').textContent = tilesOpen ? 'Show less' : 'Show more'
+    }
+    tileList.addEventListener('animationend', (event) => event.target.classList.remove('is-in'))
+    new ResizeObserver(() => fitTiles()).observe(tileList.parentElement)
+    placeTiles()
+
+    // A dragged tile takes the place of the one under the pointer, before or
+    // after it by which half the pointer is on; the drop saves the order.
+    const tileNode = (root) => tileNodes.find((node) => node.root === root)
+    tileList.addEventListener('dragover', (event) => {
+      if (!draggedTile) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'move'
+      const over = event.target.closest('.tile')
+      if (!over || over === draggedTile || !tileNode(over)) return
+      const box = over.getBoundingClientRect()
+      tileList.insertBefore(draggedTile, event.clientX > box.left + box.width / 2 ? over.nextSibling : over)
+    })
+    tileList.addEventListener('drop', (event) => {
+      if (!draggedTile) return
+      event.preventDefault()
+      const order = [...tileList.children].filter(tileNode)
+      const next = order[order.indexOf(draggedTile) + 1]
+      window.lit.moveTile(tileNode(draggedTile).item.id, next ? tileNode(next).item.id : null)
+      draggedTile = null
+      // The move's own list follows; a held one is older.
+      heldTiles = null
+    })
+
     // The downloads indicator ({ count, active, progress } from main).
     // The ring keeps its last fill while it fades out, and a new batch of
     // downloads starts it from where they are rather than sweeping back.
@@ -2479,6 +2774,7 @@
 
     window.lit.onTabs(render)
     window.lit.onBookmarks(drawBookmarks)
+    window.lit.onTiles(drawTiles)
     window.lit.onDownloads(drawDownloads)
     window.lit.onShortcuts((labels) => {
       shortcutLabels = labels

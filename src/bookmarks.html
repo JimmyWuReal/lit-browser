@@ -349,7 +349,8 @@
       folders = [{ id: '', title: 'Bookmark bar' }, ...state.folders.map(({ id, title }) => ({ id, title: title || 'Folder' }))]
       setMenuOpen(false)
       drawFolders(state.values.folderId ?? '')
-      get('url-field').hidden = get('folder-field').hidden = state.folder
+      get('url-field').hidden = state.folder
+      get('folder-field').hidden = state.folder || state.tile
       get('remove').hidden = !state.id
       error.textContent = ''
     }

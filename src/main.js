@@ -25,6 +25,7 @@ const { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenI
 const settingsStore = require('./settings')
 const historyStore = require('./history')
 const bookmarkStore = require('./bookmarks')
+const tileStore = require('./tiles')
 const sessionStore = require('./session')
 const shortcuts = require('./shortcuts')
 const downloadsStore = require('./downloads')
@@ -38,7 +39,7 @@ const signIn = require('./signin')
 const errors = require('./errors')
 const profileStore = require('./profiles')
 const findState = require('./find')
-const { pageMenu, tabMenu, navigationMenu, bookmarkMenu, adsMenu } = require('./menus')
+const { pageMenu, tabMenu, navigationMenu, bookmarkMenu, tileMenu, adsMenu } = require('./menus')
 const commandStore = require('./commands')
 const { createAdblock } = require('./adblock')
 const background = require('./background')
@@ -135,6 +136,7 @@ let currentProfile
 // - passwords: saved logins (src/passwords.js), which its private windows can
 //   fill but never change.
 // - bookmarks (src/bookmarks.js), which its private windows share.
+// - tiles: the new tab's shortcuts (src/tiles.js).
 // - closed: recently closed tabs and windows, newest last, for Reopen Closed
 //   Tab (see rememberClosed).
 // - folder: where its files are, its new tab background among them; and
@@ -144,7 +146,7 @@ let currentProfile
 function openProfile({ id, name, color }) {
   const folder = profileStore.folder(app.getPath('userData'), id)
   const partition = profileStore.partition(id)
-  const files = Object.fromEntries(['settings', 'zoom', 'permissions', 'passwords', 'history', 'bookmarks'].map((file) => [file, path.join(folder, `${file}.json`)]))
+  const files = Object.fromEntries(['settings', 'zoom', 'permissions', 'passwords', 'history', 'bookmarks', 'tiles'].map((file) => [file, path.join(folder, `${file}.json`)]))
   const own = settingsStore.load(files.settings)
   const profile = {
     id, name, color, files, folder,
@@ -157,6 +159,7 @@ function openProfile({ id, name, color }) {
     historySave: null,
     passwords: passwords.load(files.passwords),
     bookmarks: bookmarkStore.load(files.bookmarks),
+    tiles: tileStore.load(files.tiles),
     closed: [],
     background: null,
     deleted: false,
@@ -665,6 +668,20 @@ function setBookmarks(profile, next) {
   return true
 }
 
+// The same for the new tab's shortcuts.
+function setTiles(profile, next) {
+  if (next === profile.tiles) return true
+  if (profile.deleted) return false
+  try {
+    tileStore.save(profile.files.tiles, next)
+  } catch {
+    return false
+  }
+  profile.tiles = next
+  for (const controls of windowsOf(profile)) controls.tilesChanged()
+  return true
+}
+
 // The same for saved passwords.
 function setPasswords(profile, next) {
   if (profile.deleted) return false
@@ -720,28 +737,34 @@ function changeBookmarks(profile, win, next) {
   return false
 }
 
+function changeTiles(profile, win, next) {
+  if (setTiles(profile, next)) return true
+  if (!win.isDestroyed()) dialog.showMessageBox(win, { type: 'warning', message: 'Couldn’t save shortcuts', detail: 'Nothing was changed.' }).catch(() => {})
+  return false
+}
+
 // A site's icon as a data: URL, from its address: pictures Electron can
-// read are scaled to 32px, others (SVG, ICO) kept if small. '' if it can't
+// read are scaled to `size` px, others (SVG, ICO) kept if small. '' if it can't
 // be had. A bigger file is dropped as it arrives, so a page can't fill
 // memory with its icon.
 const ICON_DOWNLOAD_LIMIT = 1024 * 1024
 const ICON_LIMIT = 64 * 1024
-async function fetchIcon(url, ses) {
+async function fetchIcon(url, ses, size = 32) {
   try {
     if (!/^(https?|data):/i.test(url)) return ''
     const response = await ses.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(10000) })
     const type = (response.headers.get('content-type') || '').split(';')[0].trim()
     if (!response.ok || !/^image\/[\w.+-]+$/.test(type)) return ''
     const chunks = []
-    let size = 0
+    let received = 0
     for await (const chunk of response.body) {
-      size += chunk.length
-      if (size > ICON_DOWNLOAD_LIMIT) return ''
+      received += chunk.length
+      if (received > ICON_DOWNLOAD_LIMIT) return ''
       chunks.push(chunk)
     }
     const data = Buffer.concat(chunks)
     const image = nativeImage.createFromBuffer(data)
-    if (!image.isEmpty()) return image.resize({ width: 32, height: 32 }).toDataURL()
+    if (!image.isEmpty()) return image.resize({ width: size, height: size, quality: 'best' }).toDataURL()
     return data.length <= ICON_LIMIT ? `data:${type};base64,${data.toString('base64')}` : ''
   } catch {
     return ''
@@ -754,6 +777,61 @@ async function addIcon(profile, url, favicon, ses) {
   if (!favicon || !missing().length) return
   const icon = await fetchIcon(favicon, ses)
   if (icon) setBookmarks(profile, missing().reduce((list, item) => bookmarkStore.update(list, item.id, { icon }), profile.bookmarks))
+}
+
+// The same for the shortcuts to `url`'s site, at their own size. Never from
+// a private window, so browsing there changes nothing saved.
+async function addTileIcon(profile, url, favicon, ses) {
+  const missing = () => profile.tiles.filter((item) => !item.icon && tileStore.sameSite(item.url, url))
+  if (!favicon || !missing().length) return
+  const icon = await fetchIcon(favicon, ses, TILE_ICON_SIZE)
+  if (icon && missing().length) setTiles(profile, missing().reduce((list, item) => bookmarkStore.update(list, item.id, { icon }), profile.tiles))
+}
+
+// A shortcut's icon shows at 24px, so it is kept sharp at twice that.
+const TILE_ICON_SIZE = 48
+
+// The start of a web page (its <head>, where icons are named; Gemini's
+// ends 900 KB in), and where it ended up after redirects; null if it isn't
+// HTML or can't be had.
+const PAGE_HEAD_LIMIT = 2 * 1024 * 1024
+async function fetchPageHead(url, ses) {
+  try {
+    const response = await ses.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(10000) })
+    if (!response.ok || !/^text\/html\b/i.test(response.headers.get('content-type') || '')) return null
+    const chunks = []
+    let received = 0
+    for await (const chunk of response.body) {
+      chunks.push(chunk)
+      received += chunk.length
+      if (received > PAGE_HEAD_LIMIT || chunk.includes('</head>')) break
+    }
+    return { html: Buffer.concat(chunks).toString('utf8'), url: response.url || url }
+  } catch {
+    return null
+  }
+}
+
+// A new shortcut's icon, before its site is visited: from a tab showing
+// the site, or else the first of the icons the site's home page names (or
+// /favicon.ico) that can be had; never the saved address itself, which
+// may hold more than the site. Kept only while the shortcut still has
+// that address and no icon.
+async function findTileIcon(profile, id, ses, tabs) {
+  const tile = () => profile.tiles.find((item) => item.id === id)
+  const { url, icon: had } = tile() || {}
+  if (!url || had) return
+  const tab = tabs.find((each) => each.favicon && tileStore.sameSite(url, each.url))
+  let icon = tab ? await fetchIcon(tab.favicon, ses, TILE_ICON_SIZE) : ''
+  if (!icon && /^https?:/.test(url)) {
+    const home = `${new URL(url).origin}/`
+    const page = await fetchPageHead(home, ses)
+    for (const address of tileStore.iconAddresses(page?.html ?? '', page?.url ?? home).slice(0, 4)) {
+      icon = await fetchIcon(address, ses, TILE_ICON_SIZE)
+      if (icon) break
+    }
+  }
+  if (icon && tile()?.url === url && !tile().icon) setTiles(profile, bookmarkStore.update(profile.tiles, id, { icon }))
 }
 
 // The windows and tabs to reopen at the next launch (src/session.js),
@@ -1465,6 +1543,13 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (!win.isDestroyed()) win.webContents.send('quick-search', profile.settings.quickSearch ? { prefix: profile.settings.quickSearchPrefix, sites: quickSearch.list() } : null)
   }
   const sendBookmarks = () => { if (!win.isDestroyed()) win.webContents.send('bookmarks', { visible: showsBookmarks(), items: profile.bookmarks }) }
+  // The new tab's shortcuts, { visible, room, items: [{ id, url, icon,
+  // label }] }; never in a private window, as in Chrome.
+  const sendTiles = () => {
+    if (win.isDestroyed()) return
+    const items = profile.tiles.map((item) => ({ id: item.id, url: item.url, icon: item.icon, label: tileStore.label(item) }))
+    win.webContents.send('tiles', { visible: profile.settings.newTabShortcuts && !isPrivate, room: items.length < tileStore.MAX, items })
+  }
   // The toolbar's profile button, shown while there is more than one.
   const sendProfile = () => { if (!win.isDestroyed()) win.webContents.send('profile', { name: profile.name, color: profileStore.colorOf(profile.color).value, shown: profiles.length > 1 }) }
   // The new tab background, sent again only when it changes, as it can be
@@ -1846,11 +1931,15 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       else if (tab.visit && profile.settings.saveHistory) setVisited(profile, historyStore.retitle(profile.visited, tab.visit.url, title))
       sync()
     })
-    // A bookmark added by hand gets its icon the first time its page shows.
+    // A bookmark added by hand gets its icon the first time its page shows,
+    // and a shortcut without one the first time its site does.
     // Not in a private window, so browsing there changes nothing saved.
     page.on('page-favicon-updated', (_event, favicons) => {
       tab.favicon = favicons[0] || null
-      if (!isPrivate) addIcon(profile, tab.url, tab.favicon, ses)
+      if (!isPrivate) {
+        addIcon(profile, tab.url, tab.favicon, ses)
+        addTileIcon(profile, tab.url, tab.favicon, ses)
+      }
       sync()
     })
     // A short silence (between songs) doesn't count as stopping, so the
@@ -3303,7 +3392,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // Bookmarks. The popup shows one of two things at `at` ({ x, y } in the
   // window): { kind: 'list', folderId | ids }, what is in a folder or the
   // bookmarks that don't fit the bar; or { kind: 'form', id, folder, values
-  // }, to edit one (`id` null to add it) or to say it was just added.
+  // }, to edit one (`id` null to add it) or to say it was just added. The
+  // same form, with `tile` set, edits the new tab's shortcuts.
   let bookmarksView = null
 
   function bookmarksState() {
@@ -3314,8 +3404,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       const items = folder ? folder.items : profile.bookmarks.filter((item) => view.ids?.includes(item.id))
       return { kind: 'list', at: view.at, folderId: folder ? folder.id : null, title: folder ? folder.title : 'More bookmarks', items }
     }
-    const { kind, at, id, folder, heading, values } = view
-    return { kind, at, id, folder, heading, values, folders: bookmarkStore.folders(profile.bookmarks).map(({ id, title }) => ({ id, title })) }
+    const { kind, at, id, folder, heading, values, tile = false } = view
+    const folders = tile ? [] : bookmarkStore.folders(profile.bookmarks).map(({ id, title }) => ({ id, title }))
+    return { kind, at, id, folder, tile, heading, values, folders }
   }
 
   function openBookmarks(view) {
@@ -3363,6 +3454,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   function saveBookmark(values) {
     const view = bookmarksView
     if (popupOpen !== 'bookmarks' || view?.kind !== 'form') return {}
+    if (view.tile) return saveTile(view, values)
     const title = String(values?.title ?? '').trim().slice(0, 1024)
     const folderId = values?.folderId || null
     let next
@@ -3388,6 +3480,65 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (url) for (const tab of tabs) if (tab.url === url) addIcon(profile, url, tab.favicon, ses)
     closePopup()
     return {}
+  }
+
+  // The new tab's shortcuts (src/tiles.js), edited in the bookmark form
+  // without its folder, which opens at `at`.
+  const getTile = (id) => profile.tiles.find((item) => item.id === id)
+
+  // Private windows don't show them, so they don't change them either.
+  function addTile(at) {
+    if (isPrivate || profile.tiles.length >= tileStore.MAX) return
+    openBookmarks({ kind: 'form', tile: true, at, id: null, folder: false, heading: 'Add shortcut', values: { title: '', url: '' } })
+  }
+
+  function editTile(id, at) {
+    const item = !isPrivate && getTile(id)
+    if (item) openBookmarks({ kind: 'form', tile: true, at, id, folder: false, heading: 'Edit shortcut', values: { title: item.title, url: item.url } })
+  }
+
+  // One address gets one shortcut; a site can have several, one per page
+  // (github.com/me, github.com/work).
+  function saveTile(view, values) {
+    const title = String(values?.title ?? '').trim().slice(0, 1024)
+    const url = bookmarkStore.address(values?.url)
+    if (!url) return { error: 'Enter a web address.' }
+    const old = view.id && getTile(view.id)
+    if (view.id && !old) return { error: 'This shortcut was removed.' }
+    if (profile.tiles.some((item) => item.url === url && item.id !== view.id)) return { error: 'There’s a shortcut to this address already.' }
+    if (!old && profile.tiles.length >= tileStore.MAX) return { error: `There’s room for ${tileStore.MAX} shortcuts.` }
+    const item = old || bookmarkStore.page({ title, url })
+    // Another address is another site's icon.
+    const next = old ? bookmarkStore.update(profile.tiles, old.id, { title, url, icon: url === old.url ? old.icon : '' }) : [...profile.tiles, item]
+    if (!setTiles(profile, next)) return { error: 'Couldn’t save shortcuts.' }
+    // Without one it keeps its letter.
+    findTileIcon(profile, item.id, ses, tabs).catch(() => {})
+    closePopup()
+    return {}
+  }
+
+  function openTile(id, newTab) {
+    const item = getTile(id)
+    if (!item) return
+    if (newTab) openInTabs([item.url])
+    else navigate(item.url)
+  }
+
+  // The menu opens at `at`, and Edit's form at `formAt`.
+  function showTileMenu(id, at, formAt) {
+    const item = getTile(id)
+    if (!item) return
+    popup(tileMenu(), (command) => {
+      switch (command) {
+        case 'openInNewTab': return openTile(id, true)
+        case 'openInNewWindow': return createWindow({ profile, url: item.url })
+        case 'openInPrivateWindow': return createWindow({ profile, url: item.url, isPrivate: true })
+        case 'copyAddress': return clipboard.writeText(item.url)
+        case 'edit': return editTile(id, formAt)
+        case 'delete': return changeTiles(profile, win, profile.tiles.filter((each) => each.id !== id))
+        case 'hide': return changeSetting(profile, 'newTabShortcuts', false)
+      }
+    }, at)
   }
 
   // A folder with pages in it asks first, as it takes them with it.
@@ -3580,10 +3731,16 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     moveBookmark: (id, folderId, beforeId) => changeBookmarks(profile, win, bookmarkStore.move(profile.bookmarks, id, folderId, beforeId)),
     // The form's Delete.
     removeBookmark() {
-      const id = bookmarksView?.id
+      const { id, tile } = bookmarksView ?? {}
       closePopup()
-      if (id) deleteBookmark(id)
+      if (id && tile) changeTiles(profile, win, profile.tiles.filter((item) => item.id !== id))
+      else if (id) deleteBookmark(id)
     },
+    addTile,
+    openTile,
+    showTileMenu,
+    moveTile: (id, beforeId) => changeTiles(profile, win, bookmarkStore.move(profile.tiles, id, null, beforeId)),
+    tilesChanged: () => sendTiles(),
     // The bar can come or go with the change, moving the page. A list follows
     // the change, and closes once nothing is left to list; a form keeps what
     // is typed in it.
@@ -3623,6 +3780,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       sendQuickSearch()
       sendBackground()
       sendBookmarks()
+      sendTiles()
       // Sharing turned off refuses what is being asked.
       if (share && !profile.settings.screenSharing) closePopup()
       popups.settings?.webContents.send('settings-changed', settingsState(profile))
@@ -3707,7 +3865,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   })
   // The toolbar asks for the tabs once it has loaded (and again if reloaded).
   // What was sent before the toolbar loaded never reached it.
-  win.webContents.on('did-finish-load', () => { sentSidebar = null; sentBackground = undefined; layout(); sync(); sendShortcuts(); sendQuickSearch(); sendBackground(); sendBookmarks(); sendDownloads(); sendProfile() })
+  win.webContents.on('did-finish-load', () => { sentSidebar = null; sentBackground = undefined; layout(); sync(); sendShortcuts(); sendQuickSearch(); sendBackground(); sendBookmarks(); sendTiles(); sendDownloads(); sendProfile() })
   win.on('closed', () => {
     openWindows.delete(controls)
     dropShare()
@@ -3980,6 +4138,11 @@ ipcMain.on('bookmark-menu', fromBookmarks((c, id, at) => (id === null || isId(id
 ipcMain.on('bookmark-list', fromBookmarks((c, what, at) => {
   if (isPoint(at)) c.listBookmarks({ at: { x: at.x, y: at.y }, ...(Array.isArray(what) ? { ids: what } : { folderId: what }) })
 }))
+// The new tab's shortcuts.
+ipcMain.on('tile-open', fromToolbar((c, id, newTab) => isId(id) && c.openTile(id, newTab === true)))
+ipcMain.on('tile-menu', fromToolbar((c, id, at, formAt) => isId(id) && isPoint(at) && isPoint(formAt) && c.showTileMenu(id, { x: at.x, y: at.y }, { x: formAt.x, y: formAt.y })))
+ipcMain.on('tile-add', fromToolbar((c, at) => isPoint(at) && c.addTile({ x: at.x, y: at.y })))
+ipcMain.on('tile-move', fromToolbar((c, id, beforeId) => isId(id) && c.moveTile(id, isId(beforeId) ? beforeId : null)))
 // The error page's, for the tab it was on.
 ipcMain.on('reload', fromToolbar((c, tabId) => c.isActive(tabId) && c.failed() && c.reload()))
 ipcMain.on('go-back', fromToolbar((c, tabId) => c.isActive(tabId) && c.failed() && c.page()?.navigationHistory.goBack()))

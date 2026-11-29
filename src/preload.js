@@ -133,6 +133,16 @@ contextBridge.exposeInMainWorld('lit', {
   // Lists what is in a folder, or (an array of ids) the bookmarks that do
   // not fit the bar, at `at`.
   listBookmarks: (folderOrIds, at) => ipcRenderer.send('bookmark-list', folderOrIds, at),
+  // The new tab's shortcuts: { visible, room, items } (see sendTiles in main).
+  onTiles: (callback) => on('tiles', callback),
+  // Opens one here, or (`newTab`) in a new tab.
+  openTile: (id, newTab = false) => ipcRenderer.send('tile-open', id, newTab),
+  // Its right-click menu at `at`; its Edit form opens at `formAt`.
+  showTileMenu: (id, at, formAt) => ipcRenderer.send('tile-menu', id, at, formAt),
+  // The form that adds one, at `at`.
+  addTile: (at) => ipcRenderer.send('tile-add', at),
+  // Moves one before `beforeId`, or (null) last.
+  moveTile: (id, beforeId) => ipcRenderer.send('tile-move', id, beforeId),
   // For the Bookmarks popup only: a list of bookmarks, or the form that
   // edits one (see bookmarksState in main).
   bookmarks: {
