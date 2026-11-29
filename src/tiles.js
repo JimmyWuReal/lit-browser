@@ -43,7 +43,8 @@ function iconAddresses(html, pageUrl) {
     if (rel.includes('icon')) {
       const sizes = (attrs.sizes || '').toLowerCase()
       const scales = sizes === 'any' || /svg/i.test(attrs.type || '') || /\.svg(\?|$)/i.test(href)
-      icons.push({ url, size: scales ? Infinity : Math.max(0, ...sizes.split(/\s+/).map((each) => parseInt(each, 10) || 0)) })
+      // Reduced, not spread: the page decides how long the list is.
+      icons.push({ url, size: scales ? Infinity : sizes.split(/\s+/).reduce((most, each) => Math.max(most, parseInt(each, 10) || 0), 0) })
     } else if (rel.some((each) => each.startsWith('apple-touch-icon'))) touch.push(url)
   }
   const ranked = icons.sort((a, b) => b.size - a.size).map(({ url }) => url)

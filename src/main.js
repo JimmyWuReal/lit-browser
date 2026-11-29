@@ -3510,7 +3510,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     // Another address is another site's icon.
     const next = old ? bookmarkStore.update(profile.tiles, old.id, { title, url, icon: url === old.url ? old.icon : '' }) : [...profile.tiles, item]
     if (!setTiles(profile, next)) return { error: 'Couldn’t save shortcuts.' }
-    findTileIcon(profile, item.id, ses, tabs)
+    // Without one it keeps its letter.
+    findTileIcon(profile, item.id, ses, tabs).catch(() => {})
     closePopup()
     return {}
   }

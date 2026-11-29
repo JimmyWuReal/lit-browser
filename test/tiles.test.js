@@ -58,3 +58,8 @@ test('any page of the same site can give a shortcut its icon', () => {
   assert.equal(tiles.sameSite('file:///tmp/a.html', 'file:///tmp/a.html'), false)
   assert.equal(tiles.sameSite('https://x.com/', 'not an address'), false)
 })
+
+test('a page naming endless sizes is read without failing', () => {
+  const sizes = Array.from({ length: 200000 }, () => '16x16').join(' ')
+  assert.deepEqual(tiles.iconAddresses(`<link rel="icon" href="/a.png" sizes="${sizes} 64x64">`, 'https://example.com/'), ['https://example.com/a.png', 'https://example.com/favicon.ico'])
+})
