@@ -221,6 +221,7 @@ function setUpHost({ router, api, ses, lit }) {
   activate.callback = (event, details = {}) => {
     if (details.eventType !== 'click') return activateClick(event, details)
     if (!enabled(details.extensionId, details.tabId)) return undefined
+    lit.grantActiveTab(details.extensionId, details.tabId)
     if (panels.get(details.extensionId)?.openOnClick) return lit.toggleSidePanel(details.extensionId, details.tabId)
     return activateClick(event, details)
   }
@@ -391,7 +392,11 @@ function setUpHost({ router, api, ses, lit }) {
   handle('search.query', ({ extension }, { text, disposition, tabId } = {}) => {
     needs(extension, 'search')
     if (typeof text !== 'string' || !text) throw new Error('Empty text parameter.')
-    lit.search(text, disposition || (Number.isInteger(tabId) ? 'CURRENT_TAB' : 'NEW_TAB'), Number.isInteger(tabId) ? pageOf(tabId) : null)
+    if (Number.isInteger(tabId) && disposition) throw new Error('Cannot set both tabId and disposition.')
+    // In the tab named, else as `disposition` says (the tab on show by default).
+    const where = disposition || 'CURRENT_TAB'
+    const tab = Number.isInteger(tabId) ? pageOf(tabId) : where === 'CURRENT_TAB' ? lit.activeTab() : null
+    lit.search(text, Number.isInteger(tabId) ? 'CURRENT_TAB' : where, tab)
   })
   // topSites.get: the profile's most visited, as far as Lit counts.
   handle('topSites.get', ({ extension }) => {
@@ -432,7 +437,12 @@ function setUpHost({ router, api, ses, lit }) {
     lit.eraseDownloads(erased)
     return erased
   })
-  downloads('open', (_extension, id) => lit.openDownload(downloadOf(id)))
+  // Opening a file needs its own permission, and, as Lit can't tell a
+  // person asked for it, the person's yes.
+  downloads('open', (extension, id) => {
+    needs(extension, 'downloads.open')
+    return lit.openDownload(extension, downloadOf(id))
+  })
   downloads('show', (_extension, id) => lit.showDownload(downloadOf(id)))
   downloads('showDefaultFolder', () => lit.showDownload(null))
   downloads('removeFile', (_extension, id) => lit.removeDownloadFile(downloadOf(id)))

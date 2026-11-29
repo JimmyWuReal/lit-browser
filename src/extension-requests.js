@@ -142,6 +142,7 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
   })
   ses.extensions.on('extension-unloaded', (_event, extension) => {
     loaded.delete(extension.id)
+    activeTabs.delete(extension.id)
     for (const [key, listener] of listeners) if (listener.extensionId === extension.id) listeners.delete(key)
     sync()
   })
@@ -221,6 +222,9 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     }
   }
 
+  // Tabs each extension was given with activeTab, by extension id.
+  const activeTabs = new Map()
+
   // What extensions' rules made of each request, by its id, until it ends.
   const seen = new Map()
   const remember = (id, value) => {
@@ -240,6 +244,7 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
   }
   // A tab opened a new page: what matched in it before is forgotten.
   function newPage(tabId) {
+    for (const grants of activeTabs.values()) grants.delete(tabId)
     for (const state of loaded.values()) {
       state.matched = state.matched.filter((each) => each.tabId !== tabId)
       if (state.counts.has(tabId)) {
@@ -421,7 +426,8 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     }, any)
     set('onBeforeSendHeaders', (details) => {
       const requestHeaders = changeHeaders(details, 'requestHeaders', details.requestHeaders || {})
-      tell('onBeforeSendHeaders', details)
+      // Listeners see the headers as they go, rules' changes and all.
+      tell('onBeforeSendHeaders', requestHeaders ? { ...details, requestHeaders } : details)
       return requestHeaders ? { requestHeaders } : undefined
     }, any)
     set('onHeadersReceived', (details) => {
@@ -515,9 +521,13 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     if (!resourcesOf(state.extension).some((each) => each.id === rulesetId)) throw new Error(`Invalid ruleset id: ${rulesetId}.`)
     return [...(state.disabled.get(rulesetId) || [])]
   })
+  // With only activeTab, an extension sees what matched in a tab it was
+  // given (a click on its button or its shortcut there), until the tab
+  // opens another page or closes.
   handle('getMatchedRules', (state, filter = {}) => {
     const permissions = rightsFor(state.extension).permissions
-    if (!permissions.includes('declarativeNetRequestFeedback') && !permissions.includes('activeTab')) throw new Error('getMatchedRules needs the declarativeNetRequestFeedback permission.')
+    const given = permissions.includes('activeTab') && Number.isInteger(filter.tabId) && activeTabs.get(state.extension.id)?.has(filter.tabId)
+    if (!permissions.includes('declarativeNetRequestFeedback') && !given) throw new Error('getMatchedRules needs the declarativeNetRequestFeedback permission, or activeTab for the tab.')
     const now = Date.now()
     state.matched = state.matched.filter((each) => each.tabId >= 0 || now - each.timeStamp < MATCH_MEMORY)
     return {
@@ -550,10 +560,17 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
   return {
     // A tab closed: what matched in it goes.
     tabClosed(tabId) {
+      for (const grants of activeTabs.values()) grants.delete(tabId)
       for (const state of loaded.values()) {
         state.matched = state.matched.filter((each) => each.tabId !== tabId)
         state.counts.delete(tabId)
       }
+    },
+    // The person used an extension on a tab (activeTab).
+    grantActiveTab(extensionId, tabId) {
+      if (!Number.isInteger(tabId) || tabId < 0) return
+      if (!activeTabs.has(extensionId)) activeTabs.set(extensionId, new Set())
+      activeTabs.get(extensionId).add(tabId)
     },
     // An extension was removed for good: its saved rules go too.
     forget(id) {

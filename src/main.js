@@ -709,7 +709,16 @@ function setUpExtensions(profile) {
         downloadsChanged(true)
         for (const download of erased) router.sendEvent(undefined, 'downloads.onErased', download.id)
       },
-      openDownload: (download) => { if (download.state === 'completed') shell.openPath(download.path) },
+      openDownload: async (extension, download) => {
+        if (download.state !== 'completed') throw new Error('Download must be complete.')
+        const controls = lastWindow()
+        const options = { type: 'question', buttons: ['Open', 'Cancel'], defaultId: 1, cancelId: 1, message: `“${extensionStore.describe(extension).name}” wants to open “${path.basename(download.path)}”`, detail: 'It opens with the app your Mac opens it with.' }
+        const { response } = await (controls ? dialog.showMessageBox(controls.win, options) : dialog.showMessageBox(options))
+        if (response !== 0) throw new Error('The person didn’t open the download.')
+        const failure = await shell.openPath(download.path)
+        if (failure) throw new Error(failure)
+      },
+      grantActiveTab: (id, tabId) => profile.extensionRequests.grantActiveTab(id, tabId),
       showDownload: (download) => (download ? download.path && shell.showItemInFolder(download.path) : shell.openPath(app.getPath('downloads'))),
       removeDownloadFile: async (download) => {
         if (download.state !== 'completed') throw new Error('Download must be complete.')
@@ -972,6 +981,8 @@ function runExtensionCommand(profile, id, command, controls) {
   if (!extension) return
   if (command === '_execute_action' || command === '_execute_browser_action') return controls.clickExtension(id)
   const page = controls.activePage()
+  // A shortcut used on a tab gives the extension that tab (activeTab).
+  if (page && !page.isDestroyed()) profile.extensionRequests.grantActiveTab(id, page.id)
   const router = profile.extensions.ctx.router
   Promise.resolve(page && !page.isDestroyed() ? router.handlers.get('tabs.get').callback({ extension }, page.id) : undefined)
     .catch(() => undefined)
@@ -1419,7 +1430,14 @@ function trackDownload(item, ses, profile) {
   if (!ask) {
     const folder = named ? path.join(app.getPath('downloads'), ...named.slice(0, -1)) : app.getPath('downloads')
     const name = named ? named.at(-1) : item.getFilename()
-    if (named) fs.mkdirSync(folder, { recursive: true })
+    try {
+      if (named) fs.mkdirSync(folder, { recursive: true })
+    } catch {
+      // Somewhere it can't go (a file in the way): no download.
+      item.cancel()
+      asked.reject(new Error('Invalid filename.'))
+      return
+    }
     file = asked?.options.conflictAction === 'overwrite'
       ? path.join(folder, name)
       : downloadsStore.uniquePath(folder, name, (candidate) => downloading.has(candidate) || fs.existsSync(candidate))
@@ -1489,7 +1507,7 @@ function takeExtensionDownload(ses, url) {
 function downloadForExtension(profile, extension, options) {
   return new Promise((resolve, reject) => {
     const ses = profile.session
-    const asked = { url: options.url, extension, options, resolve }
+    const asked = { url: options.url, extension, options, resolve, reject }
     // A download that never starts (the server refuses it) is an error.
     asked.timer = setTimeout(() => {
       if (takeExtensionDownload(ses, options.url)) reject(new Error('The download didn’t start.'))
