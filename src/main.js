@@ -652,6 +652,18 @@ function setUpExtensions(profile) {
   }
   const lastWindow = () => windowsOf(profile).filter((each) => !each.isPrivate).at(-1)
   const downloadsHere = () => downloadsOf(ses)
+  // The profile's recently closed tabs and windows as chrome.sessions gives
+  // them, the one closed last first.
+  const closedSessions = () => [...profile.closed].reverse().map((entry, i) => {
+    const tab = (history) => {
+      const page = history?.entries?.[history.index] || {}
+      return { url: page.url || '', title: page.title || '', sessionId: String(profile.closed.length - 1 - i), index: 0, windowId: -1, active: false, pinned: false, highlighted: false, incognito: false, selected: false, discarded: false, autoDiscardable: true, groupId: -1 }
+    }
+    const lastModified = Math.floor((entry.time || Date.now()) / 1000)
+    return entry.tabs
+      ? { lastModified, window: { sessionId: String(profile.closed.length - 1 - i), tabs: entry.tabs.map(tab), incognito: false, alwaysOnTop: false, focused: false, state: 'normal', type: 'normal' } }
+      : { lastModified, tab: tab(entry.history) }
+  })
   profile.extensionHost = extensionHost.setUpHost({
     router,
     api: profile.extensions.api,
@@ -678,23 +690,16 @@ function setUpExtensions(profile) {
       visited: () => profile.visited,
       visit: (url) => { if (typeof url === 'string') recordVisit(profile, url, '') },
       unvisit: (gone) => setVisited(profile, profile.visited.filter((entry) => !gone(entry)), { now: true }),
-      recentlyClosed: () => [...profile.closed].reverse().map((entry, i) => {
-        const tab = (history) => {
-          const page = history?.entries?.[history.index] || {}
-          return { url: page.url || '', title: page.title || '', sessionId: String(profile.closed.length - 1 - i), index: 0, windowId: -1, active: false, pinned: false, highlighted: false, incognito: false, selected: false, discarded: false, autoDiscardable: true, groupId: -1 }
-        }
-        const lastModified = Math.floor((entry.time || Date.now()) / 1000)
-        return entry.tabs
-          ? { lastModified, window: { sessionId: String(profile.closed.length - 1 - i), tabs: entry.tabs.map(tab), incognito: false, alwaysOnTop: false, focused: false, state: 'normal', type: 'normal' } }
-          : { lastModified, tab: tab(entry.history) }
-      }),
+      recentlyClosed: () => closedSessions(),
       restoreClosed: (sessionId) => {
         // Only the one closed last comes back, as Reopen Closed Tab does.
-        if (sessionId !== undefined && String(sessionId) !== String(profile.closed.length - 1)) throw new Error('Lit can only reopen the tab or window closed last.')
+        const [last] = closedSessions()
+        if (!last || (sessionId !== undefined && String(sessionId) !== String(profile.closed.length - 1))) throw new Error('Lit can only reopen the tab or window closed last.')
         reopenClosed(lastWindow())
+        return last
       },
       search: (text, disposition, tab) => {
-        const url = toUrl(text, profile.settings.searchEngine)
+        const url = searchUrl(text, profile.settings.searchEngine)
         if (tab) return tab.controls.navigatePage(tab.page, url)
         if (disposition === 'NEW_WINDOW') return createWindow({ profile, url })
         extensionTab(profile, { url, active: true })

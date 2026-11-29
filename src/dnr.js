@@ -358,16 +358,18 @@ const winner = (rules) => rules.reduce((best, rule) => (!best || rule.priority >
 // or in a frame it is made from, lets it through; 0 if none), headers (its
 // modifyHeaders rules that apply, highest priority first) }. With
 // `responseHeaders` in the request, only what can change once they are in.
-function evaluate(rulesets, request) {
+// Rules `usable` refuses (those the extension lacks the site for) count as
+// not there, so they can't outrank one it may apply.
+function evaluate(rulesets, request, usable = () => true) {
   const late = Boolean(request.responseHeaders)
   // A frame allowed with allowAllRequests allows what it loads, as far as
   // the rule's priority goes.
   let allowed = 0
   for (const frame of request.frames || []) {
-    const rule = winner(matching(rulesets, { ...frame, method: 'get', tabId: request.tabId }, (each) => each.type === 'allowAllRequests' || each.type === 'allow'))
+    const rule = winner(matching(rulesets, { ...frame, method: 'get', tabId: request.tabId }, (each) => (each.type === 'allowAllRequests' || each.type === 'allow') && usable(each)))
     if (rule?.type === 'allowAllRequests') allowed = Math.max(allowed, rule.priority)
   }
-  const rules = matching(rulesets, request)
+  const rules = matching(rulesets, request, usable)
   const deciding = rules.filter((rule) => rule.type !== 'modifyHeaders' && (!late || rule.responseHeaders || rule.excludedResponseHeaders || rule.rank <= RANK.allowAllRequests))
   let rule = winner(deciding)
   if (rule && rule.priority <= allowed && rule.rank > RANK.allowAllRequests) rule = null

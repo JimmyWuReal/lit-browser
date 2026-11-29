@@ -265,10 +265,12 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     for (const state of order()) {
       if (state.ready) await state.ready
       if (!loaded.has(state.extension.id) || !mayAct(state, request, false)) continue
-      const result = dnr.evaluate(rulesetsOf(state), request)
+      // Without the site, rules that need it don't count.
+      const siteAllowed = mayAct(state, request, true)
+      const result = dnr.evaluate(rulesetsOf(state), request, siteAllowed ? undefined : (each) => !needsSite(state, each.type))
       results.push({ state, result })
       const { rule } = result
-      if (!rule || !mayAct(state, request, needsSite(state, rule.type))) continue
+      if (!rule) continue
       if (rule.type === 'block') blocked ||= { state, rule }
       else if (rule.type === 'redirect' || rule.type === 'upgradeScheme') {
         const target = rule.type === 'redirect' ? dnr.redirectTarget(rule, request.url, hostFor(state.extension, rule)) : request.url.replace(/^http:/i, 'https:').replace(/^ws:/i, 'wss:')

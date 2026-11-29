@@ -182,7 +182,9 @@ function downloadMatches(item, query = {}) {
 function setUpHost({ router, api, ses, lit }) {
   const { browserAction, contextMenus } = api
   const handle = (name, callback, opts) => router.handle(name, callback, opts)
-  const has = (extension, permission) => Boolean(extension?.manifest?.permissions?.includes(permission) || extension?.manifest?.optional_permissions?.includes(permission))
+  // What the extension was granted: what it asked for when added, and the
+  // optional permissions the person has allowed since.
+  const has = (extension, permission) => Boolean(extension && lit.rights(extension).permissions.includes(permission))
   const needs = (extension, permission) => {
     if (!has(extension, permission)) throw new Error(`This extension doesn't have the "${permission}" permission.`)
   }
@@ -498,6 +500,7 @@ function setUpHost({ router, api, ses, lit }) {
   // identity: a sign-in in a window of its own, which ends at the
   // extension's own address (https://<id>.chromiumapp.org/).
   handle('identity.launchWebAuthFlow', ({ extension }, { url, interactive } = {}) => {
+    needs(extension, 'identity')
     if (typeof url !== 'string' || !/^https?:/i.test(url)) throw new Error('Invalid URL.')
     return lit.signIn(url, `https://${extension.id}.chromiumapp.org/`, interactive !== false)
   })

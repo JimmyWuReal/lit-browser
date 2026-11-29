@@ -138,3 +138,11 @@ test('a large ruleset still finds the one rule for an address', () => {
   assert.equal(evaluate([set], request('https://fine.example/p.js')).rule, null)
   assert.ok(ms < 500, `1000 requests took ${ms}ms`)
 })
+
+test('rules the extension may not apply don\'t outrank one it may', () => {
+  const redirect = rule(1, { type: 'redirect', redirect: { url: 'https://b.example/' } }, { urlFilter: 'p' }, 5)
+  const block = rule(2, 'block', { urlFilter: 'p' })
+  const set = [ruleset('r', [redirect, block])]
+  assert.equal(evaluate(set, request('https://a.example/p')).rule.id, 1)
+  assert.equal(evaluate(set, request('https://a.example/p'), (each) => each.type !== 'redirect').rule.id, 2)
+})
