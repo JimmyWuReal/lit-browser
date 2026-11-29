@@ -291,15 +291,11 @@ function setUpHost({ router, api, ses, lit }) {
     const page = await lit.duplicate(pageOf(tabId))
     return page ? tabDetails(event, page) : undefined
   })
-  handle('tabs.move', (event, tabIds, { index, windowId } = {}) => {
-    const ids = [tabIds].flat()
-    const moved = []
-    ids.forEach((tabId, i) => {
-      const tab = pageOf(tabId)
-      if (Number.isInteger(windowId) && windowId !== tab.windowId) throw new Error('Lit can’t move a tab to another window.')
-      lit.move(tab, index === -1 ? -1 : index + i)
-      moved.push(tabDetails(event, tab.page))
-    })
+  handle('tabs.move', async (event, tabIds, { index, windowId } = {}) => {
+    const tabs = [tabIds].flat().map(pageOf)
+    if (Number.isInteger(windowId) && tabs.some((tab) => tab.windowId !== windowId)) throw new Error('Lit can’t move a tab to another window.')
+    tabs.forEach((tab, i) => lit.move(tab, index === -1 ? -1 : index + i))
+    const moved = await Promise.all(tabs.map((tab) => tabDetails(event, tab.page)))
     return Array.isArray(tabIds) ? moved : moved[0]
   })
   // Tabs by their place in the window (the current one unless named);

@@ -737,7 +737,7 @@ function setUpExtensions(profile) {
       },
       signIn: (url, finish, interactive) => extensionSignIn(profile, url, finish, interactive),
       // Side panels: in the window named, else the tab's, else the one used last.
-      openSidePanel: (id, windowId, tabId) => panelWindow(windowId, tabId)?.openSidePanel(id),
+      openSidePanel: (id, windowId, tabId) => panelWindow(windowId, tabId)?.openSidePanel(id, Number.isInteger(tabId) ? tabOf(tabId)?.page : undefined),
       closeSidePanel: (id, windowId, tabId) => {
         for (const controls of windowsOf(profile)) {
           if (Number.isInteger(windowId) || Number.isInteger(tabId) ? controls === panelWindow(windowId, tabId) : true) controls.closeSidePanel(id)
@@ -1441,15 +1441,24 @@ function trackDownload(item, ses, profile) {
   if (!ask) {
     const folder = named ? path.join(app.getPath('downloads'), ...named.slice(0, -1)) : app.getPath('downloads')
     const name = named ? named.at(-1) : item.getFilename()
+    const overwrite = asked?.options.conflictAction === 'overwrite'
     try {
-      if (named) fs.mkdirSync(folder, { recursive: true })
+      if (named) {
+        fs.mkdirSync(folder, { recursive: true })
+        // A link in Downloads can't take an extension's file elsewhere, nor
+        // can overwriting follow one.
+        const downloadsFolder = fs.realpathSync(app.getPath('downloads'))
+        const real = fs.realpathSync(folder)
+        if (real !== downloadsFolder && !real.startsWith(downloadsFolder + path.sep)) throw new Error('Outside Downloads.')
+        if (overwrite && fs.lstatSync(path.join(folder, name), { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('A link.')
+      }
     } catch {
-      // Somewhere it can't go (a file in the way): no download.
+      // Somewhere it can't go (a file in the way, a link out): no download.
       item.cancel()
       asked.reject(new Error('Invalid filename.'))
       return
     }
-    file = asked?.options.conflictAction === 'overwrite'
+    file = overwrite
       ? path.join(folder, name)
       : downloadsStore.uniquePath(folder, name, (candidate) => downloading.has(candidate) || fs.existsSync(candidate))
     downloading.add(file)
@@ -2155,6 +2164,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // id, url, view }, or null. One at a time, for the tab on show: switching
   // tabs shows what the extension set for that one (refreshSidePanel).
   let sidePanel = null
+  // Panels asked for on tabs not on show, by page.
+  const waitingPanels = new WeakMap()
   function setSidePanel(id, url) {
     if (sidePanel && (sidePanel.id !== id || sidePanel.url !== url)) {
       const closed = sidePanel
@@ -2263,7 +2274,11 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     activeId = id
     // A page stays full screen only while it is the one on show.
     for (const other of tabs) if (other !== tab) other.leaveFullScreen()
-    if (sidePanel && !isPrivate) refreshSidePanel()
+    if (!isPrivate && waitingPanels.has(tab.page)) {
+      const waiting = waitingPanels.get(tab.page)
+      waitingPanels.delete(tab.page)
+      setSidePanel(waiting, panelUrl(waiting))
+    } else if (sidePanel && !isPrivate) refreshSidePanel()
     show(tab, focus)
     sync()
   }
@@ -3543,7 +3558,11 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     },
     // An extension's button, clicked by its shortcut or action.openPopup.
     clickExtension: (id) => win.webContents.send('extension-click', id),
-    openSidePanel: (id) => setSidePanel(id, panelUrl(id)),
+    // For a tab not on show, the panel opens once it is.
+    openSidePanel(id, page) {
+      if (page && page !== active()?.page) waitingPanels.set(page, id)
+      else setSidePanel(id, panelUrl(id))
+    },
     closeSidePanel: (id) => { if (sidePanel?.id === id) setSidePanel(null) },
     toggleSidePanel: (id) => setSidePanel(sidePanel?.id === id ? null : id, sidePanel?.id === id ? null : panelUrl(id)),
     sidePanelOpen: (id) => sidePanel?.id === id,
