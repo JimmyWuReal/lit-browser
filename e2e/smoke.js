@@ -85,9 +85,17 @@ global.setInterval = (callback, ms, ...args) => {
 }
 
 // Pages: /page/<title> (with three "needle"s to find), /empty-404 (an HTTP
-// error with nothing in it) and /auth (asks to sign in as user:pass).
+// error with nothing in it), /auth (asks to sign in as user:pass) and
+// /script/<name> (a script, for extensions' rules to block). `served` holds
+// every path asked for.
+const served = []
 const server = http.createServer((request, response) => {
   const { pathname } = new URL(request.url, 'http://localhost')
+  served.push(pathname)
+  if (pathname.startsWith('/script/')) {
+    response.writeHead(200, { 'Content-Type': 'text/javascript' })
+    return response.end('0')
+  }
   if (pathname.startsWith('/page/')) {
     const title = decodeURIComponent(pathname.slice(6))
     response.writeHead(200, { 'Content-Type': 'text/html' })
@@ -588,6 +596,91 @@ test('an installed extension runs in pages, shows its button and menu item, open
   }
   await waitFor(async () => !(await button()), 'the button to go')
   assert.ok(!fs.existsSync(path.join(userData, 'Extensions', extensionId)))
+})
+
+test('an extension blocks with its rules, runs user scripts, and has its shortcut, side panel and new tab page', async (win) => {
+  // A second extension, added while Lit runs, as the Web Store adds one.
+  const { key, id } = storeKey()
+  const folder = path.join(userData, 'Extensions', id, '1.0.0_0')
+  fs.mkdirSync(folder, { recursive: true })
+  for (const [name, content] of Object.entries({
+    'manifest.json': JSON.stringify({
+      manifest_version: 3,
+      name: 'Lit Blocker',
+      version: '1.0.0',
+      key: key.toString('base64'),
+      action: { default_title: 'Lit Blocker' },
+      background: { service_worker: 'background.js' },
+      permissions: ['declarativeNetRequest', 'userScripts', 'sidePanel', 'bookmarks'],
+      host_permissions: ['http://127.0.0.1/*'],
+      declarative_net_request: { rule_resources: [{ id: 'list', enabled: true, path: 'rules.json' }] },
+      side_panel: { default_path: 'panel.html' },
+      chrome_url_overrides: { newtab: 'newtab.html' },
+      commands: { mark: { suggested_key: { default: 'Ctrl+Shift+U' }, description: 'Mark' } },
+    }),
+    'rules.json': JSON.stringify([{ id: 1, action: { type: 'block' }, condition: { urlFilter: '/script/static', resourceTypes: ['xmlhttprequest'] } }]),
+    // It blocks one more at run time, has a user script that asks it for a
+    // word, opens its side panel from its button, and marks its badge when
+    // its shortcut is pressed. Its title says once all is set up.
+    'background.js': `chrome.runtime.onUserScriptMessage.addListener((message, sender, reply) => reply(message + ' back'))
+chrome.commands.onCommand.addListener((name) => chrome.action.setBadgeText({ text: name === 'mark' ? 'C' : '?' }))
+Promise.all([
+  chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [2], addRules: [{ id: 2, action: { type: 'block' }, condition: { urlFilter: '/script/dynamic', resourceTypes: ['xmlhttprequest'] } }] }),
+  chrome.userScripts.configureWorld({ messaging: true }).then(() => chrome.userScripts.unregister()).then(() => chrome.userScripts.register([{ id: 'mark', matches: ['http://127.0.0.1/*'], js: [{ code: "chrome.runtime.sendMessage('hello').then((answer) => { document.documentElement.dataset.userScript = answer })" }] }])),
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }),
+]).then(() => chrome.action.setTitle({ title: 'ready' }), (error) => chrome.action.setTitle({ title: 'failed: ' + error.message }))`,
+    'panel.html': '<!doctype html><title>Lit Blocker Panel</title>',
+    'newtab.html': '<!doctype html><title>Lit New Tab</title>',
+  })) fs.writeFileSync(path.join(folder, name), content)
+  await session.defaultSession.extensions.loadExtension(folder)
+  const button = () => inToolbar(win, `(() => {
+    const button = [...document.querySelectorAll('.extension-action')].find((each) => each.title === 'ready' || each.title.startsWith('failed') || each.title === 'Lit Blocker')
+    return button && { title: button.title, badge: button.querySelector('.extension-badge').textContent }
+  })()`)
+  assert.equal((await waitFor(async () => { const now = await button(); return now?.title !== 'Lit Blocker' && now }, 'the extension to set up')).title, 'ready')
+  try {
+    // Its static and dynamic rules block; what they don't name loads.
+    const tab = await visit(win, 'Blocking')
+    const page = await pageAt(tab.url)
+    const load = (name) => page.executeJavaScript(`fetch('/script/${name}').then((response) => response.status, () => 'blocked')`)
+    assert.deepEqual([await load('static'), await load('dynamic'), await load('fine')], ['blocked', 'blocked', 200])
+    assert.ok(!served.includes('/script/static') && !served.includes('/script/dynamic') && served.includes('/script/fine'))
+    // Its user script ran in the page and heard back from it.
+    assert.equal(await waitFor(() => page.executeJavaScript('document.documentElement.dataset.userScript'), 'the user script'), 'hello back')
+    // Its shortcut, in the menu, reaches it.
+    clickMenu('Lit Blocker: Mark', win)
+    assert.equal((await waitFor(async () => (await button())?.badge, 'the shortcut')), 'C')
+    // Its button opens its side panel beside the page, and closes it.
+    await inToolbar(win, "document.querySelector('.extension-action[title=\"ready\"]').click()")
+    const panel = await pageAt(`chrome-extension://${id}/panel.html`)
+    const pageWidth = () => win.contentView.children.find((view) => view.webContents === page).getBounds().width
+    const panelView = win.contentView.children.find((view) => view.webContents === panel)
+    assert.ok(panelView.getBounds().x >= pageWidth())
+    // From it, the extension reaches Lit's bookmarks.
+    const node = await panel.executeJavaScript("chrome.bookmarks.create({ title: 'From Lit Blocker', url: 'https://lit.example/' })")
+    assert.equal((await panel.executeJavaScript('chrome.bookmarks.getTree()'))[0].children[0].children.at(-1).title, 'From Lit Blocker')
+    await panel.executeJavaScript(`chrome.bookmarks.remove(${JSON.stringify(node.id)})`)
+    await inToolbar(win, "document.querySelector('.extension-action[title=\"ready\"]').click()")
+    await waitFor(() => panel.isDestroyed(), 'the side panel to close')
+    // A new tab opens its new tab page, with no address shown.
+    clickMenu('New Tab', win)
+    const newTab = await waitForActive(win, loaded('Lit New Tab'), 'its new tab page')
+    assert.equal(newTab.url, '')
+    clickMenu('Close Tab', win)
+  } finally {
+    const ask = dialog.showMessageBox
+    dialog.showMessageBox = async () => ({ response: 0 })
+    try {
+      await lit(win, 'openSettings')
+      const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+      await settings.executeJavaScript(`window.lit.settings.removeExtension('${id}')`)
+    } finally {
+      dialog.showMessageBox = ask
+    }
+  }
+  // What it kept goes with it.
+  for (const kept of ['Extension Rules', 'Extension Scripts']) assert.ok(!fs.existsSync(path.join(userData, kept, `${id}.json`)), kept)
+  assert.ok(!fs.existsSync(path.join(userData, 'Extensions', id)))
 })
 
 // The runner: each test in a new window, with a time limit, then Lit quits

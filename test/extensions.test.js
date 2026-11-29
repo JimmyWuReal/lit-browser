@@ -160,6 +160,22 @@ test('guard grants only declared optional sites, and takes back the ones given u
   await assert.rejects(call('site', 'cookies.set', { url: 'https://c.com/' }), /permission/)
 })
 
+test('guard asks nothing for what an extension already has', async () => {
+  const { call } = fakeRouter()
+  // The fake library would add the site again if asked; it isn't.
+  assert.equal(await call('site', 'permissions.request', { origins: ['https://mail.a.com/*'], permissions: ['cookies'] }), true)
+  assert.deepEqual((await call('site', 'permissions.getAll')).origins, ['https://*.a.com/*'])
+  await call('site', 'permissions.request', { origins: ['https://c.com/*'] })
+  assert.deepEqual((await call('site', 'permissions.getAll')).origins, ['https://*.a.com/*', 'https://c.com/*'])
+})
+
+test('guard matches tabs by address as Chrome does: any port, *. sites', async () => {
+  const { call } = fakeRouter()
+  assert.deepEqual((await call('tabs', 'tabs.query', { url: 'https://*.com/*' })).map((tab) => tab.id), [1, 2, 3])
+  assert.deepEqual((await call('tabs', 'tabs.query', { url: ['https://a.com/*', 'https://c.com/*'] })).map((tab) => tab.id), [1, 3])
+  assert.deepEqual((await call('tabs', 'tabs.query', { url: 'http://a.com/*' })).map((tab) => tab.id), [])
+})
+
 test('guard answers which tabs are active by each window, not the library\'s one active tab', async () => {
   const { call } = fakeRouter()
   assert.deepEqual((await call('tabs', 'tabs.query', { active: true })).map((tab) => tab.id), [2, 3])
@@ -213,6 +229,11 @@ test('guard sends each extension events as it may see them', () => {
   router.sendEvent(undefined, 'cookies.onChanged', { cookie: { domain: '.a.com', path: '/', secure: true } })
   router.sendEvent(undefined, 'cookies.onChanged', { cookie: { domain: 'b.com', path: '/' } })
   assert.deepEqual(sent.map(({ target }) => target), ['site'])
+  sent.length = 0
+  // Bookmarks, history and downloads go only to those with the permission.
+  for (const name of ['bookmarks.onCreated', 'history.onVisited', 'downloads.onCreated', 'commands.onCommand']) router.listeners.set(name, [{ extensionId: 'none' }])
+  for (const name of ['bookmarks.onCreated', 'history.onVisited', 'downloads.onCreated', 'commands.onCommand']) router.sendEvent(undefined, name, {})
+  assert.deepEqual(sent.map(({ name }) => name), ['commands.onCommand'])
 })
 
 test('guard fails loudly when the library lacks a handler it guards', () => {

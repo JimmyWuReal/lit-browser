@@ -190,18 +190,23 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     const contents = details.webContents && !details.webContents.isDestroyed() ? details.webContents : null
     const tab = contents ? tabOf(contents) : null
     const frames = []
-    // A frame's own load is made from its parent; anything else from its frame.
-    let from = type === 'main_frame' ? null : type === 'sub_frame' ? frame?.parent : frame
-    let initiator = type === 'main_frame' ? originOf(details.referrer) : from ? frameOrigin(from) : undefined
-    if (!from && type !== 'main_frame' && !contents) initiator = originOf(details.referrer)
-    for (let each = from; each; each = each.parent) {
-      frames.push({ url: each.url, type: each.parent ? 'sub_frame' : 'main_frame', initiator: each.parent ? frameOrigin(each.parent) : undefined })
-    }
+    let initiator
     let frameId = -1
     let parentFrameId = -1
-    if (frame) {
-      frameId = frame.parent ? frame.frameTreeNodeId : 0
-      parentFrameId = frame.parent ? (frame.parent.parent ? frame.parent.frameTreeNodeId : 0) : -1
+    // A frame can go as its request is looked at; then it has none.
+    try {
+      // A frame's own load is made from its parent; anything else from its frame.
+      const from = type === 'main_frame' ? null : type === 'sub_frame' ? frame?.parent : frame
+      initiator = type === 'main_frame' || (!from && !contents) ? originOf(details.referrer) : from ? frameOrigin(from) : undefined
+      for (let each = from; each; each = each.parent) {
+        frames.push({ url: each.url, type: each.parent ? 'sub_frame' : 'main_frame', initiator: each.parent ? frameOrigin(each.parent) : undefined })
+      }
+      if (frame) {
+        frameId = frame.parent ? frame.frameTreeNodeId : 0
+        parentFrameId = frame.parent ? (frame.parent.parent ? frame.parent.frameTreeNodeId : 0) : -1
+      }
+    } catch {
+      frames.length = 0
     }
     return {
       url: details.url,
