@@ -627,9 +627,6 @@ function takeBack(profile, visit) {
   else setVisited(profile, next)
 }
 
-// How soon after loading a page that loads another by itself, untouched,
-// counts as redirecting rather than as a page someone read.
-const REDIRECT_AFTER = 5000
 // How long (ms) a tab must be silent to stop showing as playing audio.
 const SILENCE_AFTER = 1500
 // Run on a page to end its full screen. A page can have one element full
@@ -650,10 +647,6 @@ const EXIT_FULL_SCREEN = `{
 const ERR_ABORTED = -3
 // The isolated world Lit asks a page in, apart from the page's own scripts.
 const CHECK_WORLD = 1001
-
-// A page's address without its #fragment, to tell a jump within a page
-// from a new page.
-const withoutHash = (url) => url.split('#')[0]
 
 // Saved first, so a failed write keeps the old list. Returns whether the
 // change was made.
@@ -2204,22 +2197,10 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     return current ? { entries: [{ url: current.url, title: current.title }], index: 0 } : null
   }
 
-  // History follows the back/forward list, as in other browsers, and
-  // records a page only once it has settled:
-  // - A page is recorded when its tab stops loading, so the addresses it
-  //   passes through while loading (redirects in the page, an address it
-  //   swaps for another) never show. An address a page moves to after it
-  //   has loaded (a web app's pushState) is recorded right away.
-  // - A page that moves on by itself (loading another page, or replacing
-  //   its own address) within REDIRECT_AFTER of loading, with no click,
-  //   key press or scroll on it, is redirecting: that takes back the visit
-  //   it recorded. Moves you prompt, or that come later, keep it, and so
-  //   does a pushState, which keeps both addresses in the back list.
-  // - A page left before it finished loading is recorded when you left it
-  //   (a link clicked, an address typed, Back, closing it), as you saw it.
-  // - A jump within the page (#section) is not a new visit.
-  // - A restored page (a reopened or restored tab, a duplicate) is not
-  //   one either.
+  // History follows the back/forward list, and records a page only once it
+  // has settled (see afterCommit in src/history.js, for the rules). A
+  // restored page (a reopened or restored tab, a duplicate) is not a new
+  // visit.
   // tab.visit is the visit this tab's page recorded; tab.toRecord is the
   // page ({ url, title }) still waiting to be.
   function committed(tab, url, sameDocument) {
@@ -2240,20 +2221,15 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       tab.visit = null
       return
     }
-    if (sameDocument && withoutHash(url) === withoutHash(left)) return
+    const move = historyStore.afterCommit({ before, after: position, url, left, sameDocument, unprompted, visit: tab.visit, now: Date.now() })
+    if (!move) return
     tab.touched = false
-    const replaced = before?.length === position.length && before.index === position.index
-    // A new entry after the current one, dropping any after it; going
-    // Forward to the entry that was there looks the same in numbers.
-    const added = before && position.index === before.index + 1 && position.length === position.index + 1 &&
-      !(position.length === before.length && url === before.next)
-    const redirected = (replaced || (added && !sameDocument)) && unprompted
-    if (redirected && url !== left && Date.now() - (tab.visit?.time ?? 0) < REDIRECT_AFTER && tab.visit && withoutHash(tab.visit.url) === withoutHash(left)) {
+    if (move.takeBack) {
       takeBack(profile, tab.visit)
       tab.visit = null
     }
     // A page left while loading, other than by its own doing, still counts.
-    if (!redirected) settle(tab)
+    if (!move.redirected) settle(tab)
     tab.toRecord = { url, title: tab.title }
     if (!tab.page.isLoading()) settle(tab)
   }
