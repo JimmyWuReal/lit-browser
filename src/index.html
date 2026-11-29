@@ -53,6 +53,9 @@
       mask-image: linear-gradient(to right, transparent, #000 var(--fade-start, 0px), #000 calc(100% - var(--fade-end, 0px)), transparent);
     }
 
+    /* The tablist shares the scroller with the sidebar's New Tab button. */
+    .tab-items { display: contents; }
+
     /* One thumb slides to the active tab instead of each tab fading its own fill. */
     .tab-thumb {
       position: absolute;
@@ -291,9 +294,8 @@
        narrower than SIDEBAR.fullFrom it is SIDEBAR.rail, a rail of the
        tabs' icons (see the narrow tabs' container query), as it is set to
        its narrowest, so the rows keep the room of a window at its minimum
-       width. The strip keeps the window buttons,
-       New Tab and the buttons at its end. --rail is the sidebar's width and
-       --side the room it takes: hidden (.no-tabs), none, the sidebar off
+       width. New Tab follows the tabs when the sidebar is visible.
+       --rail is the sidebar's width and --side the room it takes: hidden (.no-tabs), none, the sidebar off
        the window's left. Showing and hiding it (.sliding) slides it and
        the rows right of it as main slides the pages: SIDEBAR_SLIDE_MS. */
     @property --side { syntax: '<length>'; inherits: true; initial-value: 0px; }
@@ -330,6 +332,10 @@
       transform: translate(var(--thumb-x, 0), var(--thumb-y, 0));
     }
     .vertical .tab { width: auto; height: 32px; flex: 0 0 auto; min-width: 0; }
+    .tabs > .new-tab { width: auto; height: 32px; container-type: inline-size; }
+    @container (min-width: 73px) {
+      .new-tab svg { justify-self: start; margin-left: 10px; }
+    }
     .vertical .tab-close, .vertical .tab-audio { top: 6px; }
     /* Where a dragged tab would land: a line in the gap above or below. */
     .vertical .tab::before, .vertical .tab::after { left: 6px; right: 6px; width: auto; height: 2px; }
@@ -1055,8 +1061,9 @@
 </head>
 <body class="home">
   <div class="strip" id="strip">
-    <div class="tabs" id="tabs" role="tablist" aria-label="Tabs">
+    <div class="tabs" id="tabs">
       <span class="tab-thumb" id="thumb" aria-hidden="true"></span>
+      <div class="tab-items" id="tab-list" role="tablist" aria-label="Tabs"></div>
     </div>
     <button class="icon-button new-tab" id="new-tab" type="button" aria-label="New tab" title="New Tab" data-shortcut="shortcuts.newTab">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -1287,7 +1294,9 @@
     const findCount = document.getElementById('find-count')
     const findPrevious = document.getElementById('find-previous')
     const findNext = document.getElementById('find-next')
-    const tabList = document.getElementById('tabs')
+    const tabList = document.getElementById('tab-list')
+    const tabScroller = document.getElementById('tabs')
+    const newTabButton = document.getElementById('new-tab')
     const thumb = document.getElementById('thumb')
     const tabTemplate = document.getElementById('tab-template')
     const globeTemplate = document.getElementById('globe-template')
@@ -1414,6 +1423,10 @@
       if (slides) slideSidebar()
       document.body.classList.toggle('vertical', tabsAt !== 'top')
       document.body.classList.toggle('no-tabs', tabsAt === 'none')
+      if (relaid) {
+        if (tabsAt === 'side') tabScroller.moveBefore(newTabButton, null)
+        else strip.moveBefore(newTabButton, tabScroller.nextElementSibling)
+      }
       tabList.setAttribute('aria-orientation', tabsAt === 'top' ? 'horizontal' : 'vertical')
       // Hiding the sidebar takes focus from a tab in it; the page gets it.
       if (tabsAt === 'none' && focused) window.lit.focusActive()
@@ -1428,8 +1441,7 @@
       }
       state.tabs.forEach((tab, index) => {
         const elements = tabElements.get(tab.id) || createTab(tab.id)
-        // Child 0 is the thumb, so tab `index` sits at child index + 1.
-        if (tabList.children[index + 1] !== elements.root) tabList.insertBefore(elements.root, tabList.children[index + 1] || null)
+        if (tabList.children[index] !== elements.root) tabList.insertBefore(elements.root, tabList.children[index] || null)
         const isActive = tab.id === state.activeId
         const label = tabLabel(tab)
         elements.root.classList.toggle('is-active', isActive)
@@ -2163,33 +2175,33 @@
       const elements = tabElements.get(state.activeId)
       thumb.style.opacity = elements ? '1' : '0'
       if (!elements) return
-      if (!animate) tabList.classList.remove('is-ready')
+      if (!animate) tabScroller.classList.remove('is-ready')
       const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = elements.root
       thumb.style.setProperty('--thumb-x', `${offsetLeft}px`)
       thumb.style.setProperty('--thumb-width', `${offsetWidth}px`)
       thumb.style.setProperty('--thumb-y', `${offsetTop}px`)
       thumb.style.setProperty('--thumb-height', `${offsetHeight}px`)
       // The thumb lands in place first, and only glides after that.
-      if (!tabList.classList.contains('is-ready')) {
+      if (!tabScroller.classList.contains('is-ready')) {
         thumb.getBoundingClientRect()
-        requestAnimationFrame(() => tabList.classList.add('is-ready'))
+        requestAnimationFrame(() => tabScroller.classList.add('is-ready'))
       }
     }
     window.addEventListener('resize', () => placeThumb({ animate: false }))
 
     // Fades the ends of the strip (or the sidebar) that have more tabs past them.
     function fadeTabs() {
-      const scrolled = vertical() ? tabList.scrollTop : tabList.scrollLeft
-      const past = vertical() ? tabList.scrollHeight - tabList.clientHeight - scrolled : tabList.scrollWidth - tabList.clientWidth - scrolled
-      tabList.style.setProperty('--fade-start', `${Math.min(28, Math.max(0, scrolled))}px`)
-      tabList.style.setProperty('--fade-end', `${Math.min(28, Math.max(0, past))}px`)
+      const scrolled = vertical() ? tabScroller.scrollTop : tabScroller.scrollLeft
+      const past = vertical() ? tabScroller.scrollHeight - tabScroller.clientHeight - scrolled : tabScroller.scrollWidth - tabScroller.clientWidth - scrolled
+      tabScroller.style.setProperty('--fade-start', `${Math.min(28, Math.max(0, scrolled))}px`)
+      tabScroller.style.setProperty('--fade-end', `${Math.min(28, Math.max(0, past))}px`)
     }
-    tabList.addEventListener('scroll', fadeTabs)
-    new ResizeObserver(fadeTabs).observe(tabList)
+    tabScroller.addEventListener('scroll', fadeTabs)
+    new ResizeObserver(fadeTabs).observe(tabScroller)
 
     // Where a tab is along the strip's (or sidebar's) length, wherever its
     // glide has got to.
-    const tabPlace = (root) => (vertical() ? root.getBoundingClientRect().top + tabList.scrollTop : root.getBoundingClientRect().left + tabList.scrollLeft)
+    const tabPlace = (root) => (vertical() ? root.getBoundingClientRect().top + tabScroller.scrollTop : root.getBoundingClientRect().left + tabScroller.scrollLeft)
     // Tabs glide from where they were (`places`, by id), along with the thumb.
     function glideTabs(places) {
       const axis = vertical() ? 'Y' : 'X'
@@ -2210,8 +2222,8 @@
     // as some may still be gliding there.
     function tabDropAt({ clientX, clientY }) {
       const ids = state.tabs.map((tab) => tab.id)
-      const box = tabList.getBoundingClientRect()
-      const along = vertical() ? clientY - box.top + tabList.scrollTop : clientX - box.left + tabList.scrollLeft
+      const box = tabScroller.getBoundingClientRect()
+      const along = vertical() ? clientY - box.top + tabScroller.scrollTop : clientX - box.left + tabScroller.scrollLeft
       const at = ids.findIndex((id) => {
         const { offsetLeft, offsetWidth, offsetTop, offsetHeight } = tabElements.get(id).root
         return vertical() ? along < offsetTop + offsetHeight / 2 : along < offsetLeft + offsetWidth / 2
@@ -2285,7 +2297,7 @@
       }
     })
 
-    document.getElementById('new-tab').addEventListener('click', () => window.lit.newTab())
+    newTabButton.addEventListener('click', () => window.lit.newTab())
     document.getElementById('open-settings').addEventListener('click', () => window.lit.openSettings())
     downloadsButton.addEventListener('click', () => window.lit.openDownloads())
 

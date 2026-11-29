@@ -149,6 +149,46 @@ test('a new window opens on a blank tab', async (win) => {
   assert.equal(tabs[0].started, false)
 })
 
+test('the New Tab button follows the last sidebar tab', async (win) => {
+  // The sidebar preference is shared across windows. Restore it after the test.
+  const position = () => inToolbar(win, `(() => {
+    const button = document.getElementById('new-tab')
+    const box = button.getBoundingClientRect()
+    const last = document.querySelector('.tab:last-child').getBoundingClientRect()
+    return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2),
+      gap: box.top - last.bottom, inStrip: box.bottom <= document.getElementById('strip').offsetHeight }
+  })()`)
+  assert.ok((await position()).inStrip)
+  clickMenu('Show Tab Sidebar', win)
+  try {
+    await waitFor(() => inToolbar(win, "state.tabsAt === 'side'"), 'the sidebar')
+    for (const width of [850, 600]) {
+      win.setSize(width, 450)
+      await waitFor(() => inToolbar(win, `window.innerWidth === ${width}`), 'the resized sidebar')
+      const { x, y, gap } = await position()
+      assert.ok(gap >= 0 && gap < 8)
+      const count = (await state(win)).tabs.length
+      for (const type of ['mouseDown', 'mouseUp']) {
+        win.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 })
+      }
+      await waitFor(async () => (await state(win)).tabs.length === count + 1, 'the new tab')
+    }
+    for (let i = 0; i < 14; i++) await lit(win, 'newTab')
+    await waitFor(async () => (await state(win)).tabs.length === 17, 'an overflowing sidebar')
+    await inToolbar(win, "document.getElementById('new-tab').scrollIntoView({block:'end'})")
+    const { x, y, gap } = await position()
+    assert.ok(gap >= 0 && gap < 8)
+    assert.ok(await inToolbar(win, `!!document.elementFromPoint(${x}, ${y})?.closest('#new-tab')`))
+    clickMenu('Show Tab Sidebar', win)
+    await waitFor(async () => (await position()).inStrip, 'the toolbar New Tab button')
+  } finally {
+    await lit(win, 'openSettings')
+    const settings = await waitFor(() => webContents.getAllWebContents().find(each => each.getURL().endsWith('/settings.html')), 'Settings')
+    await settings.executeJavaScript("window.lit.settings.set('verticalTabs', false)")
+    await settings.executeJavaScript("window.lit.settings.set('tabSidebar', true)")
+  }
+})
+
 test('an address typed loads its page, which History then suggests', async (win) => {
   const tab = await visit(win, 'Alpha')
   assert.equal(tab.url, `${base}/page/Alpha`)
