@@ -2697,14 +2697,18 @@
         suggest()
         return
       }
-      // Tab on a site in the list, or after its whole shortcut, shows its chip.
-      if (!chip && quick && event.key === 'Tab' && plain) {
-        const item = suggestions[selected]
-        const alias = item?.kind === 'site' ? item.alias : address.value.startsWith(quick.prefix) ? address.value.slice(quick.prefix.length) : ''
-        const site = alias && !/\s/.test(alias) && siteFor(alias)
-        if (site) {
-          event.preventDefault()
-          return enterChip(site, alias.toLowerCase())
+      if (quick && event.key === 'Tab' && plain) {
+        if (chip && event.repeat) return event.preventDefault()
+        if (!chip && address.value.startsWith(quick.prefix)) {
+          // Arrow selection already put its shortcut in the field. Resolve
+          // the current text even if the suggestion list hasn't arrived.
+          const typed = address.value.slice(quick.prefix.length).toLowerCase()
+          const aliases = quick.sites.flatMap((site) => site.aliases)
+          const alias = aliases.includes(typed) ? typed : aliases.find((item) => item.startsWith(typed))
+          if (alias) {
+            event.preventDefault()
+            return enterChip(siteFor(alias), alias)
+          }
         }
       }
       if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && suggestions.length) {

@@ -161,6 +161,31 @@ test('an address typed loads its page, which History then suggests', async (win)
   await lit(win, 'closeSuggestions')
 })
 
+test('Tab completes a quick search shortcut and keeps the address field focused', async (win) => {
+  const contents = win.webContents
+  await waitFor(() => inToolbar(win, 'quick?.sites.length'), 'the quick search sites')
+  contents.focus()
+  await inToolbar(win, 'address.focus()')
+  function press(keyCode) {
+    contents.sendInputEvent({ type: 'keyDown', keyCode })
+    contents.sendInputEvent({ type: 'keyUp', keyCode })
+  }
+  for (const [text, alias] of [['!yt', 'yt'], ['!You', 'youtube'], ['!y', 'y'], ['!', 'yt']]) {
+    await contents.insertText(text)
+    press('Tab')
+    await waitFor(() => inToolbar(win, 'Boolean(chip)'), `a chip for ${text}`)
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab', modifiers: ['isAutoRepeat'] })
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' })
+    await contents.insertText('lofi')
+    assert.deepEqual(await inToolbar(win, '[document.activeElement === address, fieldText()]'), [true, `!${alias} lofi`])
+    press('Escape')
+    await waitFor(() => inToolbar(win, '!chip && !address.value'), 'the address field to clear')
+  }
+  await contents.insertText('ordinary search')
+  press('Tab')
+  await waitFor(() => inToolbar(win, 'document.activeElement !== address'), 'Tab to move focus')
+})
+
 test('Back and Forward move along the tab\'s pages', async (win) => {
   await visit(win, 'Alpha')
   const tab = await visit(win, 'Beta')
