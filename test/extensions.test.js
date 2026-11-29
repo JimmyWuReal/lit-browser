@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { describe, optionsUrl, iconFile, warnings, asks } = require('../src/extensions')
+const { describe, optionsUrl, iconFile, warnings, asks, addedWarnings, matches, guard } = require('../src/extensions')
 
 const extension = (manifest, extra = {}) => ({ id: 'abc', name: manifest.name, version: manifest.version, manifest, ...extra })
 
@@ -56,4 +56,99 @@ test('asks counts host permissions and content scripts as sites, and Manifest V2
   }), { permissions: ['storage'], origins: ['https://a.com/*', 'https://b.com/*'] })
   assert.deepEqual(asks({ manifest_version: 2, permissions: ['tabs', 'http://*/*'] }), { permissions: ['tabs', 'http://*/*'], origins: ['tabs', 'http://*/*'] })
   assert.deepEqual(asks({}), { permissions: [], origins: [] })
+})
+
+test('addedWarnings is what a newer version would warn of that the one before didn\'t', () => {
+  const before = { permissions: ['storage'], host_permissions: ['https://a.com/*'] }
+  assert.deepEqual(addedWarnings(before, { ...before, permissions: ['storage', 'tabs'] }), ['Read your browsing history'])
+  assert.deepEqual(addedWarnings(before, { ...before, content_scripts: [{ matches: ['<all_urls>'] }] }), ['Read and change all your data on all websites'])
+  assert.deepEqual(addedWarnings(before, { ...before, version: '2' }), [])
+})
+
+test('matches follows Chrome\'s match patterns', () => {
+  assert.ok(matches('<all_urls>', 'https://a.com/x'))
+  assert.ok(!matches('<all_urls>', 'chrome://settings'))
+  assert.ok(matches('*://*.example.com/*', 'http://mail.example.com/inbox?x=1'))
+  assert.ok(matches('*://*.example.com/*', 'https://example.com/'))
+  assert.ok(!matches('*://*.example.com/*', 'https://notexample.com/'))
+  assert.ok(matches('https://a.com/docs/*', 'https://a.com/docs/1'))
+  assert.ok(!matches('https://a.com/docs/*', 'https://a.com/other'))
+  assert.ok(!matches('https://a.com/*', 'http://a.com/'))
+  assert.ok(matches('http://127.0.0.1/*', 'http://127.0.0.1:8080/page'))
+  assert.ok(!matches('not a pattern', 'https://a.com/'))
+})
+
+// A stand-in for electron-chrome-extensions' router, with one extension of
+// each kind of access.
+function fakeRouter() {
+  const sent = []
+  const handlers = new Map()
+  const tabs = [{ id: 1, windowId: 1, index: 0, url: 'https://a.com/', title: 'A', favIconUrl: 'https://a.com/i.png' }, { id: 2, windowId: 1, index: 0, url: 'https://b.com/', title: 'B' }]
+  const cookies = [{ name: 'a', domain: '.a.com', path: '/', secure: true }, { name: 'b', domain: 'b.com', path: '/' }]
+  const handle = (name, callback) => handlers.set(name, { callback })
+  const extensions = {
+    none: { id: 'none', manifest: {} },
+    tabs: { id: 'tabs', manifest: { permissions: ['tabs'] } },
+    site: { id: 'site', manifest: { permissions: ['cookies', 'webNavigation'], host_permissions: ['https://*.a.com/*'] } },
+  }
+  handle('permissions.getAll', ({ extension }) => ({ permissions: extension.manifest.permissions || [], origins: extension.manifest.host_permissions || [] }))
+  for (const name of ['cookies.get', 'cookies.set', 'cookies.remove']) handle(name, (_event, details) => ({ name, details }))
+  handle('cookies.getAll', () => cookies)
+  handle('tabs.get', (_event, id) => tabs.find((tab) => tab.id === id))
+  handle('tabs.insertCSS', () => 'inserted')
+  for (const name of ['tabs.getCurrent', 'tabs.create', 'tabs.update']) handle(name, () => tabs[0])
+  for (const name of ['tabs.query', 'tabs.getAllInWindow']) handle(name, () => tabs)
+  for (const name of ['windows.get', 'windows.getCurrent', 'windows.getLastFocused', 'windows.create', 'windows.update']) handle(name, () => ({ id: 1, tabs }))
+  handle('windows.getAll', () => [{ id: 1, tabs }])
+  for (const name of ['webNavigation.getFrame', 'webNavigation.getAllFrames']) handle(name, () => 'frames')
+  const router = {
+    handlers,
+    listeners: new Map([['tabs.onUpdated', [{ extensionId: 'none' }, { extensionId: 'tabs' }]], ['cookies.onChanged', [{ extensionId: 'none' }, { extensionId: 'site' }]]]),
+    sendEvent: (target, name, ...args) => sent.push({ target, name, args }),
+  }
+  guard(router, { extensionOf: (id) => extensions[id], indexOf: (id) => (id === 2 ? 1 : -1) })
+  const call = (who, name, ...args) => Promise.resolve().then(() => handlers.get(name).callback({ extension: extensions[who] }, ...args))
+  return { router, sent, call }
+}
+
+test('guard lets only extensions with the cookies permission and the site reach cookies', async () => {
+  const { call } = fakeRouter()
+  await assert.rejects(call('none', 'cookies.get', { url: 'https://a.com/' }), /permission/)
+  await assert.rejects(call('tabs', 'cookies.getAll', {}), /permission/)
+  await assert.rejects(call('site', 'cookies.set', { url: 'https://b.com/' }), /permission/)
+  assert.equal((await call('site', 'cookies.remove', { url: 'https://www.a.com/' })).name, 'cookies.remove')
+  assert.deepEqual((await call('site', 'cookies.getAll', {})).map((cookie) => cookie.name), ['a'])
+})
+
+test('guard hides tabs\' addresses and titles from extensions without tabs or the site, and gives their place', async () => {
+  const { call } = fakeRouter()
+  assert.deepEqual(await call('none', 'tabs.get', 2), { id: 2, windowId: 1, index: 1 })
+  assert.equal((await call('tabs', 'tabs.get', 2)).url, 'https://b.com/')
+  const seen = await call('site', 'tabs.query', {})
+  assert.deepEqual(seen.map((tab) => tab.title), ['A', undefined])
+  // Asking by address only finds tabs it may see.
+  assert.deepEqual((await call('none', 'tabs.query', { url: 'https://b.com/*' })), [])
+  assert.deepEqual((await call('none', 'windows.getAll')).map((win) => win.tabs.map((tab) => tab.url)), [[undefined, undefined]])
+  await assert.rejects(call('none', 'tabs.insertCSS', 1, { code: 'a{}' }), /permission/)
+  assert.equal(await call('site', 'tabs.insertCSS', 1, { code: 'a{}' }), 'inserted')
+  await assert.rejects(call('none', 'webNavigation.getAllFrames', { tabId: 1 }), /permission/)
+  assert.equal(await call('site', 'webNavigation.getAllFrames', { tabId: 1 }), 'frames')
+})
+
+test('guard sends each extension events as it may see them', () => {
+  const { router, sent } = fakeRouter()
+  router.sendEvent(undefined, 'tabs.onUpdated', 2, { url: 'https://b.com/', status: 'loading' }, { id: 2, url: 'https://b.com/', title: 'B' })
+  assert.deepEqual(sent.map(({ target, args }) => [target, args[1]]), [['none', { status: 'loading' }], ['tabs', { url: 'https://b.com/', status: 'loading' }]])
+  sent.length = 0
+  // Nothing left to say about a change it may not see.
+  router.sendEvent(undefined, 'tabs.onUpdated', 2, { title: 'B' }, { id: 2, url: 'https://b.com/', title: 'B' })
+  assert.deepEqual(sent.map(({ target }) => target), ['tabs'])
+  sent.length = 0
+  router.sendEvent(undefined, 'cookies.onChanged', { cookie: { domain: '.a.com', path: '/', secure: true } })
+  router.sendEvent(undefined, 'cookies.onChanged', { cookie: { domain: 'b.com', path: '/' } })
+  assert.deepEqual(sent.map(({ target }) => target), ['site'])
+})
+
+test('guard fails loudly when the library lacks a handler it guards', () => {
+  assert.throws(() => guard({ handlers: new Map(), listeners: new Map(), sendEvent() {} }, { extensionOf() {}, indexOf: () => -1 }), /no cookies.get/)
 })

@@ -110,4 +110,146 @@ function asks(manifest) {
   }
 }
 
-module.exports = { STORE_URL, FOLDER, UPDATE_EVERY, describe, optionsUrl, iconFile, warnings, asks }
+// What a newer version would warn of that the one added didn't: an update
+// that asks for more is asked about before it loads.
+function addedWarnings(before, after) {
+  const had = new Set(warnings(asks(before)))
+  return warnings(asks(after)).filter((line) => !had.has(line))
+}
+
+// Whether a host permission's match pattern (https://*.example.com/*,
+// <all_urls>) covers `url`, as Chrome matches them.
+function matches(pattern, url) {
+  let parsed
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  const scheme = parsed.protocol.slice(0, -1)
+  if (pattern === '<all_urls>') return ['http', 'https', 'ws', 'wss', 'ftp', 'file'].includes(scheme)
+  const match = /^(\*|https?|wss?|ftp|file):\/\/([^/]*)(\/.*)$/.exec(pattern)
+  if (!match) return false
+  const [, wanted, host, path] = match
+  if (wanted === '*' ? !['http', 'https', 'ws', 'wss'].includes(scheme) : wanted !== scheme) return false
+  const name = host.replace(/:(\d+|\*)$/, '')
+  if (wanted !== 'file' && name !== '*') {
+    if (name.startsWith('*.')) {
+      const base = name.slice(2)
+      if (parsed.hostname !== base && !parsed.hostname.endsWith(`.${base}`)) return false
+    } else if (parsed.hostname !== name) return false
+  }
+  const glob = new RegExp(`^${path.split('*').map((part) => part.replace(/[\\^$+?.()|[\]{}]/g, '\\$&')).join('.*')}$`)
+  return glob.test(parsed.pathname + parsed.search)
+}
+
+// What an extension was granted, { permissions, origins }: whether it may
+// reach a site, and see a tab's address and title (its `tabs` permission,
+// or the site).
+const reaches = (granted, url) => typeof url === 'string' && granted.origins.some((pattern) => matches(pattern, url))
+const sees = (granted, url) => granted.permissions.includes('tabs') || reaches(granted, url)
+const TAB_PRIVATE = ['url', 'pendingUrl', 'title', 'favIconUrl']
+// A cookie's address, for the sites that reach it.
+const cookieUrl = ({ domain = '', path, secure } = {}) => `${secure ? 'https' : 'http'}://${domain.replace(/^\./, '')}${path || '/'}`
+
+// electron-chrome-extensions answers every extension alike: any one could
+// read every cookie (sign-ins too), every tab's address and title, and every
+// navigation, whatever it asked for when it was added. This puts Chrome's
+// checks around the library's handlers and events, in `router` (its
+// ExtensionRouter: `handlers` by API name, each { callback(event, ...args) }
+// with event.extension; `listeners` by event name; `sendEvent`). Tabs it
+// describes get their place among their window's tabs from `indexOf(tabId)`
+// (-1 if not known), as the library's go stale as tabs move.
+// `extensionOf(id)` is the loaded extension. Throws if the library no longer
+// has a handler it guards, so an update to it can't drop a check unseen.
+function guard(router, { extensionOf, indexOf }) {
+  const permissionsOf = router.handlers.get('permissions.getAll')?.callback
+  const granted = (extension) => {
+    const own = extension && permissionsOf?.({ extension })
+    return {
+      permissions: own?.permissions ?? extension?.manifest?.permissions ?? [],
+      origins: own?.origins ?? extension?.manifest?.host_permissions ?? [],
+    }
+  }
+  const shownTab = (rights, tab) => {
+    if (!tab || typeof tab !== 'object') return tab
+    const shown = { ...tab }
+    const index = indexOf(tab.id)
+    if (index >= 0) shown.index = index
+    if (!sees(rights, tab.url)) for (const key of TAB_PRIVATE) delete shown[key]
+    return shown
+  }
+  const shownWindow = (rights, win) => (win && Array.isArray(win.tabs) ? { ...win, tabs: win.tabs.map((tab) => shownTab(rights, tab)) } : win)
+  const refuse = (name) => { throw new Error(`${name} needs a permission this extension doesn't have.`) }
+  const handlerOf = (name) => {
+    const handler = router.handlers.get(name)
+    if (!handler) throw new Error(`electron-chrome-extensions has no ${name} to guard.`)
+    return handler
+  }
+  const wrap = (name, around) => {
+    const handler = handlerOf(name)
+    const original = handler.callback
+    handler.callback = (event, ...args) => around(granted(event.extension), (...again) => original(event, ...again), args, event)
+  }
+
+  for (const name of ['cookies.get', 'cookies.set', 'cookies.remove']) {
+    wrap(name, (rights, run, [details]) => (rights.permissions.includes('cookies') && reaches(rights, details?.url) ? run(details) : refuse(name)))
+  }
+  wrap('cookies.getAll', async (rights, run, [details]) => {
+    if (!rights.permissions.includes('cookies')) refuse('cookies.getAll')
+    const cookies = await run(details)
+    return Array.isArray(cookies) ? cookies.filter((cookie) => reaches(rights, cookieUrl(cookie))) : cookies
+  })
+  const getTab = handlerOf('tabs.get').callback
+  // CSS can read a page (by its selectors), so only on sites it reaches.
+  wrap('tabs.insertCSS', async (rights, run, [tabId, details], event) => (reaches(rights, (await getTab(event, tabId))?.url) ? run(tabId, details) : refuse('tabs.insertCSS')))
+  for (const name of ['tabs.get', 'tabs.getCurrent', 'tabs.create', 'tabs.update']) {
+    wrap(name, async (rights, run, args) => shownTab(rights, await run(...args)))
+  }
+  for (const name of ['tabs.query', 'tabs.getAllInWindow']) {
+    wrap(name, async (rights, run, args) => {
+      let tabs = await run(...args)
+      if (!Array.isArray(tabs)) return tabs
+      // Asking by address or title tells what a tab shows, so only those it may see answer.
+      const asked = name === 'tabs.query' ? args[0] || {} : {}
+      if (asked.url !== undefined || asked.title !== undefined) tabs = tabs.filter((tab) => sees(rights, tab.url))
+      return tabs.map((tab) => shownTab(rights, tab)).sort((a, b) => a.windowId - b.windowId || a.index - b.index)
+    })
+  }
+  for (const name of ['windows.get', 'windows.getCurrent', 'windows.getLastFocused', 'windows.create', 'windows.update']) {
+    wrap(name, async (rights, run, args) => shownWindow(rights, await run(...args)))
+  }
+  wrap('windows.getAll', async (rights, run, args) => {
+    const windows = await run(...args)
+    return Array.isArray(windows) ? windows.map((win) => shownWindow(rights, win)) : windows
+  })
+  for (const name of ['webNavigation.getFrame', 'webNavigation.getAllFrames']) {
+    wrap(name, (rights, run, args) => (rights.permissions.includes('webNavigation') ? run(...args) : refuse(name)))
+  }
+
+  // Each event goes to each extension as it may see it, or not at all.
+  const eventFor = (rights, name, args) => {
+    switch (name) {
+      case 'tabs.onCreated': return [shownTab(rights, args[0])]
+      case 'tabs.onUpdated': {
+        const [tabId, change = {}, tab] = args
+        const shown = sees(rights, tab?.url) ? change : Object.fromEntries(Object.entries(change).filter(([key]) => !TAB_PRIVATE.includes(key)))
+        return Object.keys(shown).length ? [tabId, shown, shownTab(rights, tab)] : null
+      }
+      case 'windows.onCreated':
+      case 'windows.onBoundsChanged': return [shownWindow(rights, args[0])]
+      case 'cookies.onChanged': return rights.permissions.includes('cookies') && reaches(rights, cookieUrl(args[0]?.cookie)) ? args : null
+      default: return name.startsWith('webNavigation.') && !rights.permissions.includes('webNavigation') ? null : args
+    }
+  }
+  const send = router.sendEvent.bind(router)
+  router.sendEvent = (target, name, ...args) => {
+    const ids = target ? [target] : [...new Set((router.listeners.get(name) || []).map((listener) => listener.extensionId))]
+    for (const id of ids) {
+      const shown = eventFor(granted(extensionOf(id)), name, args)
+      if (shown) send(id, name, ...shown)
+    }
+  }
+}
+
+module.exports = { STORE_URL, FOLDER, UPDATE_EVERY, describe, optionsUrl, iconFile, warnings, asks, addedWarnings, matches, guard }

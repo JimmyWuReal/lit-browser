@@ -592,15 +592,26 @@ function setUpExtensions(profile) {
     removeTab: (page, win) => { if (!page.isDestroyed()) controlsOf(win)?.closePage(page) },
     createWindow: (details) => extensionWindow(profile, details),
     removeWindow: (win) => { if (!win.isDestroyed()) win.close() },
-    // Its place among its window's tabs.
-    assignTabDetails(details, page) {
-      const index = controlsOf(BrowserWindow.fromId(details.windowId))?.indexOfPage(page)
-      if (index >= 0) details.index = index
-    },
     // chrome.permissions.request, for what the extension did not ask for
     // when it was added.
-    requestPermissions: (extension, asked) => confirmMore(profile, extension, asked),
+    requestPermissions: (extension, { permissions = [], origins = [] } = {}) =>
+      confirmMore(profile, extensionStore.describe(extension).name, extensionStore.warnings({ permissions, origins })),
   })
+  // Chrome's permission checks, which the library leaves out: cookies, tabs'
+  // addresses and titles, navigations (see guard in src/extensions.js). Its
+  // router is private, so the library's version is pinned in package.json.
+  extensionStore.guard(profile.extensions.ctx.router, {
+    extensionOf: (id) => ses.extensions.getExtension(id),
+    indexOf: (tabId) => {
+      const page = webContents.fromId(tabId)
+      for (const controls of windowsOf(profile)) {
+        const index = page ? controls.indexOfPage(page) : -1
+        if (index >= 0) return index
+      }
+      return -1
+    },
+  })
+  guardUpdates(profile)
   // After the library's own preload, which the constructor registered.
   for (const type of ['frame', 'service-worker']) ses.registerPreloadScript({ id: `lit-extension-browser-${type}`, type, filePath: EXTENSION_BROWSER_PRELOAD })
   // The toolbar, in the same session, draws the buttons' icons from crx: URLs.
@@ -651,7 +662,7 @@ async function confirmExtension(win, name, lines, { icon, adding = true } = {}) 
     defaultId: 0,
     cancelId: 1,
     message: adding ? `Add “${name}”?` : `“${name}” wants more permissions`,
-    detail: lines.length ? `It can:\n${lines.map((line) => `• ${line}`).join('\n')}` : 'It needs no special permissions.',
+    detail: !lines.length ? 'It needs no special permissions.' : `${adding ? 'It can' : 'It would also be able to'}:\n${lines.map((line) => `• ${line}`).join('\n')}`,
   }
   const { response } = await (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
   return response === 0
@@ -664,9 +675,37 @@ async function confirmInstall({ localizedName, manifest, icon, frame }) {
   const added = await confirmExtension(controls.win, localizedName || manifest.name, extensionStore.warnings(extensionStore.asks(manifest)), { icon })
   return { action: added ? 'allow' : 'deny' }
 }
-function confirmMore(profile, extension, { permissions = [], origins = [] } = {}) {
+function confirmMore(profile, name, lines) {
   const controls = windowsOf(profile).filter((each) => !each.isPrivate).at(-1)
-  return confirmExtension(controls?.win, extensionStore.describe(extension).name, extensionStore.warnings({ permissions, origins }), { adding: false })
+  return confirmExtension(controls?.win, name, lines, { adding: false })
+}
+
+// An update that would let an extension do more than the version added asks
+// first, as in Chrome. electron-chrome-web-store loads an update into the
+// session in place of the version before (see updateExtension there), so
+// loading is where it is caught: refused, the update's files go, the
+// version before loads again, and the library, seeing the load fail, keeps
+// its files. The next check for updates asks again.
+function guardUpdates(profile) {
+  const extensions = profile.session.extensions
+  // Each extension's version loaded last: { name, path, manifest }.
+  const loaded = new Map()
+  extensions.on('extension-loaded', (_event, extension) => loaded.set(extension.id, { name: extensionStore.describe(extension).name, path: extension.path, manifest: extension.manifest }))
+  const load = extensions.loadExtension.bind(extensions)
+  extensions.loadExtension = async (folder, options) => {
+    // A version's folder is in its extension's, named by its id.
+    const before = loaded.get(path.basename(path.dirname(folder)))
+    if (before && before.path !== folder && fs.existsSync(before.path)) {
+      const manifest = JSON.parse(await fs.promises.readFile(path.join(folder, 'manifest.json'), 'utf8'))
+      const added = extensionStore.addedWarnings(before.manifest, manifest)
+      if (added.length && !(await confirmMore(profile, before.name, added))) {
+        await fs.promises.rm(folder, { recursive: true, force: true })
+        await load(before.path, options)
+        throw new Error('The update was refused, so the version before stays.')
+      }
+    }
+    return load(folder, options)
+  }
 }
 
 // A tab an extension opens (chrome.tabs.create, or a link in its popup): in

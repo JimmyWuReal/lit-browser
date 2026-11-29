@@ -508,6 +508,11 @@ test('an installed extension runs in pages, shows its button and menu item, open
   // Clicking the button opens its popup, from which it can open a tab.
   await inToolbar(win, "document.querySelector('.extension-action').click()")
   const popup = await pageAt(`chrome-extension://${extensionId}/popup.html`)
+  // Without the tabs or cookies permission, it sees no tab's address and no cookie.
+  const urls = await popup.executeJavaScript('chrome.tabs.query({}).then((tabs) => tabs.map((tab) => tab.url ?? null))')
+  assert.ok(urls.length && urls.every((url) => url === null))
+  // The library's preload answers a refused call with nothing.
+  assert.equal(await popup.executeJavaScript("chrome.cookies.getAll({}).then((cookies) => (Array.isArray(cookies) ? 'read' : 'refused'), () => 'refused')"), 'refused')
   const before = (await state(win)).tabs.length
   await popup.executeJavaScript(`chrome.tabs.create({ url: '${base}/page/FromExtension' })`)
   await waitForActive(win, loaded('FromExtension'), 'the extension\'s tab')
@@ -519,8 +524,28 @@ test('an installed extension runs in pages, shows its button and menu item, open
   assert.deepEqual(listed.map(({ id, name, version, options }) => ({ id, name, version, options })), [{ id: extensionId, name: 'Lit Test', version: '1.0.0', options: true }])
   assert.match(listed[0].icon, /^data:image\/png;base64,/)
   const ask = dialog.showMessageBox
-  dialog.showMessageBox = async () => ({ response: 0 })
   try {
+    // An update asking for more is asked about first, as the Web Store
+    // library loads it (its updateExtension): refused, the version before
+    // stays and the update's files go; allowed, it loads.
+    const extensions = session.defaultSession.extensions
+    const update = path.join(userData, 'Extensions', extensionId, '1.1.0_0')
+    const install = () => {
+      fs.cpSync(extensionFolder, update, { recursive: true })
+      const manifest = JSON.parse(fs.readFileSync(path.join(update, 'manifest.json'), 'utf8'))
+      fs.writeFileSync(path.join(update, 'manifest.json'), JSON.stringify({ ...manifest, version: '1.1.0', permissions: [...manifest.permissions, 'tabs'] }))
+      extensions.removeExtension(extensionId)
+      return extensions.loadExtension(update)
+    }
+    let asked = null
+    dialog.showMessageBox = async (_win, options) => { asked = options; return { response: 1 } }
+    await assert.rejects(install(), /refused/)
+    assert.equal(asked.message, '“Lit Test” wants more permissions')
+    assert.match(asked.detail, /Read your browsing history/)
+    assert.equal(extensions.getExtension(extensionId).version, '1.0.0')
+    assert.ok(!fs.existsSync(update))
+    dialog.showMessageBox = async () => ({ response: 0 })
+    assert.equal((await install()).version, '1.1.0')
     const after = await settings.executeJavaScript(`window.lit.settings.removeExtension('${extensionId}')`)
     assert.deepEqual(after.extensions, [])
   } finally {
