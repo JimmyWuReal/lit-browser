@@ -265,6 +265,7 @@
     .extension-action { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 8px; animation: profile-in 200ms var(--settle); }
     .extension-action img { grid-area: 1 / 1; width: 16px; height: 16px; object-fit: contain; }
     .extension-action.no-icon img { visibility: hidden; }
+    .extension-action.is-off img, .extension-action.is-off .extension-letter { opacity: 0.4; filter: grayscale(1); }
     .extension-letter {
       display: none;
       grid-area: 1 / 1;
@@ -1761,6 +1762,9 @@
         const text = typeof shown.text === 'string' ? shown.text : ''
         parts.badge.textContent = text
         parts.badge.style.setProperty('--badge', badgeColor(shown.color) || '#5c5c5c')
+        parts.badge.style.color = badgeColor(shown.textColor) || ''
+        // A button the extension turned off for this page opens nothing.
+        parts.button.classList.toggle('is-off', shown.enabled === false)
       }
     }
 
@@ -2916,6 +2920,7 @@
     window.lit.onTabs(render)
     window.lit.onExtensionActions(loadExtensionActions)
     loadExtensionActions()
+    window.lit.onExtensionClick((id) => extensionButtons.get(id)?.button.click())
     window.lit.onBookmarks(drawBookmarks)
     window.lit.onTiles(drawTiles)
     window.lit.onDownloads(drawDownloads)

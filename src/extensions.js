@@ -235,6 +235,9 @@ function rightsOf(router) {
   }
 }
 
+// Events only extensions with a permission hear, by API.
+const EVENT_PERMISSIONS = { webNavigation: 'webNavigation', bookmarks: 'bookmarks', history: 'history', downloads: 'downloads', sessions: 'sessions' }
+
 function guard(router, { extensionOf, indexOf, isActive = () => undefined, currentWindowId = () => undefined, urlOf = () => undefined, closeTab = () => {} }) {
   const permissionsOf = router.handlers.get('permissions.getAll')?.callback
   const granted = rightsOf(router)
@@ -317,14 +320,17 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
   for (const name of ['tabs.query', 'tabs.getAllInWindow']) {
     wrap(name, async (rights, run, args) => {
       const asked = name === 'tabs.query' ? args[0] || {} : {}
-      // Lit answers these itself (see isActive and currentWindowId).
-      const { active, currentWindow, lastFocusedWindow, ...rest } = asked
+      // Lit answers these itself (see isActive and currentWindowId), and
+      // matches addresses as Chrome does (any port, *.site), which the
+      // library doesn't.
+      const { active, currentWindow, lastFocusedWindow, url, ...rest } = asked
       const current = currentWindowId()
       if (rest.windowId === -2 && current !== undefined) rest.windowId = current
       let tabs = await (name === 'tabs.query' ? run(rest) : run(...args))
       if (!Array.isArray(tabs)) return tabs
       // Asking by address or title tells what a tab shows, so only those it may see answer.
       if (asked.url !== undefined || asked.title !== undefined) tabs = tabs.filter((tab) => sees(rights, tab.url))
+      if (url !== undefined) tabs = tabs.filter((tab) => typeof tab.url === 'string' && [url].flat().some((pattern) => matches(pattern, tab.url)))
       tabs = tabs.map((tab) => shownTab(rights, tab)).sort(byPlace)
       if (active !== undefined) tabs = tabs.filter((tab) => tab.active === active)
       for (const inCurrent of [currentWindow, lastFocusedWindow]) {
@@ -400,7 +406,10 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
       // in Chrome; without that, the tab goes as any other.
       case 'browserAction.onClicked': return [clickedTab(rights, args[0])]
       case 'contextMenus.onClicked': return [args[0], clickedTab(rights, args[1])]
-      default: return name.startsWith('webNavigation.') && !rights.permissions.includes('webNavigation') ? null : args
+      default: {
+        const needed = EVENT_PERMISSIONS[name.split('.')[0]]
+        return needed && !rights.permissions.includes(needed) ? null : args
+      }
     }
   }
   const send = router.sendEvent.bind(router)

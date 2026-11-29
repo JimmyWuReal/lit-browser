@@ -15,7 +15,7 @@
 // A private window (⇧⌘N) browses in an in-memory session of its own and
 // keeps nothing once it closes (see privateSession), except the bookmarks
 // someone adds in it. Every window belongs to one profile (see openProfile).
-const { app, BrowserWindow, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage, screen, session, shell, systemPreferences, webContents } = require('electron')
+const { app, BrowserWindow, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage, screen, session, shell, systemPreferences, webContents, webFrameMain } = require('electron')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const fs = require('node:fs')
@@ -52,6 +52,7 @@ const { ElectronChromeExtensions } = require('electron-chrome-extensions')
 const webStore = require('electron-chrome-web-store')
 const extensionStore = require('./extensions')
 const { createExtensionRequests } = require('./extension-requests')
+const extensionHost = require('./extension-host')
 
 // Keep in sync with .strip and .bar heights in index.html.
 const STRIP_HEIGHT = 38
@@ -151,7 +152,7 @@ let currentProfile
 function openProfile({ id, name, color }) {
   const folder = profileStore.folder(app.getPath('userData'), id)
   const partition = profileStore.partition(id)
-  const files = Object.fromEntries(['settings', 'zoom', 'permissions', 'passwords', 'history', 'bookmarks', 'tiles'].map((file) => [file, path.join(folder, `${file}.json`)]))
+  const files = Object.fromEntries(['settings', 'zoom', 'permissions', 'passwords', 'history', 'bookmarks', 'tiles', 'extension-shortcuts'].map((file) => [file, path.join(folder, `${file}.json`)]))
   const own = settingsStore.load(files.settings)
   const profile = {
     id, name, color, files, folder,
@@ -640,6 +641,92 @@ function setUpExtensions(profile) {
     },
     setBadge: (extension, tabId, text) => router.handlers.get('browserAction.setBadgeText')?.callback({ extension }, { tabId, text }),
   })
+  // The other APIs Lit answers itself (src/extension-host.js), from its tabs,
+  // bookmarks, history and downloads.
+  const ownTab = (tabId) => {
+    const tab = tabOf(tabId)
+    return tab && { ...tab, windowId: tab.controls.win.id }
+  }
+  const lastWindow = () => windowsOf(profile).filter((each) => !each.isPrivate).at(-1)
+  const downloadsHere = () => downloadsOf(ses)
+  extensionHost.setUpHost({
+    router,
+    api: profile.extensions.api,
+    ses,
+    lit: {
+      rights: extensionStore.rightsOf(router),
+      clickAction: (id, windowId) => {
+        const controls = windowsOf(profile).find((each) => !each.isPrivate && each.win.id === windowId) || lastWindow()
+        if (!controls) throw new Error('No window to open the popup in.')
+        controls.clickExtension(id)
+      },
+      commands: (id) => extensionCommands(profile).find(({ extension }) => extension.id === id)?.commands || [],
+      tabOf: ownTab,
+      activeTab: (windowId) => {
+        const controls = windowsOf(profile).find((each) => !each.isPrivate && each.win.id === windowId) || lastWindow()
+        const page = controls?.activePage()
+        return page && !page.isDestroyed() ? { page, controls, windowId: controls.win.id } : null
+      },
+      duplicate: ({ page, controls }) => controls.duplicatePage(page),
+      move: ({ page, controls }, index) => controls.movePage(page, index),
+      select: ({ page, controls }) => controls.selectPage(page),
+      bookmarks: () => profile.bookmarks,
+      setBookmarks: (next) => setBookmarks(profile, next),
+      visited: () => profile.visited,
+      visit: (url) => { if (typeof url === 'string') recordVisit(profile, url, '') },
+      unvisit: (gone) => setVisited(profile, profile.visited.filter((entry) => !gone(entry)), { now: true }),
+      recentlyClosed: () => [...profile.closed].reverse().map((entry, i) => {
+        const tab = (history) => {
+          const page = history?.entries?.[history.index] || {}
+          return { url: page.url || '', title: page.title || '', sessionId: String(profile.closed.length - 1 - i), index: 0, windowId: -1, active: false, pinned: false, highlighted: false, incognito: false, selected: false, discarded: false, autoDiscardable: true, groupId: -1 }
+        }
+        const lastModified = Math.floor((entry.time || Date.now()) / 1000)
+        return entry.tabs
+          ? { lastModified, window: { sessionId: String(profile.closed.length - 1 - i), tabs: entry.tabs.map(tab), incognito: false, alwaysOnTop: false, focused: false, state: 'normal', type: 'normal' } }
+          : { lastModified, tab: tab(entry.history) }
+      }),
+      restoreClosed: (sessionId) => {
+        // Only the one closed last comes back, as Reopen Closed Tab does.
+        if (sessionId !== undefined && String(sessionId) !== String(profile.closed.length - 1)) throw new Error('Lit can only reopen the tab or window closed last.')
+        reopenClosed(lastWindow())
+      },
+      search: (text, disposition, tab) => {
+        const url = toUrl(text, profile.settings.searchEngine)
+        if (tab) return tab.controls.navigatePage(tab.page, url)
+        if (disposition === 'NEW_WINDOW') return createWindow({ profile, url })
+        extensionTab(profile, { url, active: true })
+      },
+      downloads: downloadsHere,
+      download: (extension, options) => downloadForExtension(profile, extension, options),
+      fileExists: (file) => Boolean(file) && fs.existsSync(file),
+      eraseDownloads: (ids) => {
+        const erased = downloads.filter((download) => download.session === ses && ids.includes(download.id))
+        if (!erased.length) return
+        downloads.splice(0, downloads.length, ...downloads.filter((download) => !erased.includes(download)))
+        downloadsChanged(true)
+        for (const download of erased) router.sendEvent(undefined, 'downloads.onErased', download.id)
+      },
+      openDownload: (download) => { if (download.state === 'completed') shell.openPath(download.path) },
+      showDownload: (download) => (download ? download.path && shell.showItemInFolder(download.path) : shell.openPath(app.getPath('downloads'))),
+      removeDownloadFile: async (download) => {
+        if (download.state !== 'completed') throw new Error('Download must be complete.')
+        await fs.promises.rm(download.path, { force: true })
+      },
+      signIn: (url, finish, interactive) => extensionSignIn(profile, url, finish, interactive),
+    },
+  })
+  // Pages that fail to load (webNavigation.onErrorOccurred), which the
+  // library never says.
+  profile.extensions.ctx.store.on('tab-added', (page) => {
+    page.on('did-fail-load', (_event, code, description, url, isMainFrame, processId, routingId) => {
+      if (code === -3) return
+      const frame = webFrameMain.fromId(processId, routingId)
+      router.sendEvent(undefined, 'webNavigation.onErrorOccurred', {
+        tabId: page.id, url, processId, frameId: isMainFrame || !frame ? 0 : frame.frameTreeNodeId, parentFrameId: isMainFrame ? -1 : 0,
+        error: `net::${description}`, timeStamp: Date.now(), documentLifecycle: 'active', frameType: isMainFrame ? 'outermost_frame' : 'sub_frame',
+      })
+    })
+  })
   // The toolbar, in the same session, draws the buttons' icons from crx: URLs.
   ElectronChromeExtensions.handleCRXProtocol(ses)
   // A button's popup opens links as tabs, as in Chrome, not windows of their own.
@@ -649,7 +736,11 @@ function setUpExtensions(profile) {
       return { action: 'deny' }
     })
   })
-  const changed = () => { for (const controls of windowsOf(profile)) controls.extensionsChanged() }
+  const changed = () => {
+    for (const controls of windowsOf(profile)) controls.extensionsChanged()
+    // Their keyboard shortcuts are in the menu (see buildMenu).
+    if (profile === currentProfile) Menu.setApplicationMenu(buildMenu())
+  }
   ses.extensions.on('extension-loaded', changed)
   ses.extensions.on('extension-unloaded', changed)
   // A Manifest V3 extension runs in a service worker, which Electron leaves
@@ -803,6 +894,90 @@ function extensionWindow(profile, { url } = {}) {
   return controls.win
 }
 
+// The profile's extensions' keyboard shortcuts (chrome.commands), each
+// extension's [{ name, description, accelerator }]: what was chosen in
+// Settings (kept in extension-shortcuts.json), else what it suggests,
+// unless Lit or another extension uses it (see assignShortcuts).
+function extensionCommands(profile) {
+  if (!profile.extensionShortcuts) {
+    try {
+      profile.extensionShortcuts = JSON.parse(fs.readFileSync(profile.files['extension-shortcuts'], 'utf8'))
+    } catch {
+      profile.extensionShortcuts = {}
+    }
+  }
+  const taken = new Set(Object.entries(profile.settings).filter(([key, value]) => key.startsWith('shortcuts.') && value).map(([, value]) => value))
+  return extensionHost.assignShortcuts(profile.session.extensions.getAllExtensions(), profile.extensionShortcuts, taken)
+}
+// A shortcut for an extension's command, chosen in Settings ('' for none).
+// Answers an error, or null once it is saved.
+function setExtensionShortcut(profile, id, command, accelerator) {
+  const extension = profile.session.extensions.getExtension(id)
+  if (!extension || !extensionHost.commandsOf(extension.manifest).some((each) => each.name === command)) return 'That extension has no such command.'
+  if (accelerator) {
+    const problem = shortcuts.problem(accelerator)
+    if (problem) return problem
+    const litCommand = settingsStore.SETTINGS.find((setting) => setting.type === 'shortcut' && profile.settings[setting.key] === accelerator)
+    if (litCommand) return `${shortcuts.label(accelerator)} is used by ${litCommand.label}.`
+    const other = extensionCommands(profile).flatMap(({ extension: each, commands }) => commands.map((one) => ({ each, one })))
+      .find(({ each, one }) => one.accelerator === accelerator && !(each.id === id && one.name === command))
+    if (other) return `${shortcuts.label(accelerator)} is used by ${extensionStore.describe(other.each).name}.`
+  }
+  const next = { ...profile.extensionShortcuts, [id]: { ...profile.extensionShortcuts[id], [command]: accelerator } }
+  try {
+    settingsStore.save(profile.files['extension-shortcuts'], next)
+  } catch {
+    return 'Couldn’t save the shortcut.'
+  }
+  profile.extensionShortcuts = next
+  if (profile === currentProfile) Menu.setApplicationMenu(buildMenu())
+  return null
+}
+// A shortcut pressed: the extension's button for _execute_action, else its
+// commands.onCommand with the tab on show.
+function runExtensionCommand(profile, id, command, controls) {
+  if (!controls || controls.isPrivate || controls.profile !== profile) return
+  const extension = profile.session.extensions.getExtension(id)
+  if (!extension) return
+  if (command === '_execute_action' || command === '_execute_browser_action') return controls.clickExtension(id)
+  const page = controls.activePage()
+  const router = profile.extensions.ctx.router
+  Promise.resolve(page && !page.isDestroyed() ? router.handlers.get('tabs.get').callback({ extension }, page.id) : undefined)
+    .catch(() => undefined)
+    .then((tab) => router.sendEvent(id, 'commands.onCommand', command, tab))
+}
+
+// chrome.identity.launchWebAuthFlow: the sign-in page in a window of its
+// own, in the profile's session, until it reaches the extension's own
+// address (`finish`), which it answers; closing the window refuses it. A
+// flow that isn't interactive gets a moment to finish unseen.
+function extensionSignIn(profile, url, finish, interactive) {
+  return new Promise((resolve, reject) => {
+    const win = new BrowserWindow({ width: 520, height: 680, show: false, title: 'Sign in', webPreferences: { session: profile.session, sandbox: true, contextIsolation: true } })
+    let done = false
+    const end = (error, result) => {
+      if (done) return
+      done = true
+      if (!win.isDestroyed()) win.destroy()
+      if (error) reject(error)
+      else resolve(result)
+    }
+    const check = (event, next) => {
+      if (!next.startsWith(finish)) return
+      event?.preventDefault?.()
+      end(null, next)
+    }
+    win.webContents.on('will-redirect', (event) => check(event, event.url))
+    win.webContents.on('will-navigate', (event) => check(event, event.url))
+    win.webContents.on('did-navigate', (_event, next) => check(null, next))
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    win.on('closed', () => end(new Error('The user did not approve access.')))
+    if (interactive) win.once('ready-to-show', () => win.show())
+    else setTimeout(() => end(new Error('User interaction required.')), 10_000)
+    win.loadURL(url).catch(() => {})
+  })
+}
+
 // What Settings lists of the profile's extensions, by name, each with its
 // icon as a data: URL (or null), read once per version.
 const extensionIcons = new Map()
@@ -816,9 +991,22 @@ function extensionIcon(extension) {
   }
   return extensionIcons.get(key)
 }
-const extensionsOf = (profile) => profile.session.extensions.getAllExtensions()
-  .map((extension) => ({ ...extensionStore.describe(extension), icon: extensionIcon(extension) }))
-  .sort((a, b) => a.name.localeCompare(b.name))
+const extensionsOf = (profile) => {
+  const commands = new Map(extensionCommands(profile).map(({ extension, commands: list }) => [extension.id, list]))
+  return profile.session.extensions.getAllExtensions()
+    .map((extension) => ({
+      ...extensionStore.describe(extension),
+      icon: extensionIcon(extension),
+      // Its keyboard shortcuts: what each does, and its keys ('' for none).
+      commands: (commands.get(extension.id) || []).map(({ name, description, accelerator }) => ({
+        name,
+        label: name === '_execute_action' || name === '_execute_browser_action' ? 'Open the extension' : /^__MSG_\w+__$/.test(description) || !description ? name : description,
+        accelerator,
+        keys: accelerator ? shortcuts.label(accelerator) : '',
+      })),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
 
 // Removes an extension, after asking, from Settings or its button's menu.
 // Answers with the Settings state.
@@ -882,6 +1070,10 @@ function setVisited(profile, next, { now = false } = {}) {
     profile.visited = before
     return false
   }
+  // Extensions hear of pages taken out of history (chrome.history).
+  const kept = new Set(next.map((entry) => entry.url))
+  const gone = before.filter((entry) => !kept.has(entry.url)).map((entry) => entry.url)
+  if (gone.length) profile.extensions?.ctx.router.sendEvent(undefined, 'history.onVisitRemoved', { allHistory: next.length === 0, urls: gone })
   if (!now) {
     clearTimeout(profile.historySave)
     profile.historySave = setTimeout(() => saveVisited(profile), 1000)
@@ -901,6 +1093,8 @@ function recordVisit(profile, url, title) {
   const previous = profile.visited.find((entry) => entry.url === url) || null
   const time = lastVisitTime = Math.max(Date.now(), lastVisitTime + 1)
   setVisited(profile, historyStore.visit(profile.visited, { url, title, time }))
+  const entry = profile.visited.find((each) => each.url === url)
+  if (entry) profile.extensions?.ctx.router.sendEvent(undefined, 'history.onVisited', { id: entry.url, url: entry.url, title: entry.title, lastVisitTime: entry.time, visitCount: 1, typedCount: 0 })
   return { url, time, previous }
 }
 
@@ -926,8 +1120,11 @@ function setBookmarks(profile, next) {
   } catch {
     return false
   }
+  const before = profile.bookmarks
   profile.bookmarks = next
   for (const controls of windowsOf(profile)) controls.bookmarksChanged()
+  // Extensions hear what changed (chrome.bookmarks).
+  for (const [name, ...args] of extensionHost.bookmarkEvents(before, next)) profile.extensions?.ctx.router.sendEvent(undefined, name, ...args)
   return true
 }
 
@@ -1183,12 +1380,22 @@ const unfinished = new Set()
 const askWhereToSave = (ses, profile) => profile.settings.downloadLocation !== 'downloads' || privateSessions.has(ses)
 function trackDownload(item, ses, profile) {
   let file = null
-  if (!askWhereToSave(ses, profile)) {
-    file = downloadsStore.uniquePath(app.getPath('downloads'), item.getFilename(), (candidate) => downloading.has(candidate) || fs.existsSync(candidate))
+  // One an extension started (chrome.downloads.download) goes where it said.
+  const asked = takeExtensionDownload(ses, item.getURL())
+  const named = asked?.options.filename ? asked.options.filename.split(/[\\/]+/).filter(Boolean) : null
+  const ask = asked && typeof asked.options.saveAs === 'boolean' ? asked.options.saveAs || asked.options.conflictAction === 'prompt' : askWhereToSave(ses, profile)
+  if (!ask) {
+    const folder = named ? path.join(app.getPath('downloads'), ...named.slice(0, -1)) : app.getPath('downloads')
+    const name = named ? named.at(-1) : item.getFilename()
+    if (named) fs.mkdirSync(folder, { recursive: true })
+    file = asked?.options.conflictAction === 'overwrite'
+      ? path.join(folder, name)
+      : downloadsStore.uniquePath(folder, name, (candidate) => downloading.has(candidate) || fs.existsSync(candidate))
     downloading.add(file)
     item.setSavePath(file)
   }
-  const download = { id: nextDownloadId++, item, session: ses, path: '', state: 'progressing', received: 0, total: 0, speed: 0 }
+  const download = { id: nextDownloadId++, item, session: ses, path: '', state: 'progressing', received: 0, total: 0, speed: 0, url: item.getURL(), mime: item.getMimeType(), startTime: Date.now(), extensionId: asked?.extension.id }
+  asked?.resolve(download.id)
   const read = (state) => {
     download.state = state
     download.path = item.getSavePath()
@@ -1201,11 +1408,29 @@ function trackDownload(item, ses, profile) {
     downloads.unshift(download)
     return true
   }
-  item.on('updated', (_event, state) => downloadsChanged(read(state)))
+  // Extensions hear of the profile's downloads (chrome.downloads).
+  const told = { item: null }
+  const tell = () => {
+    if (privateSessions.has(ses) || !download.path || download.dropped) return
+    const now = extensionHost.downloadItem(download)
+    const router = profile.extensions?.ctx.router
+    if (!told.item) router?.sendEvent(undefined, 'downloads.onCreated', now)
+    else {
+      const delta = { id: download.id }
+      for (const key of ['url', 'finalUrl', 'filename', 'state', 'paused', 'canResume', 'error', 'endTime', 'totalBytes', 'fileSize', 'exists', 'mime']) {
+        if (told.item[key] !== now[key]) delta[key] = { ...(told.item[key] !== undefined && { previous: told.item[key] }), ...(now[key] !== undefined && { current: now[key] }) }
+      }
+      if (Object.keys(delta).length > 1) router?.sendEvent(undefined, 'downloads.onChanged', delta)
+    }
+    told.item = now
+  }
+  item.on('updated', (_event, state) => { downloadsChanged(read(state)); tell() })
   item.once('done', (_event, state) => {
     unfinished.delete(download)
     if (file) downloading.delete(file)
+    download.endTime = Date.now()
     read(state === 'interrupted' ? 'failed' : state)
+    tell()
     // Done with Electron's item; the list keeps what it last said.
     download.item = null
     // The Dock's Downloads stack is shared, so a private one doesn't bounce it.
@@ -1214,6 +1439,34 @@ function trackDownload(item, ses, profile) {
   })
   unfinished.add(download)
   if (read('progressing')) downloadsChanged(true)
+  tell()
+}
+
+// Downloads extensions asked for, by session, each waiting for Electron's
+// item: { url, extension, options, resolve }.
+const extensionDownloads = new Map()
+function takeExtensionDownload(ses, url) {
+  const waiting = extensionDownloads.get(ses) || []
+  const at = waiting.findIndex((each) => each.url === url)
+  if (at === -1) return null
+  const [asked] = waiting.splice(at, 1)
+  clearTimeout(asked.timer)
+  return asked
+}
+// chrome.downloads.download: the download's id once it starts.
+function downloadForExtension(profile, extension, options) {
+  return new Promise((resolve, reject) => {
+    const ses = profile.session
+    const asked = { url: options.url, extension, options, resolve }
+    // A download that never starts (the server refuses it) is an error.
+    asked.timer = setTimeout(() => {
+      if (takeExtensionDownload(ses, options.url)) reject(new Error('The download didn’t start.'))
+    }, 30_000)
+    if (!extensionDownloads.has(ses)) extensionDownloads.set(ses, [])
+    extensionDownloads.get(ses).push(asked)
+    const headers = Array.isArray(options.headers) ? Object.fromEntries(options.headers.filter((each) => each && typeof each.name === 'string').map(({ name, value }) => [name, String(value ?? '')])) : undefined
+    ses.downloadURL(options.url, headers ? { headers } : undefined)
+  })
 }
 
 // A session going away takes its downloads with it, those on their way (or in
@@ -3154,6 +3407,26 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       if (tab) closeTab(tab.id)
     },
     indexOfPage: (page) => tabs.findIndex((tab) => tab.page === page),
+    // chrome.tabs.duplicate and move, and search.query in a tab.
+    duplicatePage(page) {
+      const tab = tabOf(page)
+      return tab ? addTab({ ...tab.copy(), index: tabs.indexOf(tab) + 1 }).page : null
+    },
+    movePage(page, index) {
+      const tab = tabOf(page)
+      if (!tab) return
+      const rest = ids().filter((id) => id !== tab.id)
+      arrange(moved(ids(), tab.id, index >= 0 && index < rest.length ? rest[index] : null))
+    },
+    navigatePage(page, url) {
+      const tab = tabOf(page)
+      if (!tab) return
+      tab.started = true
+      if (tab.id === activeId) show(tab)
+      tab.page.loadURL(url).catch(() => {})
+    },
+    // An extension's button, clicked by its shortcut or action.openPopup.
+    clickExtension: (id) => win.webContents.send('extension-click', id),
     openForExtension({ url, active = true, index }) {
       if (active) closePopup()
       return addTab({ url, background: !active, index: Number.isInteger(index) && index >= 0 && index <= tabs.length ? index : tabs.length }).page
@@ -3529,6 +3802,9 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Downloads', accelerator: key('downloads'), click: togglePopup('downloads') },
         { label: 'Extensions', accelerator: key('extensions'), click: (_item, win) => (controlsOf(win) || createWindow()).openPopup('settings', 'extensions') },
+        // The extensions' own shortcuts (chrome.commands), out of sight.
+        ...extensionCommands(currentProfile).flatMap(({ extension, commands }) => commands.filter((command) => command.accelerator).map((command) =>
+          hidden(`${extensionStore.describe(extension).name}: ${command.description || command.name}`, command.accelerator, (_item, win) => runExtensionCommand(currentProfile, extension.id, command.name, controlsOf(win))))),
         { type: 'separator' },
         { role: 'front' },
       ],
@@ -3724,6 +4000,11 @@ ipcMain.handle('cookies-get', fromSettings((c) => cookiesState(c.profile)))
 // Extensions: removing one (after asking) answers with the state; its
 // options and the Web Store open in a tab, closing Settings.
 ipcMain.handle('extensions-remove', fromSettings((c, id) => (typeof id === 'string' ? removeExtension(c.win, c.profile, id) : settingsState(c.profile))))
+ipcMain.handle('extensions-shortcut', fromSettings((c, id, command, accelerator) => {
+  if (typeof id !== 'string' || typeof command !== 'string' || typeof accelerator !== 'string') return settingsState(c.profile)
+  const error = setExtensionShortcut(c.profile, id, command, accelerator)
+  return settingsState(c.profile, error || undefined)
+}))
 ipcMain.on('extensions-options', fromSettings((c, id) => {
   const extension = typeof id === 'string' && c.profile.session.extensions.getExtension(id)
   const url = extension && extensionStore.optionsUrl(extension)

@@ -101,6 +101,22 @@ function mainWorld(key) {
       }
     }
   }
+  // An ImageData, or one per size, as PNG data: URLs; undefined for none.
+  async function iconData(data) {
+    if (!data || typeof data !== 'object') return undefined
+    const png = async (image) => {
+      const canvas = new OffscreenCanvas(image.width, image.height)
+      canvas.getContext('2d').putImageData(image, 0, 0)
+      const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer())
+      let text = ''
+      for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+      return `data:image/png;base64,${btoa(text)}`
+    }
+    if (typeof ImageData !== 'undefined' && data instanceof ImageData) return png(data)
+    const sizes = {}
+    for (const [size, image] of Object.entries(data)) if (image && image.width) sizes[size] = await png(image)
+    return sizes
+  }
   // The constants of one of Chromium's own APIs, kept as they are.
   const constants = (api) => {
     const kept = {}
@@ -131,6 +147,56 @@ function mainWorld(key) {
         onRuleMatchedDebug: new Event(),
       })
     }
+    // APIs Electron has none of, for extensions that ask for them.
+    const api = (namespace, names) => Object.fromEntries(names.map((name) => [name, call(`${namespace}.${name}`)]))
+    const events = (namespace, names) => Object.fromEntries(names.map((name) => [name, new Event(`${namespace}.${name}`)]))
+    if (permissions.has('bookmarks') && !chrome.bookmarks) {
+      add('bookmarks', {
+        ...api('bookmarks', ['get', 'getChildren', 'getRecent', 'getTree', 'getSubTree', 'search', 'create', 'move', 'update', 'remove', 'removeTree']),
+        ...events('bookmarks', ['onCreated', 'onRemoved', 'onChanged', 'onMoved', 'onChildrenReordered', 'onImportBegan', 'onImportEnded']),
+        MAX_WRITE_OPERATIONS_PER_HOUR: 1000000,
+        MAX_SUSTAINED_WRITE_OPERATIONS_PER_MINUTE: 1000000,
+      })
+    }
+    if (permissions.has('history') && !chrome.history) {
+      add('history', {
+        ...api('history', ['search', 'getVisits', 'addUrl', 'deleteUrl', 'deleteRange', 'deleteAll']),
+        ...events('history', ['onVisited', 'onVisitRemoved']),
+      })
+    }
+    if (permissions.has('sessions') && !chrome.sessions) {
+      add('sessions', { ...api('sessions', ['getRecentlyClosed', 'getDevices', 'restore']), ...events('sessions', ['onChanged']), MAX_SESSION_RESULTS: 25 })
+    }
+    if (permissions.has('search') && !chrome.search) add('search', { query: call('search.query') })
+    // Lit has no tab groups: there are none to find, and none can be made.
+    if (permissions.has('tabGroups') && !chrome.tabGroups) {
+      const none = () => Promise.reject(new Error('Lit has no tab groups.'))
+      add('tabGroups', {
+        TAB_GROUP_ID_NONE: -1,
+        Color: { BLUE: 'blue', CYAN: 'cyan', GREEN: 'green', GREY: 'grey', ORANGE: 'orange', PINK: 'pink', PURPLE: 'purple', RED: 'red', YELLOW: 'yellow' },
+        query: (_info, callback) => (callback ? callback([]) : Promise.resolve([])),
+        get: none,
+        update: none,
+        move: none,
+        ...events('tabGroups', ['onCreated', 'onMoved', 'onRemoved', 'onUpdated']),
+      })
+    }
+    if (permissions.has('identity') && !chrome.identity) {
+      add('identity', {
+        getRedirectURL: (path = '') => `https://${id}.chromiumapp.org/${String(path).replace(/^\//, '')}`,
+        launchWebAuthFlow: call('identity.launchWebAuthFlow'),
+        getAuthToken: (_details, callback) => {
+          const error = new Error('Lit can’t sign in to Chrome.')
+          if (!callback) return Promise.reject(error)
+          setTimeout(() => callback())
+          return undefined
+        },
+        removeCachedAuthToken: () => Promise.resolve(),
+        clearAllCachedAuthTokens: () => Promise.resolve(),
+        getProfileUserInfo: (_details, callback) => (callback ? callback({ email: '', id: '' }) : Promise.resolve({ email: '', id: '' })),
+        onSignInChanged: new Event(),
+      })
+    }
     return
   }
 
@@ -149,6 +215,31 @@ function mainWorld(key) {
       if (value?.constructor?.name === 'ExtensionEvent' && typeof value.name === 'string') api[name] = new Event(value.name)
     }
   }
+
+  // What the library leaves out of its APIs, or only pretends to do.
+  if (chrome.contextMenus) chrome.contextMenus.update = call('contextMenus.update')
+  for (const action of new Set([chrome.action, chrome.browserAction].filter(Boolean))) {
+    action.enable = call('browserAction.enable')
+    action.disable = call('browserAction.disable')
+    action.isEnabled = call('browserAction.isEnabled')
+    action.setBadgeTextColor = call('browserAction.setBadgeTextColor')
+    action.getBadgeTextColor = call('browserAction.getBadgeTextColor')
+    // An icon drawn by the extension (ImageData) goes to main as a picture.
+    const setIcon = call('browserAction.setIcon')
+    action.setIcon = (details = {}, callback) => {
+      const promise = iconData(details.imageData).then((imageData) => setIcon({ ...details, ...(imageData && { imageData }) }))
+      if (!callback) return promise
+      promise.then(() => callback(), () => callback())
+      return undefined
+    }
+  }
+  if (chrome.tabs) {
+    for (const name of ['duplicate', 'move', 'highlight', 'captureVisibleTab', 'detectLanguage', 'discard', 'group', 'ungroup']) chrome.tabs[name] = call(`tabs.${name}`)
+  }
+  if (chrome.downloads && permissions.has('downloads')) {
+    for (const name of ['download', 'search', 'pause', 'resume', 'cancel', 'erase', 'open', 'show', 'showDefaultFolder', 'removeFile', 'getFileIcon', 'setUiOptions', 'acceptDanger']) chrome.downloads[name] = call(`downloads.${name}`)
+  }
+  if (chrome.topSites) chrome.topSites.get = call('topSites.get')
 
   // chrome.webRequest: each listener's filter goes to main, which sends a
   // request to the listeners whose filters it passes (by key).

@@ -94,6 +94,9 @@ contextBridge.exposeInMainWorld('lit', {
   activateExtension: (id, tabId, rect) => ipcRenderer.invoke('crx-msg-remote', '_self', 'browserAction.activate', { eventType: 'click', extensionId: id, tabId, anchorRect: rect, alignment: '' }),
   // A button's right-click menu, at { x, y } in the window.
   showExtensionMenu: (id, at) => ipcRenderer.send('extension-menu', id, at),
+  // Main asks for a button to be clicked (an extension's shortcut, or
+  // action.openPopup), so its popup hangs from it.
+  onExtensionClick: (callback) => on('extension-click', callback),
   openDownloads: () => ipcRenderer.send('open-downloads'),
   // The downloads indicator: { count, active, progress }, `progress` being
   // 0–1, or null while none is running or one has no known size.
@@ -193,10 +196,14 @@ contextBridge.exposeInMainWorld('lit', {
     cookies: () => ipcRenderer.invoke('cookies-get'),
     removeCookies: (target) => ipcRenderer.invoke('cookies-remove', target),
     // The profile's extensions come with the state, as `extensions`: [{ id,
-    // name, version, description, options, icon }]. Removing one asks first
+    // name, version, description, options, icon, commands: [{ name, label,
+    // accelerator }] }]. Removing one asks first
     // and answers with the state; its options and the Chrome Web Store open
     // in a tab.
     removeExtension: (id) => ipcRenderer.invoke('extensions-remove', id),
+    // An extension command's shortcut ('' for none): the state, with
+    // `error` if it can't be used.
+    setExtensionShortcut: (id, command, accelerator) => ipcRenderer.invoke('extensions-shortcut', id, command, accelerator),
     openExtensionOptions: (id) => ipcRenderer.send('extensions-options', id),
     openWebStore: () => ipcRenderer.send('extensions-store'),
     // Profiles. All but openProfile answer with the new state.
