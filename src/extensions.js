@@ -110,11 +110,37 @@ function asks(manifest) {
   }
 }
 
-// What a newer version would warn of that the one added didn't: an update
-// that asks for more is asked about before it loads.
+// Whether one host pattern reaches everything another does: the same, or
+// wider in scheme, host and path.
+const PATTERN = /^(\*|https?|wss?|ftp|file):\/\/([^/]*)(\/.*)$/
+function covers(wide, narrow) {
+  if (wide === narrow || wide === '<all_urls>') return true
+  const a = PATTERN.exec(wide)
+  const b = PATTERN.exec(narrow)
+  if (!a || !b) return false
+  const [, scheme, host, path] = a
+  const [, theirScheme, theirHost, theirPath] = b
+  if (scheme !== theirScheme && !(scheme === '*' && ['http', 'https', 'ws', 'wss', '*'].includes(theirScheme))) return false
+  if (host !== '*' && host !== theirHost) {
+    if (!host.startsWith('*.')) return false
+    const base = host.slice(2)
+    const named = theirHost.replace(/^\*\./, '')
+    if (named !== base && !named.endsWith(`.${base}`)) return false
+  }
+  return path === '/*' || path === theirPath
+}
+
+// What a newer version would warn of that the one before didn't: the
+// permissions it adds, and the sites none of the ones before reach (a fifth
+// site words the same as four). An update that asks for more is asked about
+// before it loads.
 function addedWarnings(before, after) {
-  const had = new Set(warnings(asks(before)))
-  return warnings(asks(after)).filter((line) => !had.has(line))
+  const had = asks(before)
+  const wants = asks(after)
+  const warned = new Set(warnings({ permissions: had.permissions }))
+  const permissions = warnings({ permissions: wants.permissions.filter((name) => !had.permissions.includes(name)) }).filter((line) => !warned.has(line))
+  const origins = wants.origins.filter((pattern) => (PATTERN.test(pattern) || pattern === '<all_urls>') && !had.origins.some((wide) => covers(wide, pattern)))
+  return [...warnings({ origins }), ...permissions]
 }
 
 // Whether a host permission's match pattern (https://*.example.com/*,
@@ -149,8 +175,12 @@ function matches(pattern, url) {
 const reaches = (granted, url) => typeof url === 'string' && granted.origins.some((pattern) => matches(pattern, url))
 const sees = (granted, url) => granted.permissions.includes('tabs') || reaches(granted, url)
 const TAB_PRIVATE = ['url', 'pendingUrl', 'title', 'favIconUrl']
-// A cookie's address, for the sites that reach it.
-const cookieUrl = ({ domain = '', path, secure } = {}) => `${secure ? 'https' : 'http'}://${domain.replace(/^\./, '')}${path || '/'}`
+// Whether an extension reaches a cookie's site: a Secure cookie by https
+// only, any other by either.
+function reachesCookie(granted, { domain = '', path, secure } = {}) {
+  const where = `${domain.replace(/^\./, '')}${path || '/'}`
+  return reaches(granted, `https://${where}`) || (!secure && reaches(granted, `http://${where}`))
+}
 
 // electron-chrome-extensions answers every extension alike: any one could
 // read every cookie (sign-ins too), every tab's address and title, and every
@@ -179,6 +209,7 @@ function guard(router, { extensionOf, indexOf }) {
     if (!sees(rights, tab.url)) for (const key of TAB_PRIVATE) delete shown[key]
     return shown
   }
+  const clickedTab = (rights, tab) => shownTab(rights.permissions.includes('activeTab') ? { ...rights, permissions: [...rights.permissions, 'tabs'] } : rights, tab)
   const shownWindow = (rights, win) => (win && Array.isArray(win.tabs) ? { ...win, tabs: win.tabs.map((tab) => shownTab(rights, tab)) } : win)
   const refuse = (name) => { throw new Error(`${name} needs a permission this extension doesn't have.`) }
   const handlerOf = (name) => {
@@ -198,7 +229,7 @@ function guard(router, { extensionOf, indexOf }) {
   wrap('cookies.getAll', async (rights, run, [details]) => {
     if (!rights.permissions.includes('cookies')) refuse('cookies.getAll')
     const cookies = await run(details)
-    return Array.isArray(cookies) ? cookies.filter((cookie) => reaches(rights, cookieUrl(cookie))) : cookies
+    return Array.isArray(cookies) ? cookies.filter((cookie) => reachesCookie(rights, cookie)) : cookies
   })
   const getTab = handlerOf('tabs.get').callback
   // CSS can read a page (by its selectors), so only on sites it reaches.
@@ -238,7 +269,11 @@ function guard(router, { extensionOf, indexOf }) {
       }
       case 'windows.onCreated':
       case 'windows.onBoundsChanged': return [shownWindow(rights, args[0])]
-      case 'cookies.onChanged': return rights.permissions.includes('cookies') && reaches(rights, cookieUrl(args[0]?.cookie)) ? args : null
+      case 'cookies.onChanged': return rights.permissions.includes('cookies') && reachesCookie(rights, args[0]?.cookie) ? args : null
+      // A click on its button or its right-click item grants activeTab, as
+      // in Chrome; without that, the tab goes as any other.
+      case 'browserAction.onClicked': return [clickedTab(rights, args[0])]
+      case 'contextMenus.onClicked': return [args[0], clickedTab(rights, args[1])]
       default: return name.startsWith('webNavigation.') && !rights.permissions.includes('webNavigation') ? null : args
     }
   }

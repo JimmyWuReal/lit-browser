@@ -118,7 +118,7 @@ The search goes straight to the site; your search engine never sees it. To add a
 
 Lit runs Chrome extensions from the [Chrome Web Store](https://chromewebstore.google.com/). Open an extension's page in the store (Open store in Settings › Extensions, which Window › Extensions also opens) and click its Add button; Lit says what the extension could do (read and change your data on all websites, read your browsing history and the like, in Chrome's words) and adds it once you agree. An extension asking later for more than it was added with asks the same way, unless what it asks for needs no warning, and so does an update that would let it do more: refused, the version before stays, and the next check for updates asks again.
 
-An extension gets only what it asked for, as in Chrome: cookies need the `cookies` permission and the site, a tab's address and title need the `tabs` permission or the site, adding CSS to a page needs the site, and navigations need `webNavigation`.
+An extension gets only what it asked for, as in Chrome: cookies need the `cookies` permission and the site, a tab's address and title need the `tabs` permission or the site (or `activeTab`, for the tab a click on its button or right-click item was on), adding CSS to a page needs the site, and navigations need `webNavigation`.
 
 An extension with a toolbar button shows it at the right of the tab strip, before the ad blocking shield, with the badge it sets for the page on show. Click it for its popup (links in the popup open as tabs), or right-click it to open its store page or options, go to Settings › Extensions, or remove it. Items extensions add to the right-click menu sit above Inspect Element.
 

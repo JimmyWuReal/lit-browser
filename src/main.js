@@ -643,10 +643,14 @@ function setUpExtensions(profile) {
 }
 
 // Installs newer versions of the profile's extensions from the Web Store:
-// once they load, then every few hours (see app.whenReady).
+// once they load, then every few hours (see app.whenReady). One check at a
+// time; `extensionUpdate` is the one on its way, which removing an
+// extension waits for, so an update can't write a version after it is gone.
 function updateExtensions(profile) {
-  if (profile.deleted) return
-  webStore.updateExtensions(profile.session).catch(() => console.error('Couldn’t update extensions.'))
+  if (profile.deleted || profile.extensionUpdate) return
+  profile.extensionUpdate = webStore.updateExtensions(profile.session)
+    .catch(() => console.error('Couldn’t update extensions.'))
+    .finally(() => { profile.extensionUpdate = null })
 }
 
 // Asks before an extension is added, or (`adding` false) given more
@@ -761,6 +765,7 @@ async function removeExtension(win, profile, id) {
     detail: profiles.length > 1 ? `It stops running and is removed from “${profile.name}”.` : 'It stops running and is removed from Lit.',
   })
   if (response !== 0 || profile.deleted) return settingsState(profile)
+  await profile.extensionUpdate
   try {
     await webStore.uninstallExtension(id, { session: profile.session, extensionsPath: profile.extensionsPath })
     return settingsState(profile)

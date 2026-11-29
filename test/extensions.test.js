@@ -152,3 +152,35 @@ test('guard sends each extension events as it may see them', () => {
 test('guard fails loudly when the library lacks a handler it guards', () => {
   assert.throws(() => guard({ handlers: new Map(), listeners: new Map(), sendEvent() {} }, { extensionOf() {}, indexOf: () => -1 }), /no cookies.get/)
 })
+
+test('addedWarnings asks about a site none before reached, even when the wording stays the same', () => {
+  const four = { host_permissions: ['https://a.com/*', 'https://b.com/*', 'https://c.com/*', 'https://d.com/*'] }
+  assert.deepEqual(addedWarnings(four, { host_permissions: [...four.host_permissions, 'https://e.com/*'] }), ['Read and change your data on e.com'])
+  // Sites the ones before already reach ask nothing.
+  assert.deepEqual(addedWarnings({ host_permissions: ['https://*.a.com/*'] }, { host_permissions: ['https://mail.a.com/inbox/*'] }), [])
+  assert.deepEqual(addedWarnings({ host_permissions: ['<all_urls>'] }, { host_permissions: ['*://*/*'] }), [])
+  assert.deepEqual(addedWarnings({ host_permissions: ['https://a.com/*'] }, { host_permissions: ['*://a.com/*'] }), ['Read and change your data on a.com'])
+  // A permission worded as one already had asks nothing.
+  assert.deepEqual(addedWarnings({ permissions: ['tabs'] }, { permissions: ['tabs', 'webNavigation'] }), [])
+})
+
+test('guard counts an https grant for cookies that aren\'t Secure, and an activeTab click shows the tab', () => {
+  const sent = []
+  const handlers = new Map()
+  for (const name of ['permissions.getAll', 'cookies.get', 'cookies.set', 'cookies.remove', 'cookies.getAll', 'tabs.get', 'tabs.insertCSS', 'tabs.getCurrent', 'tabs.create', 'tabs.update', 'tabs.query', 'tabs.getAllInWindow',
+    'windows.get', 'windows.getCurrent', 'windows.getLastFocused', 'windows.create', 'windows.update', 'windows.getAll', 'webNavigation.getFrame', 'webNavigation.getAllFrames']) handlers.set(name, { callback: () => undefined })
+  const extensions = {
+    https: { id: 'https', manifest: { permissions: ['cookies'], host_permissions: ['https://a.com/*'] } },
+    active: { id: 'active', manifest: { permissions: ['activeTab', 'contextMenus'] } },
+    plain: { id: 'plain', manifest: {} },
+  }
+  const router = { handlers, listeners: new Map([['cookies.onChanged', [{ extensionId: 'https' }]]]), sendEvent: (target, name, ...args) => sent.push({ target, name, args }) }
+  guard(router, { extensionOf: (id) => extensions[id], indexOf: () => -1 })
+  router.sendEvent(undefined, 'cookies.onChanged', { cookie: { domain: 'a.com', path: '/', secure: false } })
+  assert.equal(sent.length, 1)
+  const tab = { id: 1, url: 'https://x.com/', title: 'X' }
+  router.sendEvent('active', 'browserAction.onClicked', tab)
+  router.sendEvent('plain', 'browserAction.onClicked', tab)
+  router.sendEvent('plain', 'contextMenus.onClicked', { menuItemId: 'm' }, tab)
+  assert.deepEqual(sent.slice(1).map(({ args }) => args.at(-1).url ?? null), ['https://x.com/', null, null])
+})
