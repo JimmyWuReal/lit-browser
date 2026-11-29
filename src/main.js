@@ -1443,7 +1443,8 @@ function trackDownload(item, ses, profile, contents) {
   let file = null
   // One an extension started (chrome.downloads.download) goes where it said.
   const asked = takeExtensionDownload(ses, item.getURL(), contents)
-  const named = asked?.options.filename ? asked.options.filename.split(/[\\/]+/).filter(Boolean) : null
+  const parts = asked?.options.filename ? asked.options.filename.split(/[\\/]+/).filter(Boolean) : []
+  const named = parts.length ? parts : null
   const ask = asked
     ? asked.options.conflictAction === 'prompt' || (typeof asked.options.saveAs === 'boolean' ? asked.options.saveAs : askWhereToSave(ses, profile))
     : askWhereToSave(ses, profile)

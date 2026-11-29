@@ -480,7 +480,11 @@ function setUpHost({ router, api, ses, lit }) {
   }
   downloads('download', (extension, options = {}) => {
     if (typeof options.url !== 'string' || !/^(https?|data|blob|ftp):/i.test(options.url)) throw new Error('Invalid URL.')
-    if (options.filename !== undefined && (typeof options.filename !== 'string' || /(^|[\\/])\.\.([\\/]|$)/.test(options.filename) || options.filename.startsWith('/'))) throw new Error('Invalid filename.')
+    // A path inside Downloads, its parts plain names, ending in a file's.
+    if (options.filename !== undefined) {
+      const parts = typeof options.filename === 'string' ? options.filename.split(/[\\/]+/) : []
+      if (!parts.length || /^[\\/]/.test(options.filename) || parts.some((part, i) => (part === '' && i < parts.length - 1 && i > 0) || part === '.' || part === '..') || !parts.at(-1)) throw new Error('Invalid filename.')
+    }
     return lit.download(extension, options)
   })
   downloads('search', (_extension, query = {}) => {

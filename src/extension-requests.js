@@ -405,27 +405,29 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     if (!known) return undefined
     // Rules that wait for the response's headers decide now: whether it is
     // blocked, and which header changes apply (an allow now can stop them).
+    // As before the request went: a block from any extension wins, then an
+    // upgrade, then a redirect, the extension added last first.
     const late = new Map()
+    let blocked = null
+    let redirect = null
     for (const { state } of known.results) {
       if (!loaded.has(state.extension.id) || !rulesetsOf(state).some((set) => set.late)) continue
       const siteAllowed = mayAct(state, known.request, true)
       const result = dnr.evaluate(rulesetsOf(state), { ...known.request, responseHeaders: details.responseHeaders || {} }, siteAllowed ? undefined : (each) => !needsSite(state, each.type))
       late.set(state, result)
       const { rule } = result
-      if (rule?.type === 'block') {
-        record(state, rule, known.request)
-        count(state, known.request.tabId)
-        return { cancel: true }
-      }
+      if (rule?.type === 'block') blocked ||= { state, rule }
       // A redirect that waited for the headers sends the response on as one.
-      if ((rule?.type === 'redirect' || rule?.type === 'upgradeScheme') && (rule.responseHeaders || rule.excludedResponseHeaders)) {
+      else if ((rule?.type === 'redirect' || rule?.type === 'upgradeScheme') && (rule.responseHeaders || rule.excludedResponseHeaders)) {
         const target = rule.type === 'redirect' ? dnr.redirectTarget(rule, known.request.url, hostFor(state.extension, rule)) : known.request.url.replace(/^http:/i, 'https:').replace(/^ws:/i, 'wss:')
-        if (target) {
-          record(state, rule, known.request)
-          count(state, known.request.tabId)
-          return { statusLine: 'HTTP/1.1 307 Internal Redirect', responseHeaders: { Location: [target] } }
-        }
+        if (target && (!redirect || (rule.type === 'upgradeScheme' && redirect.rule.type === 'redirect'))) redirect = { state, rule, target }
       }
+    }
+    for (const decided of [blocked, redirect]) {
+      if (!decided) continue
+      record(decided.state, decided.rule, known.request)
+      count(decided.state, known.request.tabId)
+      return decided === blocked ? { cancel: true } : { statusLine: 'HTTP/1.1 307 Internal Redirect', responseHeaders: { Location: [decided.target] } }
     }
     const responseHeaders = changeHeaders(details, 'responseHeaders', details.responseHeaders || {}, late)
     return responseHeaders ? { responseHeaders } : undefined
