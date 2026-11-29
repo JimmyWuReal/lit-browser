@@ -5,12 +5,13 @@ const { createAdblock, MAX_AGE } = require('../src/adblock')
 // A session that records what blocking put in it.
 function fakeSession() {
   const live = new Map()
-  const set = (name) => (filter, listener) => (listener ? live.set(name, listener) : live.delete(name))
+  const names = { onBeforeRequest: 'request', onHeadersReceived: 'headers' }
   return {
     live,
     registerPreloadScript: () => { live.set('preload', true); return 'id' },
     unregisterPreloadScript: () => live.delete('preload'),
-    webRequest: { onBeforeRequest: set('request'), onHeadersReceived: set('headers') },
+    // Its request hub (src/requests.js), where blocking sets its handlers.
+    hub: { set: (name, event, handler) => (handler ? live.set(names[event], handler) : live.delete(names[event])) },
   }
 }
 
@@ -49,6 +50,7 @@ function setup({ saved, savedAge = 0, fetchFails = false, writeFails = false, fe
     spares,
     preload: () => 'preload.js',
     handle: (channel, handler) => { assert.equal(channel in handlers, false); handlers[channel] = handler },
+    hubOf: (ses) => ses.hub,
     Blocker,
     now: () => 10 * MAX_AGE,
     read: saved ? async () => Buffer.from(saved) : missing,
@@ -97,13 +99,12 @@ test('a stale saved engine blocks until fresh lists replace it', async () => {
   const cached = adblock.current()
   assert.equal(cached.name, 'cached')
   assert.equal(adblock.blocks(session), true)
-  let answered
-  const ask = () => { session.live.get('request')({}, (name) => { answered = name }); return answered }
-  assert.equal(ask(), 'cached')
+  const ask = () => session.live.get('request')({ url: 'https://ads.com/' })
+  assert.equal(await ask(), 'cached')
   release()
   await loading
   assert.equal(log.fetched, 1)
-  assert.equal(ask(), 'fresh')
+  assert.equal(await ask(), 'fresh')
   assert.equal(adblock.current().name, 'fresh')
   assert.equal(adblock.blocks(session), true)
 })
@@ -191,20 +192,22 @@ test('pages main spares get no blocking, and the rest still do', async () => {
   const spares = (contents, url) => { asked.push(url); return new URL(url).host === 'b.com' }
   const { adblock, session, handlers } = setup({ saved: 'lists', spares })
   await adblock.set(session, true)
-  const answer = (kind, details) => { let answered; session.live.get(kind)(details, (value) => { answered = value }); return answered }
+  const answer = (kind, details) => session.live.get(kind)(details)
   const onA = fakePage(session, 'https://a.com/')
   const onB = fakePage(session, 'https://b.com/')
   // A page's requests go by the page they are for.
-  assert.equal(answer('request', { webContents: onA, resourceType: 'script', url: 'https://ads.com/x.js' }), 'lists')
-  assert.deepEqual(answer('request', { webContents: onB, resourceType: 'script', url: 'https://ads.com/x.js' }), {})
-  assert.deepEqual(answer('headers', { webContents: onB, resourceType: 'subFrame', url: 'https://ads.com/' }), {})
-  assert.equal(answer('headers', { webContents: onA, resourceType: 'subFrame', url: 'https://ads.com/' }), 'headers from lists')
+  assert.equal(await answer('request', { webContents: onA, resourceType: 'script', url: 'https://ads.com/x.js' }), 'lists')
+  assert.equal(await answer('request', { webContents: onB, resourceType: 'script', url: 'https://ads.com/x.js' }), undefined)
+  assert.equal(await answer('headers', { webContents: onB, resourceType: 'subFrame', url: 'https://ads.com/' }), undefined)
+  assert.equal(await answer('headers', { webContents: onA, resourceType: 'subFrame', url: 'https://ads.com/' }), 'headers from lists')
   // Opening a page goes by where it is going, not the page it leaves.
-  assert.equal(answer('request', { webContents: onB, resourceType: 'mainFrame', url: 'https://a.com/' }), 'lists')
-  assert.deepEqual(answer('request', { webContents: onA, resourceType: 'mainFrame', url: 'https://b.com/' }), {})
+  assert.equal(await answer('request', { webContents: onB, resourceType: 'mainFrame', url: 'https://a.com/' }), 'lists')
+  assert.equal(await answer('request', { webContents: onA, resourceType: 'mainFrame', url: 'https://b.com/' }), undefined)
   // With no page (a service worker), or a page that closed, it blocks.
-  assert.equal(answer('request', { resourceType: 'xhr', url: 'https://ads.com/' }), 'lists')
-  assert.equal(answer('request', { webContents: { ...onB, isDestroyed: () => true }, resourceType: 'xhr', url: 'https://ads.com/' }), 'lists')
+  assert.equal(await answer('request', { resourceType: 'xhr', url: 'https://ads.com/' }), 'lists')
+  assert.equal(await answer('request', { webContents: { ...onB, isDestroyed: () => true }, resourceType: 'xhr', url: 'https://ads.com/' }), 'lists')
+  // Lit's own files and extensions' aren't the engine's to judge.
+  assert.equal(await answer('request', { webContents: onA, resourceType: 'script', url: 'chrome-extension://abc/x.js' }), undefined)
   // A spared page gets no styles.
   const inject = handlers['@ghostery/adblocker/inject-cosmetic-filters']
   const observe = handlers['@ghostery/adblocker/is-mutation-observer-enabled']

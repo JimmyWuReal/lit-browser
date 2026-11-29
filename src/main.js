@@ -41,6 +41,7 @@ const findState = require('./find')
 const { pageMenu, tabMenu, bookmarkMenu, tileMenu, adsMenu, extensionMenu } = require('./menus')
 const commandStore = require('./commands')
 const { createAdblock } = require('./adblock')
+const { requests } = require('./requests')
 const background = require('./background')
 const chrome = require('./chrome')
 const fullScreen = require('./fullscreen')
@@ -50,6 +51,7 @@ const { Tab, PAGE_PREFERENCES } = require('./tab')
 const { ElectronChromeExtensions } = require('electron-chrome-extensions')
 const webStore = require('electron-chrome-web-store')
 const extensionStore = require('./extensions')
+const { createExtensionRequests } = require('./extension-requests')
 
 // Keep in sync with .strip and .bar heights in index.html.
 const STRIP_HEIGHT = 38
@@ -88,8 +90,8 @@ const PRELOAD = path.join(__dirname, 'preload.js')
 // What runs in web pages.
 const PAGE_PRELOAD = path.join(__dirname, 'page.js')
 const PASSKEYS_PRELOAD = path.join(__dirname, 'passkeys.js')
-// Gives extensions' `browser` the APIs electron-chrome-extensions adds.
-const EXTENSION_BROWSER_PRELOAD = path.join(__dirname, 'extension-browser.js')
+// The chrome.* APIs Lit answers itself, in extensions' pages and workers.
+const EXTENSION_APIS_PRELOAD = path.join(__dirname, 'extension-apis.js')
 // Keep in sync with .menu padding and .row height in suggestions.html.
 const SUGGESTION_ROW = 38
 const SUGGESTIONS_PAD = 5
@@ -517,7 +519,7 @@ function setUpSession(ses, profile, store) {
   ses.setPermissionCheckHandler((...args) => onPermissionCheck(store, ...args))
   ses.setDisplayMediaRequestHandler(onDisplayMedia)
   ses.on('will-download', (_event, item) => trackDownload(item, ses, profile))
-  ses.webRequest.onBeforeRedirect({ urls: ['<all_urls>'], types: ['mainFrame'] }, (details) => onAppRedirect(store, details))
+  requests(ses).set('app-redirect', 'onBeforeRedirect', (details) => details.resourceType === 'mainFrame' && onAppRedirect(store, details))
   ses.registerPreloadScript({ type: 'frame', filePath: PAGE_PRELOAD })
   ses.registerPreloadScript({ type: 'frame', filePath: PASSKEYS_PRELOAD })
   applyDoNotTrack(ses, profile)
@@ -554,9 +556,8 @@ async function forgetSession(ses, pages) {
   ses.setPermissionCheckHandler(() => false)
   ses.removeAllListeners('will-download')
   ses.on('will-download', (event) => event.preventDefault())
-  ses.webRequest.onBeforeRedirect(null)
-  ses.webRequest.onBeforeSendHeaders(null)
-  ses.webRequest.onBeforeRequest((_details, callback) => callback({ cancel: true }))
+  requests(ses).clear()
+  requests(ses).set('closed', 'onBeforeRequest', () => ({ cancel: true }))
   await Promise.all(pages.map((page) => !page || page.isDestroyed() || new Promise((resolve) => page.once('destroyed', resolve))))
   for (const [step, run] of [
     ['close connections', () => ses.closeAllConnections()],
@@ -585,6 +586,9 @@ function setUpExtensions(profile) {
   const ses = profile.session
   profile.extensionsPath = path.join(profile.folder, extensionStore.FOLDER)
   profile.approvedInstalls = new Map()
+  // Lit's own APIs go in twice, around the library's (see src/extension-apis.js).
+  const addApis = (when) => { for (const type of ['frame', 'service-worker']) ses.registerPreloadScript({ id: `lit-extension-apis-${when}-${type}`, type, filePath: EXTENSION_APIS_PRELOAD }) }
+  addApis('before')
   profile.extensions = new ElectronChromeExtensions({
     session: ses,
     createTab: (details) => extensionTab(profile, details),
@@ -621,7 +625,21 @@ function setUpExtensions(profile) {
   })
   guardUpdates(profile)
   // After the library's own preload, which the constructor registered.
-  for (const type of ['frame', 'service-worker']) ses.registerPreloadScript({ id: `lit-extension-browser-${type}`, type, filePath: EXTENSION_BROWSER_PRELOAD })
+  addApis('after')
+  // Their declarativeNetRequest rules and chrome.webRequest events (see
+  // src/extension-requests.js), in the profile's tabs and any request of its
+  // session.
+  const router = profile.extensions.ctx.router
+  profile.extensionRequests = createExtensionRequests({
+    ses,
+    router,
+    folder: profile.folder,
+    tabOf: (contents) => {
+      const controls = windowsOf(profile).find((each) => !each.isPrivate && each.indexOfPage(contents) >= 0)
+      return controls ? { tabId: contents.id, windowId: controls.win.id } : null
+    },
+    setBadge: (extension, tabId, text) => router.handlers.get('browserAction.setBadgeText')?.callback({ extension }, { tabId, text }),
+  })
   // The toolbar, in the same session, draws the buttons' icons from crx: URLs.
   ElectronChromeExtensions.handleCRXProtocol(ses)
   // A button's popup opens links as tabs, as in Chrome, not windows of their own.
@@ -819,6 +837,7 @@ async function removeExtension(win, profile, id) {
   await profile.extensionUpdate
   try {
     await webStore.uninstallExtension(id, { session: profile.session, extensionsPath: profile.extensionsPath })
+    await profile.extensionRequests.forget(id)
     return settingsState(profile)
   } catch {
     return settingsState(profile, 'Couldn’t remove the extension.')
@@ -1416,9 +1435,9 @@ const destination = (input, settings) =>
 
 // Do Not Track and Global Privacy Control headers, only while turned on.
 function applyDoNotTrack(ses, profile) {
-  ses.webRequest.onBeforeSendHeaders(profile.settings.doNotTrack
-    ? (details, callback) => callback({ requestHeaders: { ...details.requestHeaders, DNT: '1', 'Sec-GPC': '1' } })
-    : null)
+  requests(ses).set('do-not-track', 'onBeforeSendHeaders', profile.settings.doNotTrack
+    ? (details) => ({ requestHeaders: { ...details.requestHeaders, DNT: '1', 'Sec-GPC': '1' } })
+    : null, { order: -1 })
 }
 
 // A profile's session, and those of its private windows.
@@ -2954,7 +2973,11 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
         ? { webContents, webPreferences: PAGE_PREFERENCES }
         : { webPreferences: { ...PAGE_PREFERENCES, session: ses, devTools: !isPrivate } })
       // Extensions see each page as a tab (chrome.tabs), until it closes.
-      if (!isPrivate) profile.extensions.addTab(view.webContents, win)
+      if (!isPrivate) {
+        profile.extensions.addTab(view.webContents, win)
+        const tabId = view.webContents.id
+        view.webContents.once('destroyed', () => profile.extensionRequests.tabClosed(tabId))
+      }
       return view
     },
     addView(view) {

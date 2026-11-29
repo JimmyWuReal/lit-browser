@@ -1,0 +1,560 @@
+// What extensions do with a profile's web requests: their
+// declarativeNetRequest rules (matched by src/dnr.js) and their
+// chrome.webRequest events. Electron would do both itself, but stops as
+// soon as Lit has a request handler of its own, which it always has (see
+// src/requests.js), and never loads the rulesets a manifest lists. So Lit
+// keeps each extension's rules and answers the API's calls (through
+// electron-chrome-extensions' router, from src/extension-apis.js in the
+// extension), applies them in the profile's request hub after its own
+// handlers, and tells extensions of requests as Chrome would.
+//
+// What it keeps of each extension, in the profile's `Extension Rules`
+// folder as <id>.json: its dynamic rules, and which static rulesets and
+// rules it turned on or off (for the version that did; an update starts
+// from its manifest again, as in Chrome). Session rules last until the
+// extension stops.
+const fs = require('node:fs')
+const path = require('node:path')
+const dnr = require('./dnr')
+const { matches, rightsOf } = require('./extensions')
+const { requests } = require('./requests')
+
+const RULES_FOLDER = 'Extension Rules'
+// How long getMatchedRules remembers a rule matched outside any tab, as Chrome.
+const MATCH_MEMORY = 5 * 60 * 1000
+// Redirects one request may take from extensions, so two can't bounce it forever.
+const MAX_REDIRECTS = 5
+const WEB_SCHEMES = /^(https?|wss?):/i
+const EVENTS = ['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders', 'onHeadersReceived', 'onAuthRequired', 'onResponseStarted', 'onBeforeRedirect', 'onCompleted', 'onErrorOccurred']
+
+// An origin of an address, or undefined for one without (about:blank, data:).
+function originOf(url) {
+  try {
+    const { origin } = new URL(url)
+    return origin && origin !== 'null' ? origin : undefined
+  } catch {
+    return undefined
+  }
+}
+// A frame's own origin, which for about:blank is its parent's.
+const frameOrigin = (frame) => (frame.origin && frame.origin !== 'null' ? frame.origin : originOf(frame.url))
+
+// Sets up a profile's: `ses` its session, `router` electron-chrome-extensions'
+// router, `folder` the profile's folder, `tabOf(webContents)` its tab as
+// extensions know it ({ tabId, windowId }) or null, `setBadge(extension,
+// tabId, text)` an action's badge for a tab.
+function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
+  const rightsFor = rightsOf(router)
+  const rulesFolder = path.join(folder, RULES_FOLDER)
+  // Extension id -> its state while loaded: { extension, ready (a promise
+  // until its rules are in), static (ruleset id -> Ruleset, the enabled
+  // ones), enabled, disabled (ruleset id -> Set of rule ids), dynamic,
+  // session, matched, counts (tab id -> number), showCount }.
+  const loaded = new Map()
+  // The order extensions are asked, the one added last first, as in Chrome.
+  const order = () => [...loaded.values()].reverse()
+
+  // Saving, one write at a time per extension, always the latest state.
+  const saving = new Map()
+  function save(state) {
+    const file = path.join(rulesFolder, `${state.extension.id}.json`)
+    const data = JSON.stringify({
+      version: state.extension.version,
+      enabled: state.enabled ? [...state.enabled] : null,
+      disabled: Object.fromEntries([...state.disabled].map(([id, ids]) => [id, [...ids]])),
+      dynamic: state.dynamic.all.map((rule) => rule.rule),
+    })
+    const previous = saving.get(file) || Promise.resolve()
+    const next = previous.then(async () => {
+      await fs.promises.mkdir(rulesFolder, { recursive: true })
+      await fs.promises.writeFile(`${file}.tmp`, data)
+      await fs.promises.rename(`${file}.tmp`, file)
+    }).catch((error) => console.error('Couldn’t save an extension’s rules:', error.message))
+    saving.set(file, next)
+    return next
+  }
+
+  // The rulesets a manifest lists: [{ id, enabled, path }].
+  const resourcesOf = (extension) => {
+    const list = extension.manifest.declarative_net_request?.rule_resources
+    return Array.isArray(list) ? list.filter((each) => each && typeof each.id === 'string' && typeof each.path === 'string') : []
+  }
+  async function readRuleset(extension, resource) {
+    const file = path.resolve(extension.path, resource.path.replace(/^\//, ''))
+    if (!file.startsWith(extension.path + path.sep)) return dnr.ruleset(resource.id, [])
+    try {
+      return dnr.ruleset(resource.id, JSON.parse(await fs.promises.readFile(file, 'utf8')), { strict: false })
+    } catch (error) {
+      console.error(`Couldn’t read ruleset ${resource.id} of extension ${extension.id}:`, error.message)
+      return dnr.ruleset(resource.id, [])
+    }
+  }
+  // The ruleset as it applies: less the rules turned off in it.
+  const applied = (state, set) => (state.disabled.get(set.id)?.size ? set.without(state.disabled.get(set.id)) : set)
+  async function loadStatic(state, ids) {
+    for (const resource of resourcesOf(state.extension)) {
+      if (!ids.has(resource.id) || state.static.has(resource.id)) continue
+      state.static.set(resource.id, applied(state, await readRuleset(state.extension, resource)))
+    }
+    for (const id of state.static.keys()) if (!ids.has(id)) state.static.delete(id)
+  }
+  const enabledIds = (state) => state.enabled || new Set(resourcesOf(state.extension).filter((each) => each.enabled).map((each) => each.id))
+
+  async function load(extension) {
+    const state = {
+      extension,
+      static: new Map(),
+      enabled: null,
+      disabled: new Map(),
+      dynamic: dnr.ruleset(dnr.DYNAMIC, []),
+      session: dnr.ruleset(dnr.SESSION, []),
+      matched: [],
+      counts: new Map(),
+      showCount: false,
+    }
+    loaded.set(extension.id, state)
+    state.ready = (async () => {
+      let saved = null
+      try {
+        saved = JSON.parse(await fs.promises.readFile(path.join(rulesFolder, `${extension.id}.json`), 'utf8'))
+      } catch {}
+      if (saved) {
+        try {
+          state.dynamic = dnr.ruleset(dnr.DYNAMIC, saved.dynamic, { strict: false })
+        } catch {}
+        // Which rulesets and rules are on is the version's that chose it.
+        if (saved.version === extension.version) {
+          const known = new Set(resourcesOf(extension).map((each) => each.id))
+          if (Array.isArray(saved.enabled)) state.enabled = new Set(saved.enabled.filter((id) => known.has(id)))
+          for (const [id, ids] of Object.entries(saved.disabled || {})) if (known.has(id) && Array.isArray(ids)) state.disabled.set(id, new Set(ids))
+        }
+      }
+      await loadStatic(state, enabledIds(state))
+      state.ready = null
+    })()
+    await state.ready
+  }
+
+  ses.extensions.on('extension-loaded', (_event, extension) => {
+    if (!hasRules(extension) && !wantsRequests(extension)) return
+    load(extension)
+    sync()
+  })
+  ses.extensions.on('extension-unloaded', (_event, extension) => {
+    loaded.delete(extension.id)
+    for (const [key, listener] of listeners) if (listener.extensionId === extension.id) listeners.delete(key)
+    sync()
+  })
+  const hasRules = (extension) => ['declarativeNetRequest', 'declarativeNetRequestWithHostAccess'].some((name) => extension.manifest.permissions?.includes(name))
+  const wantsRequests = (extension) => extension.manifest.permissions?.includes('webRequest')
+
+  // Each extension's id for this run (chrome.runtime.dynamicId), which its
+  // pages tell main (see src/extension-apis.js). A file it lets pages load
+  // only by that id (use_dynamic_url) is redirected to by it.
+  const dynamicIds = new Map()
+  router.handle('lit.dynamicId', (event, dynamicId) => {
+    if (typeof dynamicId === 'string' && /^[0-9a-f-]{36}$/i.test(dynamicId)) dynamicIds.set(event.extension.id, dynamicId)
+  })
+  function hostFor(extension, rule) {
+    const file = rule.action.redirect?.extensionPath?.replace(/^\//, '').split(/[?#]/)[0]
+    const dynamicId = dynamicIds.get(extension.id)
+    if (!file || !dynamicId) return extension.id
+    const glob = (pattern) => new RegExp(`^${String(pattern).replace(/^\//, '').replace(/[\\^$+?.()|[\]{}]/g, '\\$&').replace(/\*/g, '.*')}$`)
+    const entries = Array.isArray(extension.manifest.web_accessible_resources) ? extension.manifest.web_accessible_resources : []
+    return entries.some((entry) => entry?.use_dynamic_url && Array.isArray(entry.resources) && entry.resources.some((pattern) => glob(pattern).test(file))) ? dynamicId : extension.id
+  }
+
+  // The rulesets that apply, enabled static ones and dynamic and session ones.
+  const rulesetsOf = (state) => [state.session, state.dynamic, ...state.static.values()]
+  // Whether an extension may act on a request: never on another extension's,
+  // and only with the site (and its initiator's) unless its rules need none.
+  function mayAct(state, request, needsSite) {
+    const initiator = request.initiator
+    if (initiator?.startsWith('chrome-extension://') && initiator !== `chrome-extension://${state.extension.id}`) return false
+    if (!needsSite) return true
+    const rights = rightsFor(state.extension)
+    const reaches = (url) => rights.origins.some((pattern) => matches(pattern, url))
+    return reaches(request.url) && (!initiator || initiator.startsWith('chrome-extension://') || reaches(`${initiator}/`))
+  }
+  // Blocking, allowing and upgrading need no site unless the extension only
+  // has declarativeNetRequestWithHostAccess; redirects and headers always do.
+  const needsSite = (state, type) => ['redirect', 'modifyHeaders'].includes(type) || !state.extension.manifest.permissions?.includes('declarativeNetRequest')
+
+  // A request as src/dnr.js takes it, from Electron's details.
+  function describe(details) {
+    const type = dnr.TYPE_OF[details.resourceType] || 'other'
+    let frame = null
+    try {
+      frame = details.frame || null
+    } catch {}
+    const contents = details.webContents && !details.webContents.isDestroyed() ? details.webContents : null
+    const tab = contents ? tabOf(contents) : null
+    const frames = []
+    // A frame's own load is made from its parent; anything else from its frame.
+    let from = type === 'main_frame' ? null : type === 'sub_frame' ? frame?.parent : frame
+    let initiator = type === 'main_frame' ? originOf(details.referrer) : from ? frameOrigin(from) : undefined
+    if (!from && type !== 'main_frame' && !contents) initiator = originOf(details.referrer)
+    for (let each = from; each; each = each.parent) {
+      frames.push({ url: each.url, type: each.parent ? 'sub_frame' : 'main_frame', initiator: each.parent ? frameOrigin(each.parent) : undefined })
+    }
+    let frameId = -1
+    let parentFrameId = -1
+    if (frame) {
+      frameId = frame.parent ? frame.frameTreeNodeId : 0
+      parentFrameId = frame.parent ? (frame.parent.parent ? frame.parent.frameTreeNodeId : 0) : -1
+    }
+    return {
+      url: details.url,
+      method: String(details.method || 'GET').toLowerCase(),
+      type,
+      tabId: tab ? tab.tabId : -1,
+      windowId: tab ? tab.windowId : -1,
+      initiator,
+      frames,
+      frameId,
+      parentFrameId,
+    }
+  }
+
+  // What extensions' rules made of each request, by its id, until it ends.
+  const seen = new Map()
+  const remember = (id, value) => {
+    seen.set(id, value)
+    if (seen.size > 5000) seen.delete(seen.keys().next().value)
+  }
+  function record(state, rule, request) {
+    state.matched.push({ rule: { ruleId: rule.id, rulesetId: rule.rulesetId }, tabId: request.tabId, timeStamp: Date.now() })
+    if (state.matched.length > 5000) state.matched.splice(0, state.matched.length - 5000)
+  }
+  // An action count went up for a tab: its badge says so, if the extension asked.
+  function count(state, tabId, by = 1) {
+    if (tabId < 0) return
+    const total = Math.max(0, (state.counts.get(tabId) || 0) + by)
+    state.counts.set(tabId, total)
+    if (state.showCount) setBadge(state.extension, tabId, total ? String(total) : '')
+  }
+  // A tab opened a new page: what matched in it before is forgotten.
+  function newPage(tabId) {
+    for (const state of loaded.values()) {
+      state.matched = state.matched.filter((each) => each.tabId !== tabId)
+      if (state.counts.has(tabId)) {
+        state.counts.delete(tabId)
+        if (state.showCount) setBadge(state.extension, tabId, '')
+      }
+    }
+  }
+
+  async function beforeRequest(details) {
+    if (!WEB_SCHEMES.test(details.url)) return undefined
+    const request = describe(details)
+    if (request.type === 'main_frame' && request.tabId >= 0) newPage(request.tabId)
+    const before = seen.get(details.id)
+    const results = []
+    let blocked = null
+    let redirect = null
+    for (const state of order()) {
+      if (state.ready) await state.ready
+      if (!loaded.has(state.extension.id) || !mayAct(state, request, false)) continue
+      const result = dnr.evaluate(rulesetsOf(state), request)
+      results.push({ state, result })
+      const { rule } = result
+      if (!rule || !mayAct(state, request, needsSite(state, rule.type))) continue
+      if (rule.type === 'block') blocked ||= { state, rule }
+      else if (rule.type === 'redirect' || rule.type === 'upgradeScheme') {
+        const target = rule.type === 'redirect' ? dnr.redirectTarget(rule, request.url, hostFor(state.extension, rule)) : request.url.replace(/^http:/i, 'https:').replace(/^ws:/i, 'wss:')
+        if (target && !redirect && (before?.redirects || 0) < MAX_REDIRECTS) redirect = { state, rule, target }
+      } else record(state, rule, request)
+    }
+    remember(details.id, { request, results, redirects: (before?.redirects || 0) + (redirect && !blocked ? 1 : 0) })
+    if (blocked) {
+      record(blocked.state, blocked.rule, request)
+      count(blocked.state, request.tabId)
+      return { cancel: true }
+    }
+    if (redirect) {
+      record(redirect.state, redirect.rule, request)
+      count(redirect.state, request.tabId)
+      return { redirectURL: redirect.target }
+    }
+    return undefined
+  }
+
+  // The modifyHeaders rules for a request's headers of `which` kind, in the
+  // order they apply, each extension's own counted where it changed one.
+  function changeHeaders(details, which, headers) {
+    const known = seen.get(details.id)
+    if (!known) return undefined
+    const rules = []
+    const owners = new Map()
+    for (const { state, result } of known.results) {
+      if (!loaded.has(state.extension.id) || !mayAct(state, known.request, true)) continue
+      for (const rule of result.headers) {
+        if (!rule.action[which]) continue
+        rules.push(rule)
+        owners.set(rule, state)
+      }
+    }
+    if (!rules.length) return undefined
+    const { headers: changed, used } = dnr.applyHeaders(rules, headers, which)
+    const counted = new Set()
+    for (const rule of used) {
+      const state = owners.get(rule)
+      record(state, rule, known.request)
+      if (!counted.has(state)) count(state, known.request.tabId)
+      counted.add(state)
+    }
+    return changed
+  }
+
+  function headersReceived(details) {
+    const known = seen.get(details.id)
+    if (!known) return undefined
+    // Rules that wait for the response's headers decide now.
+    for (const state of order()) {
+      if (!loaded.has(state.extension.id) || !rulesetsOf(state).some((set) => set.late) || !mayAct(state, known.request, false)) continue
+      const { rule } = dnr.evaluate(rulesetsOf(state), { ...known.request, responseHeaders: details.responseHeaders || {} })
+      if (rule?.type === 'block' && mayAct(state, known.request, needsSite(state, 'block'))) {
+        record(state, rule, known.request)
+        count(state, known.request.tabId)
+        return { cancel: true }
+      }
+    }
+    const responseHeaders = changeHeaders(details, 'responseHeaders', details.responseHeaders || {})
+    return responseHeaders ? { responseHeaders } : undefined
+  }
+
+  // chrome.webRequest: each extension's listeners, by a key the extension
+  // gives each one ({ extensionId, event, key, filter, spec, target }).
+  const listeners = new Map()
+  const targetKey = (event) => (event.type === 'frame' ? `frame:${event.sender.id}` : 'worker')
+  router.handle('webRequest.addListener', (event, name, key, filter, spec) => {
+    const extension = event.extension
+    if (!extension.manifest.permissions?.includes('webRequest')) throw new Error('You do not have permission to use webRequest.')
+    if (!EVENTS.includes(name)) throw new Error(`No webRequest event ${name}.`)
+    if (!filter || !Array.isArray(filter.urls)) throw new Error('A webRequest listener needs a filter with urls.')
+    const id = `${extension.id}|${name}|${key}|${targetKey(event)}`
+    if (!listeners.has(id)) {
+      const target = event.type === 'frame' ? event.sender : null
+      listeners.set(id, { extensionId: extension.id, event: name, key, filter, spec: Array.isArray(spec) ? spec : [], target })
+      target?.once('destroyed', () => { listeners.delete(id); sync() })
+    }
+    sync()
+  })
+  router.handle('webRequest.removeListener', (event, name, key) => {
+    listeners.delete(`${event.extension.id}|${name}|${key}|${targetKey(event)}`)
+    sync()
+  })
+  router.handle('webRequest.handlerBehaviorChanged', () => undefined)
+
+  // A request as chrome.webRequest describes it, for one listener's spec.
+  function chromeDetails(name, details, request, spec) {
+    const out = {
+      requestId: String(details.id),
+      url: details.url,
+      method: String(details.method || 'GET').toUpperCase(),
+      frameId: request.frameId,
+      parentFrameId: request.parentFrameId,
+      frameType: request.frameId === 0 ? 'outermost_frame' : 'sub_frame',
+      documentLifecycle: 'active',
+      tabId: request.tabId,
+      type: request.type,
+      timeStamp: details.timestamp ?? Date.now(),
+      ...(request.initiator && { initiator: request.initiator }),
+    }
+    if (request.frameId < 0) delete out.frameType
+    if (details.statusCode !== undefined) out.statusCode = details.statusCode
+    if (details.statusLine !== undefined) out.statusLine = details.statusLine
+    if (details.ip !== undefined) out.ip = details.ip
+    if (details.fromCache !== undefined) out.fromCache = details.fromCache
+    if (name === 'onBeforeRedirect') out.redirectUrl = details.redirectURL
+    if (name === 'onErrorOccurred') out.error = details.error
+    if (spec.includes('requestHeaders') && details.requestHeaders) out.requestHeaders = Object.entries(details.requestHeaders).map(([key, value]) => ({ name: key, value: String(value) }))
+    if (spec.includes('responseHeaders') && details.responseHeaders) {
+      out.responseHeaders = Object.entries(details.responseHeaders).flatMap(([key, values]) => [values].flat().map((value) => ({ name: key, value: String(value) })))
+    }
+    return out
+  }
+  const passes = (filter, request) => filter.urls.some((pattern) => matches(pattern, request.url))
+    && (!Array.isArray(filter.types) || filter.types.includes(request.type))
+    && (typeof filter.tabId !== 'number' || filter.tabId === request.tabId)
+    && (typeof filter.windowId !== 'number' || filter.windowId === request.windowId)
+  // Tells each extension listening of a request, as it may see it: only
+  // with the webRequest permission and the site (and its initiator's).
+  function tell(name, details) {
+    if (!WEB_SCHEMES.test(details.url)) return
+    const request = seen.get(details.id)?.request || describe(details)
+    const byTarget = new Map()
+    for (const listener of listeners.values()) {
+      if (listener.event !== name) continue
+      const state = { extension: ses.extensions.getExtension(listener.extensionId) }
+      if (!state.extension || !mayAct(state, request, true) || !passes(listener.filter, request)) continue
+      const where = listener.target || listener.extensionId
+      if (!byTarget.has(where)) byTarget.set(where, { keys: [], spec: new Set() })
+      const entry = byTarget.get(where)
+      entry.keys.push(listener.key)
+      for (const each of listener.spec) entry.spec.add(each)
+    }
+    for (const [where, { keys, spec }] of byTarget) {
+      const sent = chromeDetails(name, details, request, [...spec])
+      if (typeof where === 'string') {
+        ses.serviceWorkers.startWorkerForScope(`chrome-extension://${where}/`).then((worker) => worker.send('lit-webRequest', name, keys, sent), () => {})
+      } else if (!where.isDestroyed()) where.send('lit-webRequest', name, keys, sent)
+    }
+  }
+
+  // The request hub hears requests while an extension cares.
+  const hub = requests(ses)
+  const ended = (details) => { seen.delete(details.id) }
+  function sync() {
+    const any = loaded.size > 0
+    const heard = new Set([...listeners.values()].map((listener) => listener.event))
+    const set = (event, handler, on) => hub.set('extensions', event, on ? handler : null, { order: 10 })
+    set('onBeforeRequest', async (details) => {
+      const answer = await beforeRequest(details)
+      if (!answer) tell('onBeforeRequest', details)
+      return answer
+    }, any)
+    set('onBeforeSendHeaders', (details) => {
+      const requestHeaders = changeHeaders(details, 'requestHeaders', details.requestHeaders || {})
+      tell('onBeforeSendHeaders', details)
+      return requestHeaders ? { requestHeaders } : undefined
+    }, any)
+    set('onHeadersReceived', (details) => {
+      const answer = headersReceived(details)
+      if (!answer?.cancel) tell('onHeadersReceived', answer?.responseHeaders ? { ...details, responseHeaders: answer.responseHeaders } : details)
+      return answer
+    }, any)
+    for (const event of ['onSendHeaders', 'onResponseStarted', 'onBeforeRedirect']) set(event, (details) => tell(event, details), heard.has(event))
+    for (const event of ['onCompleted', 'onErrorOccurred']) {
+      set(event, (details) => {
+        tell(event, details)
+        ended(details)
+      }, any)
+    }
+  }
+  // Extensions loaded before this was set up (none, as main sets it up first).
+  for (const extension of ses.extensions.getAllExtensions()) if (hasRules(extension) || wantsRequests(extension)) load(extension)
+  sync()
+
+  // The declarativeNetRequest API, for the extension that calls.
+  const stateOf = async (extension) => {
+    if (!hasRules(extension)) throw new Error('You do not have permission to use declarativeNetRequest.')
+    let state = loaded.get(extension.id)
+    if (!state) {
+      await load(extension)
+      state = loaded.get(extension.id)
+    }
+    if (state.ready) await state.ready
+    return state
+  }
+  const handle = (name, callback) => router.handle(`declarativeNetRequest.${name}`, async (event, ...args) => callback(await stateOf(event.extension), ...args))
+  // Rules after an update: the ones before, less those removed, plus those
+  // added, all checked before any is taken.
+  function updated(set, id, { removeRuleIds = [], addRules = [] } = {}, limit) {
+    const removing = new Set(Array.isArray(removeRuleIds) ? removeRuleIds : [])
+    const kept = set.all.filter((rule) => !removing.has(rule.id)).map((rule) => rule.rule)
+    const next = dnr.ruleset(id, [...kept, ...(Array.isArray(addRules) ? addRules : [])])
+    if (next.size > limit) throw new Error(`The number of rules exceeds the limit of ${limit}.`)
+    if (next.all.filter((rule) => rule.regex).length > dnr.LIMITS.MAX_NUMBER_OF_REGEX_RULES) throw new Error('The number of regex rules exceeds the limit.')
+    return next
+  }
+  const filterIds = (rules, filter) => (Array.isArray(filter?.ruleIds) ? rules.filter((rule) => filter.ruleIds.includes(rule.id)) : rules)
+  handle('updateDynamicRules', async (state, options) => {
+    state.dynamic = updated(state.dynamic, dnr.DYNAMIC, options, dnr.LIMITS.MAX_NUMBER_OF_DYNAMIC_RULES)
+    await save(state)
+  })
+  handle('getDynamicRules', (state, filter) => filterIds(state.dynamic.all.map((rule) => rule.rule), filter))
+  handle('updateSessionRules', (state, options) => { state.session = updated(state.session, dnr.SESSION, options, dnr.LIMITS.MAX_NUMBER_OF_SESSION_RULES) })
+  handle('getSessionRules', (state, filter) => filterIds(state.session.all.map((rule) => rule.rule), filter))
+  handle('getEnabledRulesets', (state) => [...enabledIds(state)])
+  // Static rules in use, by every extension in the profile.
+  const staticCount = (state) => [...state.static.values()].reduce((sum, set) => sum + set.all.length, 0)
+  // How many static rules an extension may have on: its guaranteed share,
+  // and what of the shared pool others don't use.
+  function allowance(state) {
+    const { GUARANTEED_MINIMUM_STATIC_RULES: own, GLOBAL_STATIC_RULES: shared } = dnr.LIMITS
+    const othersShared = [...loaded.values()].filter((each) => each !== state).reduce((sum, each) => sum + Math.max(0, staticCount(each) - own), 0)
+    return own + Math.max(0, shared - othersShared)
+  }
+  handle('getAvailableStaticRuleCount', (state) => Math.max(0, allowance(state) - staticCount(state)))
+  handle('updateEnabledRulesets', async (state, { disableRulesetIds = [], enableRulesetIds = [] } = {}) => {
+    const known = new Set(resourcesOf(state.extension).map((each) => each.id))
+    for (const id of [...disableRulesetIds, ...enableRulesetIds]) if (!known.has(id)) throw new Error(`Invalid ruleset id: ${id}.`)
+    const next = new Set(enabledIds(state))
+    for (const id of disableRulesetIds) next.delete(id)
+    for (const id of enableRulesetIds) next.add(id)
+    if (next.size > dnr.LIMITS.MAX_NUMBER_OF_ENABLED_STATIC_RULESETS) throw new Error('The number of enabled static rulesets exceeds the limit.')
+    // Read first, then checked against the limit, then switched at once.
+    const before = new Map(state.static)
+    const usedBefore = staticCount(state)
+    await loadStatic(state, next)
+    if (staticCount(state) > usedBefore && staticCount(state) > allowance(state)) {
+      state.static = before
+      throw new Error('The number of enabled static rules exceeds the limit.')
+    }
+    state.enabled = next
+    await save(state)
+  })
+  handle('updateStaticRules', async (state, { rulesetId, disableRuleIds = [], enableRuleIds = [] } = {}) => {
+    if (!resourcesOf(state.extension).some((each) => each.id === rulesetId)) throw new Error(`Invalid ruleset id: ${rulesetId}.`)
+    const ids = new Set(state.disabled.get(rulesetId))
+    for (const id of disableRuleIds) ids.add(id)
+    for (const id of enableRuleIds) ids.delete(id)
+    if (ids.size > 5000) throw new Error('The number of disabled static rules exceeds the limit.')
+    state.disabled.set(rulesetId, ids)
+    const set = state.static.get(rulesetId)
+    if (set) state.static.set(rulesetId, set.without(ids))
+    await save(state)
+  })
+  handle('getDisabledRuleIds', (state, { rulesetId } = {}) => {
+    if (!resourcesOf(state.extension).some((each) => each.id === rulesetId)) throw new Error(`Invalid ruleset id: ${rulesetId}.`)
+    return [...(state.disabled.get(rulesetId) || [])]
+  })
+  handle('getMatchedRules', (state, filter = {}) => {
+    const permissions = rightsFor(state.extension).permissions
+    if (!permissions.includes('declarativeNetRequestFeedback') && !permissions.includes('activeTab')) throw new Error('getMatchedRules needs the declarativeNetRequestFeedback permission.')
+    const now = Date.now()
+    state.matched = state.matched.filter((each) => each.tabId >= 0 || now - each.timeStamp < MATCH_MEMORY)
+    return {
+      rulesMatchedInfo: state.matched.filter((each) => (typeof filter.tabId !== 'number' || each.tabId === filter.tabId) && (typeof filter.minTimeStamp !== 'number' || each.timeStamp >= filter.minTimeStamp)),
+    }
+  })
+  handle('setExtensionActionOptions', (state, { displayActionCountAsBadgeText, tabUpdate } = {}) => {
+    if (typeof displayActionCountAsBadgeText === 'boolean') {
+      state.showCount = displayActionCountAsBadgeText
+      for (const [tabId, total] of state.counts) setBadge(state.extension, tabId, state.showCount && total ? String(total) : '')
+    }
+    if (tabUpdate && Number.isInteger(tabUpdate.tabId) && Number.isInteger(tabUpdate.increment)) count(state, tabUpdate.tabId, tabUpdate.increment)
+  })
+  handle('isRegexSupported', (_state, { regex } = {}) => {
+    const reason = dnr.regexProblem(regex)
+    return reason ? { isSupported: false, reason } : { isSupported: true }
+  })
+  handle('testMatchOutcome', (state, request = {}) => {
+    const { rule, headers } = dnr.evaluate(rulesetsOf(state), {
+      url: request.url,
+      type: request.type || 'other',
+      method: request.method || 'get',
+      tabId: request.tabId ?? -1,
+      initiator: request.initiator,
+      responseHeaders: request.responseHeaders,
+    })
+    return { matchedRules: [rule, ...headers].filter(Boolean).map((each) => ({ ruleId: each.id, rulesetId: each.rulesetId })) }
+  })
+
+  return {
+    // A tab closed: what matched in it goes.
+    tabClosed(tabId) {
+      for (const state of loaded.values()) {
+        state.matched = state.matched.filter((each) => each.tabId !== tabId)
+        state.counts.delete(tabId)
+      }
+    },
+    // An extension was removed for good: its saved rules go too.
+    forget(id) {
+      return fs.promises.rm(path.join(rulesFolder, `${id}.json`), { force: true })
+    },
+  }
+}
+
+module.exports = { createExtensionRequests, RULES_FOLDER }

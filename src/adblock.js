@@ -15,8 +15,8 @@
 // ads were stopped for (the toolbar's ad blocking button). Its requests and
 // styles then go untouched, its frames' too.
 const fs = require('node:fs/promises')
+const { requests } = require('./requests')
 
-const ALL = { urls: ['<all_urls>'] }
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000
 
 // The requests the engine's preload script makes from pages. The engine's own
@@ -26,13 +26,15 @@ const INJECT = '@ghostery/adblocker/inject-cosmetic-filters'
 const OBSERVE = '@ghostery/adblocker/is-mutation-observer-enabled'
 
 // `deps` holds `spares`, and the rest are for tests: { Blocker, preload,
-// handle, fetch, read, write, stat, now, warn }.
+// handle, hubOf (a session's request hub, src/requests.js), fetch, read,
+// write, stat, now, warn }.
 function createAdblock(file, deps = {}) {
   const {
     spares = () => false,
     Blocker = require('@ghostery/adblocker-electron').ElectronBlocker,
     preload = () => require.resolve('@ghostery/adblocker-electron-preload'),
     handle = (...args) => require('electron').ipcMain.handle(...args),
+    hubOf = requests,
     fetch = globalThis.fetch,
     read = fs.readFile,
     write = fs.writeFile,
@@ -51,6 +53,13 @@ function createAdblock(file, deps = {}) {
   // own load is for the address it opens, not the one it leaves.
   const spared = (contents, url) => Boolean(contents) && !contents.isDestroyed() && spares(contents, url ?? contents.getURL())
   const pageOf = (details) => [details.webContents, details.resourceType === 'mainFrame' ? details.url : undefined]
+  // The engine's answer for a web request (pages' own, not Lit's files or
+  // extensions'), unless its page is spared.
+  const ask = (method) => (details) => (/^(https?|wss?):/i.test(details.url) && !spared(...pageOf(details))
+    ? new Promise((resolve) => engine[method](details, resolve))
+    : undefined)
+  const onBeforeRequest = ask('onBeforeRequest')
+  const onHeadersReceived = ask('onHeadersReceived')
   // The cosmetic filters' requests come from the page's frames, whose
   // sender is the page's tab.
   const styles = (event) => blocks(event.sender.session) && !spared(event.sender)
@@ -64,13 +73,13 @@ function createAdblock(file, deps = {}) {
     if (blocks(ses) === (state.preload !== null)) return
     if (blocks(ses)) {
       state.preload = ses.registerPreloadScript({ type: 'frame', filePath: preload() })
-      ses.webRequest.onBeforeRequest(ALL, (details, callback) => (spared(...pageOf(details)) ? callback({}) : engine.onBeforeRequest(details, callback)))
-      ses.webRequest.onHeadersReceived(ALL, (details, callback) => (spared(...pageOf(details)) ? callback({}) : engine.onHeadersReceived(details, callback)))
+      hubOf(ses).set('adblock', 'onBeforeRequest', onBeforeRequest)
+      hubOf(ses).set('adblock', 'onHeadersReceived', onHeadersReceived)
     } else {
       ses.unregisterPreloadScript(state.preload)
       state.preload = null
-      ses.webRequest.onBeforeRequest(null)
-      ses.webRequest.onHeadersReceived(null)
+      hubOf(ses).set('adblock', 'onBeforeRequest', null)
+      hubOf(ses).set('adblock', 'onHeadersReceived', null)
     }
   }
 

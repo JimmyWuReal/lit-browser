@@ -222,15 +222,22 @@ function reachesCookie(granted, { domain = '', path, secure } = {}) {
 // to stay; the library hears it went once it has). `extensionOf(id)` is the
 // loaded extension. Throws if the library no longer
 // has a handler it guards, so an update to it can't drop a check unseen.
-function guard(router, { extensionOf, indexOf, isActive = () => undefined, currentWindowId = () => undefined, urlOf = () => undefined, closeTab = () => {} }) {
+// What an extension was granted, as electron-chrome-extensions keeps it (its
+// router's permissions.getAll): { permissions, origins }.
+function rightsOf(router) {
   const permissionsOf = router.handlers.get('permissions.getAll')?.callback
-  const granted = (extension) => {
+  return (extension) => {
     const own = extension && permissionsOf?.({ extension })
     return {
       permissions: own?.permissions ?? extension?.manifest?.permissions ?? [],
       origins: own?.origins ?? extension?.manifest?.host_permissions ?? [],
     }
   }
+}
+
+function guard(router, { extensionOf, indexOf, isActive = () => undefined, currentWindowId = () => undefined, urlOf = () => undefined, closeTab = () => {} }) {
+  const permissionsOf = router.handlers.get('permissions.getAll')?.callback
+  const granted = rightsOf(router)
   const shownTab = (rights, tab) => {
     if (!tab || typeof tab !== 'object') return tab
     const shown = { ...tab }
@@ -413,4 +420,4 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
   }
 }
 
-module.exports = { STORE_URL, FOLDER, UPDATE_EVERY, describe, optionsUrl, iconFile, warnings, asks, addedWarnings, matches, guard }
+module.exports = { STORE_URL, FOLDER, UPDATE_EVERY, describe, optionsUrl, iconFile, warnings, asks, addedWarnings, matches, reaches, rightsOf, guard }
