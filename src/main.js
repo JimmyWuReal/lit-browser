@@ -44,6 +44,7 @@ const commandStore = require('./commands')
 const { createAdblock } = require('./adblock')
 const background = require('./background')
 const chrome = require('./chrome')
+const fullScreen = require('./fullscreen')
 
 // Keep in sync with .strip and .bar heights in index.html.
 const STRIP_HEIGHT = 38
@@ -1343,7 +1344,7 @@ function toggleTabSidebar(profile) {
 // suggests only bookmarks, nothing from history, and starts every site at the default
 // zoom; only the sites' saved Blocks reach it. What changes in it goes when
 // it closes.
-function createWindow({ key = nextWindowKey++, profile = currentProfile, isPrivate = false, url, tabs: restored = [], activeIndex = 0, bounds, maximized, fullScreen, split: restoredSplit } = {}) {
+function createWindow({ key = nextWindowKey++, profile = currentProfile, isPrivate = false, url, tabs: restored = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit } = {}) {
   // A private window's own permission choices, kept in memory, under the
   // saved Blocks, which always win (choosePermission settles its prompts too).
   const permissionStore = isPrivate
@@ -1443,13 +1444,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   let heldTop = null
   // The click is done, or something else took its release.
   const releaseHeldTop = () => { if (heldTop) { heldTop = null; sync() } }
-  // The tab whose page took the window full screen with it, if one did: the
-  // window leaves with that page. One you made full screen yourself stays.
-  let fullScreenFor = null
-  // The window's full screen, from its own events, as macOS takes a moment to
-  // change it: 'own' (you made it so), 'page' (one did), 'leaving' (one did
-  // and has left, or is gone) or null.
-  let windowFullScreen = null
+  // The window's full screen, and the tab whose page took it there (see
+  // src/fullscreen.js).
+  let fullScreenState = fullScreen.initial
 
   // The sign-in prompt on show, which goes before a permission prompt, and
   // the one for the tab's page itself, which is hidden meanwhile.
@@ -1646,14 +1643,12 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     left.catch(() => {})
   }
 
-  // The page the window is full screen for is done with it. Electron mostly
-  // restores the window itself, but not after a page closed, or one that went
-  // full screen while the window was leaving.
-  function windowDone() {
-    fullScreenFor = null
-    if (windowFullScreen !== 'page') return
-    windowFullScreen = 'leaving'
-    win.setFullScreen(false)
+  // Tab `tab`'s page left full screen, or the tab is gone: the window leaves
+  // too if it went full screen for that page (see pageDone).
+  function pageFullScreenDone(tab) {
+    const { state, exit } = fullScreen.pageDone(fullScreenState, tab.id)
+    fullScreenState = state
+    if (exit) win.setFullScreen(false)
   }
 
   function focusAddress() {
@@ -1957,13 +1952,13 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     // with a question in the toolbar.
     page.on('enter-html-full-screen', () => {
       tab.fullScreen = 'on'
-      if (windowFullScreen !== 'own') fullScreenFor = tab
+      fullScreenState = fullScreen.pageEntered(fullScreenState, tab.id)
       sync()
       if (tab.id !== activeId || tab.prompts.length || tab.signIns.length) leaveFullScreen(tab)
     })
     page.on('leave-html-full-screen', () => {
       tab.fullScreen = null
-      if (fullScreenFor === tab) windowDone()
+      pageFullScreenDone(tab)
       sync()
     })
     // Keys for the list under a login field, while it shows; any other goes
@@ -2274,7 +2269,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // `histories` are all its tabs', in order, for its split view's places.
   function closedWindow(histories, activeIndex) {
     return {
-      key, tabs: histories, activeIndex, bounds: win.getNormalBounds(), maximized: win.isMaximized(), fullScreen: windowFullScreen === 'own', profile: profile.id,
+      key, tabs: histories, activeIndex, bounds: win.getNormalBounds(), maximized: win.isMaximized(), fullScreen: fullScreen.reopensFullScreen(fullScreenState), profile: profile.id,
       ...(split && histories.length === tabs.length && { split: mapPanes(split, (id) => tabs.findIndex((tab) => tab.id === id)) }),
     }
   }
@@ -2343,7 +2338,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     const closesWindow = nextId === null && profile.settings.closeWindowWithLastTab
     if (tab.closedByUser && !isPrivate) rememberClosed(profile, closesWindow ? closedWindow([history], 0) : { windowKey: key, index, history })
     // A page gone while full screen never leaves it, so its window does here.
-    if (fullScreenFor === tab && !closesWindow) windowDone()
+    if (!closesWindow) pageFullScreenDone(tab)
     if (nextId === null) return closesWindow ? win.close() : newTab()
     if (nextId !== activeId) activate(nextId, focus)
     else sync()
@@ -3826,18 +3821,12 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // launch; a private window changes none of that.
   const changed = () => { if (!isPrivate) sessionChanged() }
   for (const change of ['move', 'resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) win.on(change, changed)
-  win.on('enter-full-screen', () => { windowFullScreen = fullScreenFor ? 'page' : 'own' })
+  win.on('enter-full-screen', () => { fullScreenState = fullScreen.windowEntered(fullScreenState) })
   win.on('leave-full-screen', () => {
-    const before = windowFullScreen
-    windowFullScreen = null
-    // A page that went full screen while another's was ending wants the
-    // window back in it. Otherwise it was left by the green button or the
-    // menu, which takes the page out too.
-    if (before === 'leaving' && fullScreenFor?.fullScreen === 'on') win.setFullScreen(true)
-    else {
-      fullScreenFor = null
-      leaveFullScreen(active())
-    }
+    const { state, reenter } = fullScreen.windowLeft(fullScreenState, find(fullScreenState.page)?.fullScreen === 'on')
+    fullScreenState = state
+    if (reenter) win.setFullScreen(true)
+    else leaveFullScreen(active())
     // Electron tells a page that left that it has only as its view changes
     // size, and not while the window is still changing; so change it now.
     const view = active()?.view
@@ -3894,7 +3883,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // The toolbar draws a private window a little differently.
   win.loadFile(path.join(__dirname, 'index.html'), isPrivate ? { query: { private: '1' } } : {})
   if (maximized) win.maximize()
-  if (fullScreen) win.setFullScreen(true)
+  if (startsFullScreen) win.setFullScreen(true)
   if (restored.length) {
     for (const history of restored) addTab(history ? { history, background: true } : { background: true })
     const kept = cleanSplit(restoredSplit, tabs.length)
