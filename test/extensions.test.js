@@ -91,6 +91,7 @@ function fakeRouter() {
     tabs: { id: 'tabs', manifest: { permissions: ['tabs'] } },
     site: { id: 'site', manifest: { permissions: ['cookies', 'webNavigation'], host_permissions: ['https://*.a.com/*'], optional_host_permissions: ['https://c.com/*'] } },
     sub: { id: 'sub', manifest: { permissions: ['cookies'], host_permissions: ['https://mail.a.com/*'] } },
+    active: { id: 'active', manifest: { permissions: ['activeTab'] } },
   }
   // What each was granted, as the library keeps it, changed in place.
   const granted = new Map(Object.values(extensions).map(({ id, manifest }) => [id, { permissions: [...(manifest.permissions || [])], origins: [...(manifest.host_permissions || [])] }]))
@@ -123,6 +124,8 @@ function fakeRouter() {
   }
   const closed = []
   guard(router, {
+    // `active` was given tab 3 with a click.
+    hasActiveTab: (id, tabId) => id === 'active' && tabId === 3,
     extensionOf: (id) => extensions[id], indexOf: (id) => (id === 2 ? 1 : -1), isActive: (id) => id === 2 || id === 3, currentWindowId: () => 1,
     // Tab 1 has moved on to b.com since the library last heard.
     urlOf: (id) => (id === 1 ? 'https://b.com/' : tabs.find((tab) => tab.id === id)?.url),
@@ -158,6 +161,14 @@ test('guard grants only declared optional sites, and takes back the ones given u
   await assert.rejects(call('site', 'permissions.remove', { permissions: ['cookies'] }), /Required/)
   assert.equal(await call('site', 'permissions.remove', { origins: ['https://c.com/*'] }), true)
   await assert.rejects(call('site', 'cookies.set', { url: 'https://c.com/' }), /permission/)
+})
+
+test('guard shows a tab the person gave an extension (activeTab), and only that one', async () => {
+  const { call } = fakeRouter()
+  assert.equal((await call('active', 'tabs.get', 3)).url, 'https://c.com/')
+  assert.equal((await call('active', 'tabs.get', 2)).url, undefined)
+  assert.equal(await call('active', 'tabs.insertCSS', 3, { code: 'a{}' }), 'inserted')
+  await assert.rejects(call('active', 'tabs.insertCSS', 2, { code: 'a{}' }), /permission/)
 })
 
 test('guard asks nothing for what an extension already has', async () => {

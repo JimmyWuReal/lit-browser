@@ -238,9 +238,15 @@ function rightsOf(router) {
 // Events only extensions with a permission hear, by API.
 const EVENT_PERMISSIONS = { webNavigation: 'webNavigation', bookmarks: 'bookmarks', history: 'history', downloads: 'downloads', sessions: 'sessions' }
 
-function guard(router, { extensionOf, indexOf, isActive = () => undefined, currentWindowId = () => undefined, urlOf = () => undefined, closeTab = () => {} }) {
+function guard(router, { extensionOf, indexOf, isActive = () => undefined, currentWindowId = () => undefined, urlOf = () => undefined, closeTab = () => {}, hasActiveTab = () => false }) {
   const permissionsOf = router.handlers.get('permissions.getAll')?.callback
-  const granted = rightsOf(router)
+  const rightsFor = rightsOf(router)
+  // Its rights, and the extension's id, for the tabs it was given.
+  const granted = (extension) => ({ ...rightsFor(extension), id: extension?.id })
+  // Whether it may see a tab's address: by its rights, or as a tab the
+  // person gave it (activeTab).
+  const given = (rights, tabId) => rights.permissions.includes('activeTab') && Number.isInteger(tabId) && hasActiveTab(rights.id, tabId)
+  const seesTab = (rights, tab) => sees(rights, tab?.url) || given(rights, tab?.id)
   const shownTab = (rights, tab) => {
     if (!tab || typeof tab !== 'object') return tab
     const shown = { ...tab }
@@ -248,7 +254,7 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
     if (index >= 0) shown.index = index
     const active = isActive(tab.id)
     if (typeof active === 'boolean') shown.active = active
-    if (!sees(rights, tab.url)) for (const key of TAB_PRIVATE) delete shown[key]
+    if (!seesTab(rights, tab)) for (const key of TAB_PRIVATE) delete shown[key]
     return shown
   }
   const clickedTab = (rights, tab) => shownTab(rights.permissions.includes('activeTab') ? { ...rights, permissions: [...rights.permissions, 'tabs'] } : rights, tab)
@@ -308,7 +314,7 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
   const byPlace = (a, b) => a.windowId - b.windowId || a.index - b.index
   // CSS can read a page (by its selectors), so only on sites it reaches: the
   // page as it is now, not as the library last heard, inserted right away.
-  wrap('tabs.insertCSS', (rights, run, [tabId, details]) => (reaches(rights, urlOf(tabId)) ? run(tabId, details) : refuse('tabs.insertCSS')))
+  wrap('tabs.insertCSS', (rights, run, [tabId, details]) => (reaches(rights, urlOf(tabId)) || given(rights, tabId) ? run(tabId, details) : refuse('tabs.insertCSS')))
   // The library forgets a tab as it is asked to close, though its page may
   // ask to stay; Lit closes it, and the library hears it went once it has.
   wrap('tabs.remove', (rights, run, [ids]) => {
@@ -329,7 +335,7 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
       let tabs = await (name === 'tabs.query' ? run(rest) : run(...args))
       if (!Array.isArray(tabs)) return tabs
       // Asking by address or title tells what a tab shows, so only those it may see answer.
-      if (asked.url !== undefined || asked.title !== undefined) tabs = tabs.filter((tab) => sees(rights, tab.url))
+      if (asked.url !== undefined || asked.title !== undefined) tabs = tabs.filter((tab) => seesTab(rights, tab))
       if (url !== undefined) tabs = tabs.filter((tab) => typeof tab.url === 'string' && [url].flat().some((pattern) => matches(pattern, tab.url)))
       tabs = tabs.map((tab) => shownTab(rights, tab)).sort(byPlace)
       if (active !== undefined) tabs = tabs.filter((tab) => tab.active === active)
@@ -399,7 +405,7 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
       case 'tabs.onCreated': return [shownTab(rights, args[0])]
       case 'tabs.onUpdated': {
         const [tabId, change = {}, tab] = args
-        const shown = sees(rights, tab?.url) ? change : Object.fromEntries(Object.entries(change).filter(([key]) => !TAB_PRIVATE.includes(key)))
+        const shown = seesTab(rights, tab) ? change : Object.fromEntries(Object.entries(change).filter(([key]) => !TAB_PRIVATE.includes(key)))
         return Object.keys(shown).length ? [tabId, shown, shownTab(rights, tab)] : null
       }
       case 'windows.onCreated':

@@ -623,6 +623,8 @@ function setUpExtensions(profile) {
   }
   extensionStore.guard(profile.extensions.ctx.router, {
     extensionOf: (id) => ses.extensions.getExtension(id),
+    // A tab the person gave the extension (activeTab; see src/extension-requests.js).
+    hasActiveTab: (id, tabId) => Boolean(profile.extensionRequests?.hasActiveTab(id, tabId)),
     indexOf: (tabId) => { const tab = tabOf(tabId); return tab ? tab.controls.indexOfPage(tab.page) : -1 },
     urlOf: (tabId) => tabOf(tabId)?.page.getURL(),
     closeTab: (tabId) => { const tab = tabOf(tabId); if (tab) tab.controls.closePage(tab.page) },
@@ -1465,7 +1467,9 @@ function trackDownload(item, ses, profile, contents) {
       asked.reject(new Error('Invalid filename.'))
       return
     }
-    file = overwrite
+    // Overwriting a file another download is still writing would lose one:
+    // then it gets a name of its own instead.
+    file = overwrite && !downloading.has(path.join(folder, name))
       ? path.join(folder, name)
       : downloadsStore.uniquePath(folder, name, (candidate) => downloading.has(candidate) || fs.existsSync(candidate))
     downloading.add(file)

@@ -200,6 +200,7 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
   // frame that started it (null for one the person started), so a page's
   // own load knows where it came from, which its referrer may not say.
   const navigations = new WeakMap()
+  const committed = new Map()
   require('electron').app.on('web-contents-created', (_event, contents) => {
     if (contents.session !== ses) return
     contents.on('did-start-navigation', (navigation) => {
@@ -216,6 +217,12 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
         known = false
       }
       navigations.set(contents, { url: navigation.url, initiator, known })
+    })
+    // The address each frame's document loaded at, which allowAllRequests
+    // rules match (the page may change its address later, with pushState).
+    contents.on('did-frame-navigate', (_event, url, _code, _status, _main, processId, routingId) => {
+      committed.set(`${processId}:${routingId}`, url)
+      if (committed.size > 5000) committed.delete(committed.keys().next().value)
     })
     // A tab that commits a page of another origin takes back activeTab.
     contents.on('did-navigate', (_event, url) => {
@@ -259,7 +266,7 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
         initiatorKnown = Boolean(initiator)
       }
       for (let each = from; each; each = each.parent) {
-        frames.push({ url: each.url, type: each.parent ? 'sub_frame' : 'main_frame', initiator: each.parent ? frameOrigin(each.parent) : undefined })
+        frames.push({ url: committed.get(`${each.processId}:${each.routingId}`) ?? each.url, type: each.parent ? 'sub_frame' : 'main_frame', initiator: each.parent ? frameOrigin(each.parent) : undefined })
       }
       if (frame) {
         frameId = frame.parent ? frame.frameTreeNodeId : 0
@@ -343,7 +350,10 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
       if (rule.type === 'block') blocked ||= { state, rule }
       else if (rule.type === 'redirect' || rule.type === 'upgradeScheme') {
         const target = rule.type === 'redirect' ? dnr.redirectTarget(rule, request.url, hostFor(state.extension, rule)) : request.url.replace(/^http:/i, 'https:').replace(/^ws:/i, 'wss:')
-        if (target && !redirect && (before?.redirects || 0) < MAX_REDIRECTS) redirect = { state, rule, target }
+        // Across extensions, an upgrade beats a redirect; among each, the
+        // extension added last wins.
+        const better = !redirect || (rule.type === 'upgradeScheme' && redirect.rule.type === 'redirect')
+        if (target && better && (before?.redirects || 0) < MAX_REDIRECTS) redirect = { state, rule, target }
       } else record(state, rule, request)
     }
     remember(details.id, { request, results, redirects: (before?.redirects || 0) + (redirect && !blocked ? 1 : 0) })
