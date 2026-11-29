@@ -21,7 +21,7 @@ const fs = require('node:fs')
 const { quiet } = require('./quiet')
 const { toUrl, webAddress, searchUrl, engineOf, addressParts } = require('./url')
 const quickSearch = require('./quicksearch')
-const { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, cleanSplit, sleepy } = require('./tabs')
+const { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit, sleepy } = require('./tabs')
 const settingsStore = require('./settings')
 const historyStore = require('./history')
 const bookmarkStore = require('./bookmarks')
@@ -44,6 +44,8 @@ const commandStore = require('./commands')
 const { createAdblock } = require('./adblock')
 const background = require('./background')
 const chrome = require('./chrome')
+const fullScreen = require('./fullscreen')
+const promptQueue = require('./prompts')
 
 // Keep in sync with .strip and .bar heights in index.html.
 const STRIP_HEIGHT = 38
@@ -625,9 +627,6 @@ function takeBack(profile, visit) {
   else setVisited(profile, next)
 }
 
-// How soon after loading a page that loads another by itself, untouched,
-// counts as redirecting rather than as a page someone read.
-const REDIRECT_AFTER = 5000
 // How long (ms) a tab must be silent to stop showing as playing audio.
 const SILENCE_AFTER = 1500
 // Run on a page to end its full screen. A page can have one element full
@@ -648,10 +647,6 @@ const EXIT_FULL_SCREEN = `{
 const ERR_ABORTED = -3
 // The isolated world Lit asks a page in, apart from the page's own scripts.
 const CHECK_WORLD = 1001
-
-// A page's address without its #fragment, to tell a jump within a page
-// from a new page.
-const withoutHash = (url) => url.split('#')[0]
 
 // Saved first, so a failed write keeps the old list. Returns whether the
 // change was made.
@@ -1343,7 +1338,7 @@ function toggleTabSidebar(profile) {
 // suggests only bookmarks, nothing from history, and starts every site at the default
 // zoom; only the sites' saved Blocks reach it. What changes in it goes when
 // it closes.
-function createWindow({ key = nextWindowKey++, profile = currentProfile, isPrivate = false, url, tabs: restored = [], activeIndex = 0, bounds, maximized, fullScreen, split: restoredSplit } = {}) {
+function createWindow({ key = nextWindowKey++, profile = currentProfile, isPrivate = false, url, tabs: restored = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit } = {}) {
   // A private window's own permission choices, kept in memory, under the
   // saved Blocks, which always win (choosePermission settles its prompts too).
   const permissionStore = isPrivate
@@ -1443,13 +1438,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   let heldTop = null
   // The click is done, or something else took its release.
   const releaseHeldTop = () => { if (heldTop) { heldTop = null; sync() } }
-  // The tab whose page took the window full screen with it, if one did: the
-  // window leaves with that page. One you made full screen yourself stays.
-  let fullScreenFor = null
-  // The window's full screen, from its own events, as macOS takes a moment to
-  // change it: 'own' (you made it so), 'page' (one did), 'leaving' (one did
-  // and has left, or is gone) or null.
-  let windowFullScreen = null
+  // The window's full screen, and the tab whose page took it there (see
+  // src/fullscreen.js).
+  let fullScreenState = fullScreen.initial
 
   // The sign-in prompt on show, which goes before a permission prompt, and
   // the one for the tab's page itself, which is hidden meanwhile.
@@ -1646,14 +1637,12 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     left.catch(() => {})
   }
 
-  // The page the window is full screen for is done with it. Electron mostly
-  // restores the window itself, but not after a page closed, or one that went
-  // full screen while the window was leaving.
-  function windowDone() {
-    fullScreenFor = null
-    if (windowFullScreen !== 'page') return
-    windowFullScreen = 'leaving'
-    win.setFullScreen(false)
+  // Tab `tab`'s page left full screen, or the tab is gone: the window leaves
+  // too if it went full screen for that page (see pageDone).
+  function pageFullScreenDone(tab) {
+    const { state, exit } = fullScreen.pageDone(fullScreenState, tab.id)
+    fullScreenState = state
+    if (exit) win.setFullScreen(false)
   }
 
   function focusAddress() {
@@ -1957,13 +1946,13 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     // with a question in the toolbar.
     page.on('enter-html-full-screen', () => {
       tab.fullScreen = 'on'
-      if (windowFullScreen !== 'own') fullScreenFor = tab
+      fullScreenState = fullScreen.pageEntered(fullScreenState, tab.id)
       sync()
       if (tab.id !== activeId || tab.prompts.length || tab.signIns.length) leaveFullScreen(tab)
     })
     page.on('leave-html-full-screen', () => {
       tab.fullScreen = null
-      if (fullScreenFor === tab) windowDone()
+      pageFullScreenDone(tab)
       sync()
     })
     // Keys for the list under a login field, while it shows; any other goes
@@ -2208,22 +2197,10 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     return current ? { entries: [{ url: current.url, title: current.title }], index: 0 } : null
   }
 
-  // History follows the back/forward list, as in other browsers, and
-  // records a page only once it has settled:
-  // - A page is recorded when its tab stops loading, so the addresses it
-  //   passes through while loading (redirects in the page, an address it
-  //   swaps for another) never show. An address a page moves to after it
-  //   has loaded (a web app's pushState) is recorded right away.
-  // - A page that moves on by itself (loading another page, or replacing
-  //   its own address) within REDIRECT_AFTER of loading, with no click,
-  //   key press or scroll on it, is redirecting: that takes back the visit
-  //   it recorded. Moves you prompt, or that come later, keep it, and so
-  //   does a pushState, which keeps both addresses in the back list.
-  // - A page left before it finished loading is recorded when you left it
-  //   (a link clicked, an address typed, Back, closing it), as you saw it.
-  // - A jump within the page (#section) is not a new visit.
-  // - A restored page (a reopened or restored tab, a duplicate) is not
-  //   one either.
+  // History follows the back/forward list, and records a page only once it
+  // has settled (see afterCommit in src/history.js, for the rules). A
+  // restored page (a reopened or restored tab, a duplicate) is not a new
+  // visit.
   // tab.visit is the visit this tab's page recorded; tab.toRecord is the
   // page ({ url, title }) still waiting to be.
   function committed(tab, url, sameDocument) {
@@ -2244,20 +2221,15 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       tab.visit = null
       return
     }
-    if (sameDocument && withoutHash(url) === withoutHash(left)) return
+    const move = historyStore.afterCommit({ before, after: position, url, left, sameDocument, unprompted, visit: tab.visit, now: Date.now() })
+    if (!move) return
     tab.touched = false
-    const replaced = before?.length === position.length && before.index === position.index
-    // A new entry after the current one, dropping any after it; going
-    // Forward to the entry that was there looks the same in numbers.
-    const added = before && position.index === before.index + 1 && position.length === position.index + 1 &&
-      !(position.length === before.length && url === before.next)
-    const redirected = (replaced || (added && !sameDocument)) && unprompted
-    if (redirected && url !== left && Date.now() - (tab.visit?.time ?? 0) < REDIRECT_AFTER && tab.visit && withoutHash(tab.visit.url) === withoutHash(left)) {
+    if (move.takeBack) {
       takeBack(profile, tab.visit)
       tab.visit = null
     }
     // A page left while loading, other than by its own doing, still counts.
-    if (!redirected) settle(tab)
+    if (!move.redirected) settle(tab)
     tab.toRecord = { url, title: tab.title }
     if (!tab.page.isLoading()) settle(tab)
   }
@@ -2274,7 +2246,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // `histories` are all its tabs', in order, for its split view's places.
   function closedWindow(histories, activeIndex) {
     return {
-      key, tabs: histories, activeIndex, bounds: win.getNormalBounds(), maximized: win.isMaximized(), fullScreen: windowFullScreen === 'own', profile: profile.id,
+      key, tabs: histories, activeIndex, bounds: win.getNormalBounds(), maximized: win.isMaximized(), fullScreen: fullScreen.reopensFullScreen(fullScreenState), profile: profile.id,
       ...(split && histories.length === tabs.length && { split: mapPanes(split, (id) => tabs.findIndex((tab) => tab.id === id)) }),
     }
   }
@@ -2343,7 +2315,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     const closesWindow = nextId === null && profile.settings.closeWindowWithLastTab
     if (tab.closedByUser && !isPrivate) rememberClosed(profile, closesWindow ? closedWindow([history], 0) : { windowKey: key, index, history })
     // A page gone while full screen never leaves it, so its window does here.
-    if (fullScreenFor === tab && !closesWindow) windowDone()
+    if (!closesWindow) pageFullScreenDone(tab)
     if (nextId === null) return closesWindow ? win.close() : newTab()
     if (nextId !== activeId) activate(nextId, focus)
     else sync()
@@ -2364,57 +2336,26 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   const zoomBy = (tab, direction) => { const url = urlOf(tab); if (tab.pdf) zoomPdf(tab, direction); else if (url) changeZoom(url, zoom.step(tab.zoom, direction)) }
   const resetZoom = (tab) => { const url = urlOf(tab); if (tab.pdf) zoomPdf(tab, 0); else if (url) changeZoom(url, profile.settings.defaultZoom) }
 
-  // Permission prompts. A tab's requests wait in order, one prompt at a
-  // time; the same request asked again joins the one waiting. Each prompt
-  // is { id, site, kinds, callbacks }: `kinds` is the whole request, which
-  // settles it, while the prompt asks only about the undecided ones.
-  // A page can ask to open apps as often as it likes, each scheme a kind of
-  // its own, so a tab asks about one at a time and refuses others meanwhile.
-  // The same one asked again takes its place: Allow opens the last link, once.
+  // Permission prompts: a tab's requests wait in tab.prompts, one in the
+  // toolbar at a time (see src/prompts.js).
   function askPermission(contents, site, kinds, callback) {
     const tab = tabs.find((each) => each.page === contents)
     if (!tab) return false
-    const same = tab.prompts.find((prompt) => prompt.site === site && prompt.kinds.join() === kinds.join())
-    const toApp = permissions.isApp(kinds[0])
-    if (toApp && !same && tab.prompts.some((prompt) => permissions.isApp(prompt.kinds[0]))) {
-      callback(false)
-      return true
-    }
-    if (toApp && same) for (const replaced of same.callbacks.splice(0)) replaced(false)
-    if (same) same.callbacks.push(callback)
-    else tab.prompts.push({ id: nextPromptId++, site, kinds, callbacks: [callback] })
+    const asked = promptQueue.ask(tab.prompts, { id: nextPromptId++, site, kinds }, callback)
+    for (const refused of asked.refused) refused(false)
+    // Refused outright: nothing new to show.
+    if (asked.prompts === tab.prompts) return true
+    tab.prompts = asked.prompts
     // The question is in the toolbar.
     leaveFullScreen(tab)
     sync()
     return true
   }
-  // What the toolbar shows for a tab: its oldest request, else its offer to
-  // save a password, or undefined.
-  function promptOf({ prompts: [prompt], offer }) {
-    if (prompt) {
-      const site = permissions.label(prompt.site)
-      const kinds = asking(prompt)
-      const does = permissions.describe(kinds)
-      return {
-        id: prompt.id, site, kinds, says: `wants to ${does}`,
-        allow: { text: 'Allow', label: `Allow ${site} to ${does}` },
-        block: { text: 'Block', label: `Block ${site} from being able to ${does}` },
-      }
-    }
-    if (!offer) return undefined
-    const site = passwords.label(offer.site)
-    const update = offer.action === 'update'
-    const text = update ? 'Update' : 'Save'
-    const whose = offer.username ? ` for ${offer.username}` : ''
-    return {
-      id: offer.id, site, kinds: ['password'], says: `— ${text.toLowerCase()} password${whose}?`,
-      allow: { text, label: `${text} password${whose} on ${site}` },
-      // A site with a saved password was never refused one.
-      block: update ? null : { text: 'Never', label: `Never save passwords for ${site}` },
-    }
-  }
   // What a prompt asks about now: its kinds without a choice yet.
   const asking = (prompt) => permissions.undecided(permissionStore.sites, prompt.site, prompt.kinds)
+  // What the toolbar shows for a tab: its oldest request, else its offer to
+  // save a password, or undefined.
+  const promptOf = (tab) => promptQueue.shown(tab, asking)
 
   // Refuses the tab's waiting requests, without saving anything.
   function dropPrompts(tab) {
@@ -2451,19 +2392,14 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     sync()
   }
 
-  // Answers every waiting request the saved choices now decide. The rest
-  // are redrawn too, as what they ask about may have changed. Allow opens an
-  // app only for the prompt it was clicked on: a request waiting elsewhere,
-  // in a tab that may be hidden, has its own link, and is dropped.
+  // Answers every waiting request the saved choices now decide (see
+  // promptQueue.settle). The rest are redrawn too, as what they ask about may
+  // have changed.
   function settlePrompts() {
     for (const tab of tabs) {
-      for (const prompt of [...tab.prompts]) {
-        const answer = permissions.status(permissionStore.sites, prompt.site, prompt.kinds)
-        if (answer === 'ask') continue
-        tab.prompts.splice(tab.prompts.indexOf(prompt), 1)
-        const allowed = answer === 'allow' && (prompt.answered || !permissions.isApp(prompt.kinds[0]))
-        for (const callback of prompt.callbacks) callback(allowed)
-      }
+      const settled = promptQueue.settle(tab.prompts, (prompt) => permissions.status(permissionStore.sites, prompt.site, prompt.kinds))
+      tab.prompts = settled.prompts
+      for (const [callbacks, allowed] of settled.answers) for (const callback of callbacks) callback(allowed)
     }
     sync()
   }
@@ -2764,9 +2700,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     grantShare(tab.page, site, callback, streams)
   }
 
-  // Sign-in prompts. A tab's wait in order, one at a time, each { id,
-  // callbacks } and what signIn.describe says; a request the same answer fits
-  // joins the one waiting. Electron's callbacks are each called exactly once:
+  // Sign-in prompts: a tab's wait in tab.signIns, one at a time (see
+  // src/prompts.js). Electron's callbacks are each called exactly once:
   // with the username and password, or with none, which refuses it and leaves
   // the server's own response.
   // A page that asks is on its way to replace the one there, whose requests
@@ -2775,11 +2710,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   function askSignIn(contents, request, callback) {
     const tab = tabs.find((each) => each.page === contents)
     if (!request.main && tab.leaving) return callback()
-    const same = tab.signIns.find((prompt) => prompt.key === request.key)
-    if (same) {
-      same.callbacks.push(callback)
-      same.retry ||= request.retry
-    } else tab.signIns.push({ id: nextPromptId++, ...request, callbacks: [callback] })
+    tab.signIns = promptQueue.askSignIn(tab.signIns, { id: nextPromptId++, ...request }, callback)
     // The question is in the toolbar.
     leaveFullScreen(tab)
     hideLoginsOf(tab)
@@ -2960,8 +2891,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (!current || id === activeId || (id !== null && !find(id))) return
     // The active tab's pane, to split the way it is longer.
     const pane = paneTabs() ? current.view.getBounds() : null
-    const full = inSplit(activeId) && splitIds(split).length >= SPLIT_MOST
-    if (id === null ? full : !splitWith(split, activeId, id, pane)) return
+    if (id === null ? splitFull(split, activeId) : !splitWith(split, activeId, id, pane)) return
     const other = id === null ? addTab({ index: tabs.indexOf(current) + 1, background: true }) : find(id)
     split = splitWith(split, activeId, other.id, pane)
     activate(other.id)
@@ -3164,7 +3094,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     const keys = Object.fromEntries(['reload', 'duplicateTab', 'muteTab', 'splitView', 'leaveSplit', 'closeTab', 'closeOtherTabs', 'closeTabsToRight']
       .map((command) => [command, profile.settings[`shortcuts.${command}`]]))
     const count = inSplit(id) ? splitIds(split).length : 0
-    const full = inSplit(activeId) && splitIds(split).length >= SPLIT_MOST
+    const full = splitFull(split, activeId)
     popup(tabMenu({ index: tabs.indexOf(tab), count: tabs.length, started: tab.started, muted: audioOf(tab) === 'muted', split: count, full, active: id === activeId, keys }), (command) => {
       if (!find(id)) return
       switch (command) {
@@ -3678,7 +3608,6 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       else if (logins?.tab === tab) hideLogins(true)
     },
     focusActive: () => { const tab = active(); if (tab) show(tab) },
-    askPermission,
     askShare,
     shareState,
     shareTabsChanged,
@@ -3826,18 +3755,12 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // launch; a private window changes none of that.
   const changed = () => { if (!isPrivate) sessionChanged() }
   for (const change of ['move', 'resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) win.on(change, changed)
-  win.on('enter-full-screen', () => { windowFullScreen = fullScreenFor ? 'page' : 'own' })
+  win.on('enter-full-screen', () => { fullScreenState = fullScreen.windowEntered(fullScreenState) })
   win.on('leave-full-screen', () => {
-    const before = windowFullScreen
-    windowFullScreen = null
-    // A page that went full screen while another's was ending wants the
-    // window back in it. Otherwise it was left by the green button or the
-    // menu, which takes the page out too.
-    if (before === 'leaving' && fullScreenFor?.fullScreen === 'on') win.setFullScreen(true)
-    else {
-      fullScreenFor = null
-      leaveFullScreen(active())
-    }
+    const { state, reenter } = fullScreen.windowLeft(fullScreenState, find(fullScreenState.page)?.fullScreen === 'on')
+    fullScreenState = state
+    if (reenter) win.setFullScreen(true)
+    else leaveFullScreen(active())
     // Electron tells a page that left that it has only as its view changes
     // size, and not while the window is still changing; so change it now.
     const view = active()?.view
@@ -3894,7 +3817,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // The toolbar draws a private window a little differently.
   win.loadFile(path.join(__dirname, 'index.html'), isPrivate ? { query: { private: '1' } } : {})
   if (maximized) win.maximize()
-  if (fullScreen) win.setFullScreen(true)
+  if (startsFullScreen) win.setFullScreen(true)
   if (restored.length) {
     for (const history of restored) addTab(history ? { history, background: true } : { background: true })
     const kept = cleanSplit(restoredSplit, tabs.length)

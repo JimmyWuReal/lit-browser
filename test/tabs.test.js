@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, splitWithout, splitBeside, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, cleanSplit, sleepy } = require('../src/tabs')
+const { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, splitWithout, splitBeside, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit, sleepy } = require('../src/tabs')
 
 test('closing a background tab keeps the active one', () => {
   assert.equal(afterClose([1, 2, 3], 1, 3), 1)
@@ -354,4 +354,14 @@ test('a tab doing something you would miss stays awake', () => {
   for (const busy of [{ loading: true }, { error: { kind: 'crash' } }, { audible: true }, { fullScreen: 'on' }, { asking: true }, { edited: true }, { inUse: true }, { keepAwake: true }]) {
     assert.equal(sleepy({ ...idle, ...busy }, minutes(60), 30), false, JSON.stringify(busy))
   }
+})
+
+test('a split is full with SPLIT_MOST tabs, for a tab in it', () => {
+  const four = { dir: 'row', sizes: [0.25, 0.25, 0.25, 0.25], panes: [1, 2, 3, 4] }
+  assert.equal(SPLIT_MOST, 4)
+  assert.equal(splitFull(four, 2), true)
+  // The tab on show is not in it, so a new split would be its own.
+  assert.equal(splitFull(four, 5), false)
+  assert.equal(splitFull({ dir: 'row', sizes: [0.5, 0.5], panes: [1, 2] }, 1), false)
+  assert.equal(splitFull(null, 1), false)
 })

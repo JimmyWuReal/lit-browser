@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { LIMIT, visit, unvisit, retitle, remove, suggest, suggestWithBookmarks, load, save } = require('../src/history')
+const { LIMIT, visit, unvisit, retitle, remove, REDIRECT_AFTER, afterCommit, suggest, suggestWithBookmarks, load, save } = require('../src/history')
 
 test('a visit puts its page first, once', () => {
   let entries = visit([], { url: 'https://a.com/', title: 'A', time: 1 })
@@ -120,4 +120,65 @@ test('bookmarks come first in suggestions, each address once', () => {
     { url: 'https://lithub.com/', title: 'Hub' },
   ])
   assert.equal(suggestWithBookmarks(bookmarks, visits, 'lit', 1).length, 1)
+})
+
+// A tab on a.com, which recorded its visit at time 1000, then commits `url`.
+const commit = (changes) => afterCommit({
+  before: { length: 2, index: 1, next: undefined },
+  after: { length: 3, index: 2 },
+  url: 'https://b.com/',
+  left: 'https://a.com/',
+  sameDocument: false,
+  unprompted: true,
+  visit: { url: 'https://a.com/', time: 1000 },
+  now: 2000,
+  ...changes,
+})
+
+test('a page that loads another by itself, soon and untouched, was a redirect', () => {
+  assert.deepEqual(commit({}), { redirected: true, takeBack: true })
+})
+
+test('a page that moves on by itself later stays a visit', () => {
+  assert.deepEqual(commit({ now: 1000 + REDIRECT_AFTER }), { redirected: true, takeBack: false })
+})
+
+test('a page left by a click or a typed address stays a visit', () => {
+  assert.deepEqual(commit({ unprompted: false }), { redirected: false, takeBack: false })
+})
+
+test('a page replacing its own address is redirecting', () => {
+  assert.deepEqual(commit({ after: { length: 2, index: 1 } }), { redirected: true, takeBack: true })
+  // In the page too (history.replaceState).
+  assert.deepEqual(commit({ after: { length: 2, index: 1 }, sameDocument: true }), { redirected: true, takeBack: true })
+})
+
+test('a pushState keeps both addresses, as both are in the back list', () => {
+  assert.deepEqual(commit({ sameDocument: true, url: 'https://a.com/next' }), { redirected: false, takeBack: false })
+})
+
+test('a jump within the page is no new visit', () => {
+  assert.equal(commit({ sameDocument: true, url: 'https://a.com/#section' }), null)
+  assert.equal(commit({ sameDocument: true, url: 'https://a.com/#one', left: 'https://a.com/#two' }), null)
+})
+
+test('going forward to the next entry is not a new one, so no redirect', () => {
+  const before = { length: 3, index: 1, next: 'https://b.com/' }
+  assert.deepEqual(commit({ before, after: { length: 3, index: 2 } }), { redirected: false, takeBack: false })
+  // A new entry where another was, dropping it, is one.
+  assert.deepEqual(commit({ before, after: { length: 3, index: 2 }, url: 'https://c.com/' }), { redirected: true, takeBack: true })
+})
+
+test('only the visit of the page left is taken back', () => {
+  assert.deepEqual(commit({ visit: { url: 'https://other.com/', time: 1000 } }), { redirected: true, takeBack: false })
+  assert.deepEqual(commit({ visit: { url: 'https://a.com/#top', time: 1000 } }), { redirected: true, takeBack: true })
+  assert.deepEqual(commit({ visit: null }), { redirected: true, takeBack: false })
+})
+
+test('a page that redirects to itself keeps its visit', () => {
+  assert.deepEqual(commit({ url: 'https://a.com/' }), { redirected: true, takeBack: false })
+})
+
+test('a tab’s first page is no redirect', () => {
+  assert.deepEqual(commit({ before: undefined, after: { length: 1, index: 0 } }), { redirected: false, takeBack: false })
 })
