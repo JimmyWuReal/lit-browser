@@ -584,6 +584,7 @@ async function forgetSession(ses, pages) {
 function setUpExtensions(profile) {
   const ses = profile.session
   profile.extensionsPath = path.join(profile.folder, extensionStore.FOLDER)
+  profile.approvedInstalls = new Map()
   profile.extensions = new ElectronChromeExtensions({
     session: ses,
     createTab: (details) => extensionTab(profile, details),
@@ -645,7 +646,7 @@ function setUpExtensions(profile) {
     // Lit updates each profile's itself: the library's own check skips
     // every session but the first it was given.
     autoUpdate: false,
-    beforeInstall: (details) => confirmInstall(details),
+    beforeInstall: (details) => confirmInstall(profile, details),
   }).then(() => updateExtensions(profile), () => console.error('Couldn’t load extensions.'))
 }
 
@@ -678,12 +679,15 @@ async function confirmExtension(win, name, lines, { icon, adding = true } = {}) 
   const { response } = await (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
   return response === 0
 }
-// The Web Store's Add to Chrome, from a page in one of Lit's windows.
-async function confirmInstall({ localizedName, manifest, icon, frame }) {
+// The Web Store's Add to Chrome, from a page in one of Lit's windows. What
+// was agreed to is kept (`approvedInstalls`, by id), so the package that then
+// downloads can't ask for more than its store page said (see guardUpdates).
+async function confirmInstall(profile, { id, localizedName, manifest, icon, frame }) {
   const page = frame && !frame.isDestroyed() ? webContents.fromFrame(frame) : null
   const controls = page && [...openWindows].find((each) => each.hasTab(page))
   if (!controls) return { action: 'deny' }
   const added = await confirmExtension(controls.win, localizedName || manifest.name, extensionStore.warnings(extensionStore.asks(manifest)), { icon })
+  if (added) profile.approvedInstalls.set(id, manifest)
   return { action: added ? 'allow' : 'deny' }
 }
 function confirmMore(profile, name, lines) {
@@ -724,7 +728,18 @@ function guardUpdates(profile) {
     // An install or update finishing as its profile is deleted loads nothing;
     // what it wrote goes with the profile's folder (see sweep in src/profiles.js).
     if (profile.deleted) throw new Error('The profile was deleted.')
-    const last = loaded.get(path.basename(path.dirname(folder)))
+    const id = path.basename(path.dirname(folder))
+    // A new install: its package asks for no more than its store page did.
+    const approved = profile.approvedInstalls.get(id)
+    if (approved) {
+      profile.approvedInstalls.delete(id)
+      const manifest = JSON.parse(await fs.promises.readFile(path.join(folder, 'manifest.json'), 'utf8'))
+      if (extensionStore.addedWarnings(approved, manifest).length) {
+        await fs.promises.rm(path.dirname(folder), { recursive: true, force: true })
+        throw new Error('The extension asks for more than its store page said, so it wasn’t added.')
+      }
+    }
+    const last = loaded.get(id)
     const before = last && last.path !== folder && fs.existsSync(last.path) ? last : last ? null : await beside(folder)
     if (!before) return load(folder, options)
     // Refused, or not loading, the update goes and the version before comes back.

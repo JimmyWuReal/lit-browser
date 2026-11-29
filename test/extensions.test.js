@@ -230,6 +230,12 @@ test('addedWarnings asks about a site none before reached, even when the wording
   // not as a script where a host permission was.
   assert.deepEqual(addedWarnings({ content_scripts: [{ matches: ['https://a.com/*'] }] }, { content_scripts: [{ matches: ['https://a.com/*'] }], host_permissions: ['https://a.com/*'] }), ['Read and change your data on a.com'])
   assert.deepEqual(addedWarnings({ host_permissions: ['https://a.com/*'] }, { host_permissions: ['https://a.com/*'], content_scripts: [{ matches: ['https://a.com/*'] }] }), [])
+  // A script that drops an exclusion, or gains a site, asks; one that only
+  // narrows doesn't.
+  const narrowed = { content_scripts: [{ matches: ['https://*/*'], exclude_matches: ['https://bank.com/*'] }] }
+  assert.deepEqual(addedWarnings(narrowed, { content_scripts: [{ matches: ['https://*/*'] }] }), ['Read and change all your data on all websites'])
+  assert.deepEqual(addedWarnings(narrowed, narrowed), [])
+  assert.deepEqual(addedWarnings({ content_scripts: [{ matches: ['https://*/*'] }] }, narrowed), [])
   // Cookies, which Chrome doesn't word, ask too.
   assert.deepEqual(addedWarnings({ host_permissions: ['https://a.com/*'] }, { host_permissions: ['https://a.com/*'], permissions: ['cookies'] }), ['Read and change your cookies on the sites it can reach'])
   // A permission worded as one already had asks nothing.

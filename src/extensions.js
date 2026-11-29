@@ -148,11 +148,20 @@ function addedWarnings(before, after) {
   const reachedBy = (wides, pattern) => wides.some((wide) => covers(wide, pattern))
   const warned = new Set(warnings({ permissions: had.permissions }))
   const permissions = warnings({ permissions: wants.permissions.filter((name) => !had.permissions.includes(name)) }).filter((line) => !warned.has(line))
-  // A new host is new unless a host before reached it; a new script site,
-  // unless any site before (host or script) did.
+  // A script's site is reached before by a host before, or by a script
+  // before that ran there narrowed no less: without exclusions or globs, or
+  // with the same ones (dropping an exclusion widens it).
+  const scripts = (manifest) => (Array.isArray(manifest?.content_scripts) ? manifest.content_scripts : []).filter((script) => script && typeof script === 'object')
+  const NARROWING = ['exclude_matches', 'include_globs', 'exclude_globs']
+  const narrowing = (script) => JSON.stringify(NARROWING.map((key) => (Array.isArray(script[key]) ? [...script[key]].sort() : [])))
+  const UNNARROWED = narrowing({})
+  const scriptReached = (script, pattern) => reachedBy(hadHosts, pattern) || scripts(before).some((old) =>
+    (Array.isArray(old.matches) ? old.matches : []).some((wide) => covers(wide, pattern)) && [UNNARROWED, narrowing(script)].includes(narrowing(old)))
+  // A new host is new unless a host before reached it.
   const origins = [
     ...hosts(after).filter((pattern) => isPattern(pattern) && !reachedBy(hadHosts, pattern)),
-    ...wants.origins.filter((pattern) => isPattern(pattern) && !reachedBy(had.origins, pattern)),
+    ...scripts(after).flatMap((script) => (Array.isArray(script.matches) ? script.matches : [])
+      .filter((pattern) => isPattern(pattern) && !scriptReached(script, pattern))),
   ]
   return [...warnings({ origins }), ...permissions]
 }
