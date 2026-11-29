@@ -525,7 +525,7 @@ function setUpSession(ses, profile, store) {
   ses.setPermissionRequestHandler((...args) => onPermissionRequest(store, ...args))
   ses.setPermissionCheckHandler((...args) => onPermissionCheck(store, ...args))
   ses.setDisplayMediaRequestHandler(onDisplayMedia)
-  ses.on('will-download', (_event, item) => trackDownload(item, ses, profile))
+  ses.on('will-download', (_event, item, contents) => trackDownload(item, ses, profile, contents))
   requests(ses).set('app-redirect', 'onBeforeRedirect', (details) => details.resourceType === 'mainFrame' && onAppRedirect(store, details))
   ses.registerPreloadScript({ type: 'frame', filePath: PAGE_PRELOAD })
   ses.registerPreloadScript({ type: 'frame', filePath: PASSKEYS_PRELOAD })
@@ -1436,12 +1436,14 @@ const downloading = new Set()
 // closing a private window can cancel all of its own.
 const unfinished = new Set()
 const askWhereToSave = (ses, profile) => profile.settings.downloadLocation !== 'downloads' || privateSessions.has(ses)
-function trackDownload(item, ses, profile) {
+function trackDownload(item, ses, profile, contents) {
   let file = null
   // One an extension started (chrome.downloads.download) goes where it said.
-  const asked = takeExtensionDownload(ses, item.getURL())
+  const asked = takeExtensionDownload(ses, item.getURL(), contents)
   const named = asked?.options.filename ? asked.options.filename.split(/[\\/]+/).filter(Boolean) : null
-  const ask = asked && typeof asked.options.saveAs === 'boolean' ? asked.options.saveAs || asked.options.conflictAction === 'prompt' : askWhereToSave(ses, profile)
+  const ask = asked
+    ? asked.options.conflictAction === 'prompt' || (typeof asked.options.saveAs === 'boolean' ? asked.options.saveAs : askWhereToSave(ses, profile))
+    : askWhereToSave(ses, profile)
   if (!ask) {
     const folder = named ? path.join(app.getPath('downloads'), ...named.slice(0, -1)) : app.getPath('downloads')
     const name = named ? named.at(-1) : item.getFilename()
@@ -1516,15 +1518,43 @@ function trackDownload(item, ses, profile) {
   tell()
 }
 
-// Downloads extensions asked for, by session, each waiting for Electron's
-// item: { url, extension, options, resolve }.
+// Downloads extensions asked for, by session: each started one by its
+// address, waiting for Electron's item, and the ones asked for the same
+// address after it, which start once it has its item. Only a download with
+// no page behind it (session.downloadURL's) can be an extension's, and one
+// address is on its way at a time, so each finds its own item.
 const extensionDownloads = new Map()
-function takeExtensionDownload(ses, url) {
-  const waiting = extensionDownloads.get(ses) || []
-  const at = waiting.findIndex((each) => each.url === url)
-  if (at === -1) return null
-  const [asked] = waiting.splice(at, 1)
+function extensionDownloadsOf(ses) {
+  if (!extensionDownloads.has(ses)) extensionDownloads.set(ses, { started: new Map(), queued: new Map() })
+  return extensionDownloads.get(ses)
+}
+function startExtensionDownload(ses, asked) {
+  const { started } = extensionDownloadsOf(ses)
+  started.set(asked.url, asked)
+  // A download that never starts (the server refuses it) is an error.
+  asked.timer = setTimeout(() => {
+    if (started.get(asked.url) !== asked) return
+    started.delete(asked.url)
+    asked.reject(new Error('The download didn’t start.'))
+    startNextExtensionDownload(ses, asked.url)
+  }, 30_000)
+  const headers = Array.isArray(asked.options.headers) ? Object.fromEntries(asked.options.headers.filter((each) => each && typeof each.name === 'string').map(({ name, value }) => [name, String(value ?? '')])) : undefined
+  ses.downloadURL(asked.url, headers ? { headers } : undefined)
+}
+function startNextExtensionDownload(ses, url) {
+  const { queued } = extensionDownloadsOf(ses)
+  const next = queued.get(url)?.shift()
+  if (!queued.get(url)?.length) queued.delete(url)
+  if (next) startExtensionDownload(ses, next)
+}
+function takeExtensionDownload(ses, url, contents) {
+  if (contents) return null
+  const { started } = extensionDownloadsOf(ses)
+  const asked = started.get(url)
+  if (!asked) return null
+  started.delete(url)
   clearTimeout(asked.timer)
+  startNextExtensionDownload(ses, url)
   return asked
 }
 // chrome.downloads.download: the download's id once it starts.
@@ -1532,14 +1562,10 @@ function downloadForExtension(profile, extension, options) {
   return new Promise((resolve, reject) => {
     const ses = profile.session
     const asked = { url: options.url, extension, options, resolve, reject }
-    // A download that never starts (the server refuses it) is an error.
-    asked.timer = setTimeout(() => {
-      if (takeExtensionDownload(ses, options.url)) reject(new Error('The download didn’t start.'))
-    }, 30_000)
-    if (!extensionDownloads.has(ses)) extensionDownloads.set(ses, [])
-    extensionDownloads.get(ses).push(asked)
-    const headers = Array.isArray(options.headers) ? Object.fromEntries(options.headers.filter((each) => each && typeof each.name === 'string').map(({ name, value }) => [name, String(value ?? '')])) : undefined
-    ses.downloadURL(options.url, headers ? { headers } : undefined)
+    const { started, queued } = extensionDownloadsOf(ses)
+    if (!started.has(asked.url)) return startExtensionDownload(ses, asked)
+    if (!queued.has(asked.url)) queued.set(asked.url, [])
+    queued.get(asked.url).push(asked)
   })
 }
 

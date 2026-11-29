@@ -94,12 +94,16 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
   }
   // The ruleset as it applies: less the rules turned off in it.
   const applied = (state, set) => (state.disabled.get(set.id)?.size ? set.without(state.disabled.get(set.id)) : set)
-  async function loadStatic(state, ids) {
+  // The static rulesets `ids` names, as a new map: those already in use as
+  // they are, the rest read now. Nothing in use changes until the caller
+  // puts it in place.
+  async function staticFor(state, ids) {
+    const next = new Map()
     for (const resource of resourcesOf(state.extension)) {
-      if (!ids.has(resource.id) || state.static.has(resource.id)) continue
-      state.static.set(resource.id, applied(state, await readRuleset(state.extension, resource)))
+      if (!ids.has(resource.id)) continue
+      next.set(resource.id, state.static.get(resource.id) || applied(state, await readRuleset(state.extension, resource)))
     }
-    for (const id of state.static.keys()) if (!ids.has(id)) state.static.delete(id)
+    return next
   }
   // Every ruleset an extension holds, to let go of when it is done with them.
   const releaseAll = (state) => { for (const set of rulesetsOf(state)) dnr.release(set) }
@@ -134,7 +138,7 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
           for (const [id, ids] of Object.entries(saved.disabled || {})) if (known.has(id) && Array.isArray(ids)) state.disabled.set(id, new Set(ids))
         }
       }
-      await loadStatic(state, enabledIds(state))
+      state.static = await staticFor(state, enabledIds(state))
       state.ready = null
     })()
     await state.ready
@@ -212,6 +216,12 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
         known = false
       }
       navigations.set(contents, { url: navigation.url, initiator, known })
+    })
+    // A tab that commits a page of another origin takes back activeTab.
+    contents.on('did-navigate', (_event, url) => {
+      for (const grants of activeTabs.values()) {
+        if (grants.has(contents.id) && grants.get(contents.id) !== originOf(url)) grants.delete(contents.id)
+      }
     })
   })
 
@@ -533,7 +543,14 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     if (state.ready) await state.ready
     return state
   }
-  const handle = (name, callback) => router.handle(`declarativeNetRequest.${name}`, async (event, ...args) => callback(await stateOf(event.extension), ...args))
+  // One call at a time per extension, so an update reads what the one
+  // before it left.
+  const handle = (name, callback) => router.handle(`declarativeNetRequest.${name}`, async (event, ...args) => {
+    const state = await stateOf(event.extension)
+    const turn = (state.queue || Promise.resolve()).then(() => callback(state, ...args))
+    state.queue = turn.catch(() => {})
+    return turn
+  })
   // Rules after an update: the ones before, less those removed, plus those
   // added, all checked before any is taken.
   function updated(set, id, { removeRuleIds = [], addRules = [] } = {}, limit) {
@@ -577,16 +594,16 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     for (const id of enableRulesetIds) next.add(id)
     if (next.size > dnr.LIMITS.MAX_NUMBER_OF_ENABLED_STATIC_RULESETS) throw new Error('The number of enabled static rulesets exceeds the limit.')
     // Read first, then checked against the limit, then switched at once.
-    const before = new Map(state.static)
-    const usedBefore = staticCount(state)
-    await loadStatic(state, next)
+    const before = state.static
+    const candidate = await staticFor(state, next)
+    const count = (sets) => [...sets.values()].reduce((sum, set) => sum + set.all.length, 0)
     const dropped = (from, to) => [...from].filter(([id, set]) => to.get(id) !== set).map(([, set]) => set)
-    if (staticCount(state) > usedBefore && staticCount(state) > allowance(state)) {
-      for (const set of dropped(state.static, before)) dnr.release(set)
-      state.static = before
+    if (count(candidate) > count(before) && count(candidate) > allowance(state)) {
+      for (const set of dropped(candidate, before)) dnr.release(set)
       throw new Error('The number of enabled static rules exceeds the limit.')
     }
-    for (const set of dropped(before, state.static)) dnr.release(set)
+    state.static = candidate
+    for (const set of dropped(before, candidate)) dnr.release(set)
     state.enabled = next
     await save(state)
   })
