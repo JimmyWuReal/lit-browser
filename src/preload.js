@@ -17,7 +17,7 @@ contextBridge.exposeInMainWorld('lit', {
   nudgeTab: (id, direction) => ipcRenderer.send('nudge-tab', id, direction),
   // Focus to the active tab's page, or what stands in for it.
   focusActive: () => ipcRenderer.send('focus-active'),
-  // { activeId, navigationButtons, framed, tabsAt, split, tabs: [{ id, title, url, address, favicon, loading,
+  // { activeId, navigationButtons, framed, tabsAt, split, actionTab, tabs: [{ id, title, url, address, favicon, loading,
   // started, asleep, canGoBack, canGoForward, audio, find, zoom, signIn, prompt, error }] },
   // `asleep` being a tab whose page is closed until it is shown,
   // `address` being the url's parts to draw (addressParts in src/url.js),
@@ -77,6 +77,23 @@ contextBridge.exposeInMainWorld('lit', {
   openProfileMenu: (at) => ipcRenderer.send('profile-menu', at),
   // The ad blocking button's menu, for the tab it showed.
   openAdsMenu: (tabId, at) => ipcRenderer.send('ads-menu', tabId, at),
+  // Extensions' toolbar buttons, through electron-chrome-extensions'
+  // messages for the toolbar's own session (none in a private window, where
+  // `extensionActions` answers undefined). It answers { actions: [{ id,
+  // title, text, color, iconModified, tabs }] }, `tabs` holding what an
+  // extension set for one page (by WebContents id) over that. Each button's
+  // icon is crx://extension-icon/<id>/<size>/<resize>?tabId=<page>.
+  // onExtensionActions is told when any of it changes. Clicking one
+  // (`activateExtension`) runs it on the page `tabId` (the tabs' actionTab),
+  // its popup hanging from `rect`, the button's place in the window.
+  extensionActions: () => ipcRenderer.invoke('crx-msg-remote', '_self', 'browserAction.getState'),
+  onExtensionActions(callback) {
+    ipcRenderer.invoke('crx-msg-remote', '_self', 'browserAction.addObserver').catch(() => {})
+    ipcRenderer.on('browserAction.update', () => callback())
+  },
+  activateExtension: (id, tabId, rect) => ipcRenderer.invoke('crx-msg-remote', '_self', 'browserAction.activate', { eventType: 'click', extensionId: id, tabId, anchorRect: rect, alignment: '' }),
+  // A button's right-click menu, at { x, y } in the window.
+  showExtensionMenu: (id, at) => ipcRenderer.send('extension-menu', id, at),
   openDownloads: () => ipcRenderer.send('open-downloads'),
   // The downloads indicator: { count, active, progress }, `progress` being
   // 0–1, or null while none is running or one has no known size.
@@ -155,7 +172,7 @@ contextBridge.exposeInMainWorld('lit', {
     onChanged: (callback) => on('bookmarks-changed', callback),
   },
   // For the Settings popup only; main ignores these from anywhere else.
-  // State is { sections, values, labels, previews, sitePermissions, passwords, quickSearchSites,
+  // State is { sections, values, labels, previews, sitePermissions, passwords, extensions, quickSearchSites,
   // profileId, profiles, profileColors, defaultBrowser, error? } (see settingsState in main),
   // for the window's profile, with the `section` to show as it opens, if any.
   settings: {
@@ -175,6 +192,13 @@ contextBridge.exposeInMainWorld('lit', {
     // hostOnly } for one, or null for all, which asks first and answers null if not.
     cookies: () => ipcRenderer.invoke('cookies-get'),
     removeCookies: (target) => ipcRenderer.invoke('cookies-remove', target),
+    // The profile's extensions come with the state, as `extensions`: [{ id,
+    // name, version, description, options, icon }]. Removing one asks first
+    // and answers with the state; its options and the Chrome Web Store open
+    // in a tab.
+    removeExtension: (id) => ipcRenderer.invoke('extensions-remove', id),
+    openExtensionOptions: (id) => ipcRenderer.send('extensions-options', id),
+    openWebStore: () => ipcRenderer.send('extensions-store'),
     // Profiles. All but openProfile answer with the new state.
     addProfile: () => ipcRenderer.invoke('profiles-add'),
     // { name? , color? }

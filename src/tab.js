@@ -93,6 +93,8 @@ const EXIT_FULL_SCREEN = `{
 const ERR_ABORTED = -3
 // The isolated world Lit asks a page in, apart from the page's own scripts.
 const CHECK_WORLD = 1001
+// Whether the page's response had no body.
+const EMPTY_RESPONSE = `performance.getEntriesByType('navigation')[0]?.decodedBodySize === 0`
 // How long (ms) after a sign-in is submitted a page can still show it worked.
 const LOGIN_TIME = 60000
 
@@ -455,16 +457,15 @@ class Tab {
   }
 
   // A site can answer with an HTTP error and an empty page, which would show
-  // as a blank one. The page is asked once it has loaded: what Chromium makes
-  // of no bytes (HTML, plain text, JSON and the like) has nothing in it to
-  // see, and anything else from the site is left alone. The site answered,
-  // so History has it like its other error pages.
+  // as a blank one. The page is asked once it has loaded whether the site
+  // sent it no bytes, by its navigation timing rather than its document, as
+  // extensions may have added to that by then; anything else from the site
+  // is left alone. The site answered, so History has it like its other
+  // error pages.
   async checkResponse() {
     const { response } = this
     if (!(response?.status >= 400) || this.error || this.page.isDestroyed()) return
-    const empty = await this.page.executeJavaScriptInIsolatedWorld(CHECK_WORLD, [{
-      code: `document.documentElement?.outerHTML === '<html><head></head><body></body></html>'`,
-    }]).catch(() => false)
+    const empty = await this.page.executeJavaScriptInIsolatedWorld(CHECK_WORLD, [{ code: EMPTY_RESPONSE }]).catch(() => false)
     // Another page may have come meanwhile.
     if (empty === true && this.response === response && !this.error) this.fail({ kind: 'http', status: response.status })
   }

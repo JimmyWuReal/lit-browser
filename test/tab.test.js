@@ -271,7 +271,7 @@ test('an empty HTTP error page shows as an error', async () => {
   const host = fakeHost()
   const tab = openTab(host, { url: 'https://example.com/missing' })
   const [page] = host.pages
-  page.answer = (code) => code.includes('outerHTML')
+  page.answer = (code) => code.includes('decodedBodySize')
   page.visit('https://example.com/missing', '', { status: 404 })
   await settled()
   assert.deepEqual(tab.error, { kind: 'http', status: 404 })

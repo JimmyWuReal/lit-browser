@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { pageMenu, tabMenu, navigationMenu, bookmarkMenu, tileMenu, adsMenu } = require('../src/menus')
+const { pageMenu, tabMenu, navigationMenu, bookmarkMenu, tileMenu, adsMenu, extensionMenu } = require('../src/menus')
 
 const labels = (items) => items.map((item) => item.label || '—')
 const commands = (items) => items.filter((item) => item.command).map((item) => item.command)
@@ -13,6 +13,15 @@ test('a right-click on nothing offers back, forward, reload, print and inspect',
   assert.equal(items[2].accelerator, 'CmdOrCtrl+R')
   assert.equal(items[4].command, 'print')
   assert.equal(items[4].accelerator, 'CmdOrCtrl+P')
+})
+
+test('extensions\' items go above Inspect Element, and only on pages', () => {
+  const item = { label: 'Translate' }
+  const items = pageMenu({}, { extensionItems: [item] })
+  assert.deepEqual(items.slice(-4).map((each) => each.menuItem?.label || each.label || '—'), ['—', 'Translate', '—', 'Inspect Element'])
+  assert.equal(items.at(-3).menuItem, item)
+  assert.equal(pageMenu({}, { extensionItems: [item], isPrivate: true }).at(-1).menuItem, item)
+  assert.ok(!pageMenu({ isEditable: true, editFlags: { canPaste: true } }, { isPage: false, extensionItems: [item] }).some((each) => each.menuItem))
 })
 
 test('a web link can be opened, saved and copied', () => {
@@ -175,4 +184,12 @@ test('the ad blocking menu stops blocking on a site, for good or once, and start
   const once = adsMenu({ ads: 'once', label: 'example.com' })
   assert.equal(once[0].label, 'Not blocking ads on example.com until you leave it')
   assert.deepEqual(commands(once), ['stopSite', 'resume', 'settings'])
+})
+
+test('an extension\'s button menu goes to its store page, options, Settings, or removes it', () => {
+  const items = extensionMenu({ name: 'Dark Reader', options: false })
+  assert.deepEqual(labels(items), ['Dark Reader', '—', 'Options', 'Manage Extensions…', '—', 'Remove from Lit…'])
+  assert.deepEqual(commands(items), ['store', 'options', 'manage', 'remove'])
+  assert.equal(items[2].enabled, false)
+  assert.equal(extensionMenu({ name: 'x', options: true })[2].enabled, true)
 })

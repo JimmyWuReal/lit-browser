@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <!-- img-src allows the pages' favicons, which load from anywhere, and the
-       new tab background's blob: URL. -->
+  <!-- img-src allows the pages' favicons, which load from anywhere, the
+       new tab background's blob: URL, and extensions' crx: icons. -->
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src https: http: data: blob:; script-src 'self' 'unsafe-inline'">
+    content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src https: http: data: blob: crx:; script-src 'self' 'unsafe-inline'">
   <title>Lit</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400&family=Inter:wght@400;500;600&display=swap">
   <style>
@@ -255,6 +255,50 @@
     .open-downloads.is-spinning .downloads-ring { animation: ring-spin 800ms linear infinite; }
     .open-downloads.is-spinning .ring-fill { stroke-dashoffset: 75; }
     @keyframes ring-spin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+
+    /* Extensions' buttons, before the ad blocking one: each its icon, or
+       the first letter of its name until that loads, with the badge an
+       extension sets over its corner. A new one eases in like the
+       profile button. */
+    .extension-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+    .extension-actions:empty { display: none; }
+    .extension-action { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 8px; animation: profile-in 200ms var(--settle); }
+    .extension-action img { grid-area: 1 / 1; width: 16px; height: 16px; object-fit: contain; }
+    .extension-action.no-icon img { visibility: hidden; }
+    .extension-letter {
+      display: none;
+      grid-area: 1 / 1;
+      place-items: center;
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      background: #3a3a3a;
+      color: #ededed;
+      font-size: 10px;
+      font-weight: 500;
+      text-transform: uppercase;
+    }
+    .extension-action.no-icon .extension-letter { display: grid; }
+    .extension-badge {
+      position: absolute;
+      right: 1px;
+      bottom: 2px;
+      max-width: 24px;
+      height: 12px;
+      padding: 0 3px;
+      overflow: hidden;
+      border-radius: 6px;
+      background: var(--badge, #5c5c5c);
+      box-shadow: 0 0 0 1.5px #090909;
+      color: #fff;
+      font-size: 9px;
+      font-weight: 600;
+      line-height: 12px;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .private .extension-badge { box-shadow: 0 0 0 1.5px #0c0a12; }
+    .extension-badge:empty { display: none; }
 
     /* Ad blocking: shown on web pages while blocking is on. A shield while
        it blocks, crossed out on a site it was stopped on; they trade
@@ -1086,6 +1130,7 @@
     <button class="icon-button open-profile" id="open-profile" type="button" aria-haspopup="menu" hidden>
       <span class="profile-mark" id="profile-mark" aria-hidden="true"></span>
     </button>
+    <div class="extension-actions" id="extension-actions" role="group" aria-label="Extensions"></div>
     <button class="icon-button open-ads is-hidden" id="open-ads" type="button" tabindex="-1" aria-haspopup="menu" aria-label="Ad blocking" title="Ad blocking">
       <svg class="ads-on" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1496,6 +1541,7 @@
       drawNav(tab, switched)
       drawStar()
       drawAds(tab)
+      drawExtensionActions()
       drawFind(tab?.find, switched)
       drawPrompt(tab)
       drawSignIn(tab)
@@ -1635,6 +1681,88 @@
       const { left, bottom } = adsButton.getBoundingClientRect()
       window.lit.openAdsMenu(state.activeId, { x: left, y: bottom + 4 })
     })
+
+    // Extensions' buttons (see extensionActions in src/preload.js), drawn
+    // for the active page (state.actionTab): what an extension set for that
+    // page over what it set for all. Main says nothing of them; the
+    // toolbar asks electron-chrome-extensions, which says when they change.
+    const extensionBar = document.getElementById('extension-actions')
+    let extensionActions = []
+    const extensionButtons = new Map()
+    // Only the latest answer is drawn.
+    let extensionAsks = 0
+    async function loadExtensionActions() {
+      const ask = ++extensionAsks
+      let actions = []
+      try {
+        actions = (await window.lit.extensionActions())?.actions || []
+      } catch {}
+      if (ask !== extensionAsks) return
+      extensionActions = actions
+      drawExtensionActions()
+    }
+    // A badge color as Chrome takes it: a CSS color, or [r, g, b, a] 0–255.
+    const badgeColor = (color) => (Array.isArray(color) && color.length >= 3
+      ? `rgba(${color.slice(0, 3).map(Number).join(', ')}, ${(color[3] ?? 255) / 255})`
+      : typeof color === 'string' ? color : '')
+    function extensionButton(id) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'icon-button extension-action no-icon'
+      button.setAttribute('aria-haspopup', 'true')
+      const icon = document.createElement('img')
+      icon.alt = ''
+      icon.addEventListener('load', () => button.classList.remove('no-icon'))
+      icon.addEventListener('error', () => button.classList.add('no-icon'))
+      const letter = document.createElement('span')
+      letter.className = 'extension-letter'
+      letter.setAttribute('aria-hidden', 'true')
+      const badge = document.createElement('span')
+      badge.className = 'extension-badge'
+      badge.setAttribute('aria-hidden', 'true')
+      button.append(icon, letter, badge)
+      // Its popup hangs from the button, under its right edge.
+      button.addEventListener('click', () => {
+        const { left, top, width, height } = button.getBoundingClientRect()
+        window.lit.activateExtension(id, state.actionTab ?? -1, { x: left, y: top, width, height }).catch(() => {})
+      })
+      button.addEventListener('contextmenu', (event) => {
+        event.preventDefault()
+        const { left, bottom } = button.getBoundingClientRect()
+        window.lit.showExtensionMenu(id, { x: left, y: bottom + 4 })
+      })
+      return { button, icon, letter, badge }
+    }
+    function drawExtensionActions() {
+      const tabId = state.actionTab ?? -1
+      const ids = new Set(extensionActions.map((action) => action.id))
+      for (const [id, { button }] of extensionButtons) {
+        if (ids.has(id)) continue
+        button.remove()
+        extensionButtons.delete(id)
+      }
+      for (const action of extensionActions) {
+        let parts = extensionButtons.get(action.id)
+        if (!parts) {
+          parts = extensionButton(action.id)
+          extensionButtons.set(action.id, parts)
+          extensionBar.append(parts.button)
+        }
+        const shown = { ...action, ...(action.tabs?.[tabId] || {}) }
+        const title = typeof shown.title === 'string' ? shown.title : ''
+        parts.button.title = title
+        parts.button.setAttribute('aria-label', title || 'Extension')
+        parts.letter.textContent = (title || '?').trim().charAt(0)
+        const src = `crx://extension-icon/${action.id}/32/2?tabId=${tabId}${shown.iconModified ? `&t=${shown.iconModified}` : ''}`
+        if (parts.icon.dataset.src !== src) {
+          parts.icon.dataset.src = src
+          parts.icon.src = src
+        }
+        const text = typeof shown.text === 'string' ? shown.text : ''
+        parts.badge.textContent = text
+        parts.badge.style.setProperty('--badge', badgeColor(shown.color) || '#5c5c5c')
+      }
+    }
 
     const globe = () => globeTemplate.content.cloneNode(true)
     function bookmarkIcon(item) {
@@ -2786,6 +2914,8 @@
     document.getElementById('find-close').addEventListener('click', () => window.lit.closeFind(state.activeId))
 
     window.lit.onTabs(render)
+    window.lit.onExtensionActions(loadExtensionActions)
+    loadExtensionActions()
     window.lit.onBookmarks(drawBookmarks)
     window.lit.onTiles(drawTiles)
     window.lit.onDownloads(drawDownloads)

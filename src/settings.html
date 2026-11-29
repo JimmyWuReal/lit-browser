@@ -429,6 +429,36 @@
     }
     .cookie-meta { font-size: 11px; color: var(--dim); }
 
+    /* Extensions: the Web Store's row, then one box each, its icon, name
+       and version over its description, and its buttons. */
+    .extension-list { display: flex; flex-direction: column; gap: 14px; }
+    .extension-list > .control-text { flex: none; }
+    .extension { display: flex; align-items: center; gap: 12px; padding: 12px 8px 12px 12px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); }
+    .extension-icon { flex: none; width: 24px; height: 24px; object-fit: contain; }
+    .extension-icon.is-letter {
+      display: grid;
+      place-items: center;
+      border-radius: 6px;
+      background: #2c2c2c;
+      color: #ededed;
+      font-size: 12px;
+      font-weight: 500;
+      text-transform: uppercase;
+    }
+    .extension-text { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+    .extension-name { overflow: hidden; font-size: 12.5px; font-weight: 500; letter-spacing: -.01em; white-space: nowrap; text-overflow: ellipsis; user-select: text; }
+    .extension-version { margin-left: 6px; font-weight: 400; color: var(--dim); }
+    .extension-description {
+      display: -webkit-box;
+      overflow: hidden;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--sub);
+      user-select: text;
+    }
+
     /* Profiles: one box each, its name and, below it, its color. */
     .profiles-list { display: flex; flex-direction: column; gap: 14px; }
     .profiles-list .control-text { flex: none; }
@@ -1158,6 +1188,87 @@
       }
     }
 
+    // The profile's extensions, sent with the state: each to open its
+    // options or remove (which main asks about first), and the way to the
+    // Chrome Web Store, where they are added.
+    lists.extensions = () => {
+      const element = el('div', 'extension-list')
+      const row = el('div', 'control-row')
+      const text = el('div', 'control-text')
+      text.append(el('strong', '', 'Chrome Web Store'))
+      text.append(el('span', '', 'Add an extension from its page in the store. Extensions run in this profile’s windows, not in private ones.'))
+      const error = el('span', 'error')
+      error.setAttribute('role', 'alert')
+      text.append(error)
+      const store = el('button', 'outline-button', 'Open store')
+      store.type = 'button'
+      store.setAttribute('aria-label', 'Open the Chrome Web Store')
+      store.addEventListener('click', () => settings.openWebStore())
+      row.append(text, store)
+      const heading = el('div', 'control-text')
+      heading.append(el('strong', '', 'Installed'))
+      const body = el('div', 'sites')
+      element.append(row, heading, body)
+      let shown = null
+      function extensionBox({ id, name, version, description, options, icon }) {
+        const box = el('div', 'extension')
+        let picture
+        if (icon) {
+          picture = el('img', 'extension-icon')
+          picture.alt = ''
+          picture.src = icon
+        } else {
+          picture = el('span', 'extension-icon is-letter', name.charAt(0))
+          picture.setAttribute('aria-hidden', 'true')
+        }
+        const words = el('div', 'extension-text')
+        const title = el('span', 'extension-name', name)
+        title.title = name
+        if (version) title.append(el('span', 'extension-version', version))
+        words.append(title)
+        if (description) words.append(el('span', 'extension-description', description))
+        box.append(picture, words)
+        if (options) {
+          const open = el('button', 'outline-button', 'Options')
+          open.type = 'button'
+          open.setAttribute('aria-label', `Options for ${name}`)
+          open.addEventListener('click', () => settings.openExtensionOptions(id))
+          box.append(open)
+        }
+        const remove = el('button', 'icon-button')
+        remove.type = 'button'
+        remove.title = 'Remove'
+        remove.setAttribute('aria-label', `Remove ${name}`)
+        remove.append(document.getElementById('remove-icon').content.cloneNode(true))
+        remove.addEventListener('click', () => {
+          const ask = ++saves
+          settings.removeExtension(id).then((next) => {
+            if (ask !== saves || !next) return
+            state = next
+            redraw({ extensions: next.error || '' })
+          })
+        })
+        box.append(remove)
+        return box
+      }
+      function build() {
+        const hadFocus = body.contains(document.activeElement)
+        const extensions = state.extensions || []
+        body.replaceChildren(...(extensions.length ? extensions.map(extensionBox) : [el('p', 'sites-empty', 'No extensions yet.')]))
+        // A removed row took focus with it; the panel keeps it instead.
+        if (hadFocus) document.getElementById('panel').focus()
+      }
+      return {
+        key: 'extensions',
+        error,
+        element,
+        draw() {
+          const key = JSON.stringify(state.extensions)
+          if (key !== shown) { shown = key; build() }
+        },
+      }
+    }
+
     // Saved logins, to show, copy or remove, and the sites never asked about.
     // A shown password hides again after a while, or as Settings reopens.
     lists.passwords = () => {
@@ -1801,6 +1912,7 @@
       downloads: '<path d="M12 15V3"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
       passwords: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
       privacy: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+      extensions: '<path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/>',
       cookies: '<path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><path d="M8.5 8.5v.01"/><path d="M16 15.5v.01"/><path d="M12 12v.01"/><path d="M11 17v.01"/><path d="M7 14v.01"/>',
       defaultBrowser: '<circle cx="12" cy="12" r="10"/><path d="m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z"/>',
       quickSearch: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',

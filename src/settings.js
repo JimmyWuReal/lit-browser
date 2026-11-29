@@ -17,7 +17,7 @@ const background = require('./background')
 // person or their accounts goes in a profile's, how Lit itself works (tabs,
 // shortcuts) in a shared one. The profile ones come first.
 // A section can also name a `list` the popup draws after its settings, from
-// state main sends with them (sitePermissions, passwords, quickSearchSites, profiles, defaultBrowser)
+// state main sends with them (sitePermissions, passwords, extensions, quickSearchSites, profiles, defaultBrowser)
 // or, for cookies and importing from Chrome, asked for on their own,
 // with `listWords`, the words that find it in Settings' search.
 // Each setting: { key, label, description?, group?, type, default, ...type
@@ -205,6 +205,16 @@ const SECTIONS = [
     // remove. Main sends them on their own, not with the settings.
     list: 'cookies',
     listWords: 'Cookies site data sign-ins remove delete clear',
+    settings: [],
+  },
+  {
+    id: 'extensions',
+    title: 'Extensions',
+    scope: 'profile',
+    // Only the profile's Chrome extensions (src/extensions.js), to open
+    // their options or remove them, and the way to the Chrome Web Store.
+    list: 'extensions',
+    listWords: 'Extensions Chrome Web Store add-ons plugins install remove options',
     settings: [],
   },
   {
@@ -405,6 +415,7 @@ const SECTIONS = [
         shortcut('commandPalette', 'Command Palette', 'Shift+CmdOrCtrl+P'),
         shortcut('profiles', 'Manage Profiles', 'Shift+CmdOrCtrl+M'),
         shortcut('newProfile', 'New Profile', ''),
+        shortcut('extensions', 'Extensions', ''),
       ]),
     ],
   },
