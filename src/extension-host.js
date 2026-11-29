@@ -480,6 +480,8 @@ function setUpHost({ router, api, ses, lit }) {
   }
   downloads('download', (extension, options = {}) => {
     if (typeof options.url !== 'string' || !/^(https?|data|blob|ftp):/i.test(options.url)) throw new Error('Invalid URL.')
+    // Electron downloads with GET only; better said than sent wrong.
+    if ((options.method && String(options.method).toUpperCase() !== 'GET') || options.body !== undefined) throw new Error('Lit can only download with GET.')
     // A path inside Downloads, its parts plain names, ending in a file's.
     if (options.filename !== undefined) {
       const parts = typeof options.filename === 'string' ? options.filename.split(/[\\/]+/) : []

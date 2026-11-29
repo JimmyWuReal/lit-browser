@@ -137,7 +137,7 @@ Extensions are a profile's own: each profile has its own, in `Extensions/` in it
 They run on [electron-chrome-extensions](https://github.com/samuelmaddock/electron-browser-shell/tree/master/packages/electron-chrome-extensions) and Electron, with the rest answered by Lit, so the store's Manifest V3 extensions work: content scripts, storage, scripting, alarms, offscreen documents, the toolbar button with its popup and badge, tabs and windows, right-click items, cookies and notifications, as well as all of the above. What doesn't:
 
 - Tab groups: Lit has none, so an extension finds none and can't make one.
-- Signing in to Chrome (`chrome.identity.getAuthToken`), and changing proxy or privacy settings.
+- Signing in to Chrome (`chrome.identity.getAuthToken`), changing proxy or privacy settings, and downloads sent with POST (`chrome.downloads.download` with a method or body).
 - `webRequest` listeners can watch requests but not block or change them (Chrome allows that only to extensions a company installs), and `onAuthRequired` never fires, so a password manager can't fill a site's sign-in prompt.
 - Manifest V2 extensions, which the store no longer offers.
 

@@ -1453,15 +1453,19 @@ function trackDownload(item, ses, profile, contents) {
     const name = named ? named.at(-1) : item.getFilename()
     const overwrite = asked?.options.conflictAction === 'overwrite'
     try {
+      // A link in Downloads can't take an extension's file elsewhere: what
+      // of its folder is there already is checked before anything is made,
+      // and the folder again after. Nor can overwriting follow one.
+      const downloadsFolder = fs.realpathSync(app.getPath('downloads'))
+      const inside = (where) => { const real = fs.realpathSync(where); return real === downloadsFolder || real.startsWith(downloadsFolder + path.sep) }
       if (named) {
+        let there = folder
+        while (!fs.existsSync(there)) there = path.dirname(there)
+        if (!inside(there)) throw new Error('Outside Downloads.')
         fs.mkdirSync(folder, { recursive: true })
-        // A link in Downloads can't take an extension's file elsewhere, nor
-        // can overwriting follow one.
-        const downloadsFolder = fs.realpathSync(app.getPath('downloads'))
-        const real = fs.realpathSync(folder)
-        if (real !== downloadsFolder && !real.startsWith(downloadsFolder + path.sep)) throw new Error('Outside Downloads.')
-        if (overwrite && fs.lstatSync(path.join(folder, name), { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('A link.')
+        if (!inside(folder)) throw new Error('Outside Downloads.')
       }
+      if (overwrite && fs.lstatSync(path.join(folder, name), { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('A link.')
     } catch {
       // Somewhere it can't go (a file in the way, a link out): no download.
       item.cancel()
