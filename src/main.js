@@ -682,6 +682,11 @@ function setUpExtensions(profile) {
         const page = controls?.activePage()
         return page && !page.isDestroyed() ? { page, controls, windowId: controls.win.id } : null
       },
+      tabAt: (windowId, index) => {
+        const controls = windowsOf(profile).find((each) => !each.isPrivate && each.win.id === windowId) || (windowId === undefined ? lastWindow() : null)
+        const page = Number.isInteger(index) ? controls?.pageAt(index) : null
+        return page ? { page, controls, windowId: controls.win.id } : null
+      },
       duplicate: ({ page, controls }) => controls.duplicatePage(page),
       move: ({ page, controls }, index) => controls.movePage(page, index),
       select: ({ page, controls }) => controls.selectPage(page),
@@ -3517,6 +3522,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       if (tab) closeTab(tab.id)
     },
     indexOfPage: (page) => tabs.findIndex((tab) => tab.page === page),
+    pageAt: (index) => tabs[index]?.page,
     // chrome.tabs.duplicate and move, and search.query in a tab.
     duplicatePage(page) {
       const tab = tabOf(page)

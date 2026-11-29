@@ -262,13 +262,20 @@ function setUpHost({ router, api, ses, lit }) {
   activate.callback = (event, details = {}) => {
     if (details.eventType !== 'click') return activateClick(event, details)
     if (!enabled(details.extensionId, details.tabId)) return undefined
-    lit.grantActiveTab(details.extensionId, details.tabId)
+    // A click the extension asked for itself (action.openPopup) gives it no tab.
+    if (!openedByItself.delete(details.extensionId)) lit.grantActiveTab(details.extensionId, details.tabId)
     if (panels.get(details.extensionId)?.openOnClick) return lit.toggleSidePanel(details.extensionId, details.tabId)
     return activateClick(event, details)
   }
   // action.openPopup, and the _execute_action shortcut: the toolbar clicks the
   // button, so the popup hangs from it.
-  handle('browserAction.openPopup', ({ extension }, options = {}) => lit.clickAction(extension.id, options?.windowId))
+  const openedByItself = new Set()
+  handle('browserAction.openPopup', ({ extension }, options = {}) => {
+    openedByItself.add(extension.id)
+    // A button the toolbar doesn't show is never clicked.
+    setTimeout(() => openedByItself.delete(extension.id), 2000)
+    lit.clickAction(extension.id, options?.windowId)
+  })
 
   // Keyboard shortcuts: commands.getAll says each command's, in Chrome's
   // words, and a shortcut pressed (see buildMenu in src/main.js) runs one.
@@ -295,8 +302,11 @@ function setUpHost({ router, api, ses, lit }) {
     })
     return Array.isArray(tabIds) ? moved : moved[0]
   })
-  handle('tabs.highlight', (event, { tabs: wanted } = {}) => {
-    const first = pageOf([wanted].flat()[0])
+  // Tabs by their place in the window (the current one unless named);
+  // Lit selects one tab at a time, so the first named comes to the front.
+  handle('tabs.highlight', (event, { tabs: wanted, windowId } = {}) => {
+    const first = lit.tabAt(Number.isInteger(windowId) ? windowId : undefined, [wanted].flat()[0])
+    if (!first) throw new Error(`No tab at index: ${[wanted].flat()[0]}.`)
     lit.select(first)
     return router.handlers.get('windows.get').callback(event, first.windowId, { populate: true })
   })

@@ -146,3 +146,13 @@ test('rules the extension may not apply don\'t outrank one it may', () => {
   assert.equal(evaluate(set, request('https://a.example/p')).rule.id, 1)
   assert.equal(evaluate(set, request('https://a.example/p'), (each) => each.type !== 'redirect').rule.id, 2)
 })
+
+test('regexFilter matches with RE2, so no pattern can stall on an address', () => {
+  const rules = [rule(1, 'block', { regexFilter: '(a+)+$' })]
+  const started = Date.now()
+  assert.equal(decides(rules, request(`https://a.example/${'a'.repeat(5000)}b`)), null)
+  assert.ok(Date.now() - started < 200)
+  assert.equal(decides([rule(1, 'block', { regexFilter: '^https://A\\.example/' })], request('https://a.example/x')), 1)
+  assert.equal(decides([rule(1, 'block', { regexFilter: '^https://A\\.example/', isUrlFilterCaseSensitive: true })], request('https://a.example/x')), null)
+  assert.equal(regexProblem('(?<name>x)\\k<name>'), 'syntaxError')
+})

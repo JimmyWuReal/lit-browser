@@ -25,6 +25,9 @@ const MATCH_MEMORY = 5 * 60 * 1000
 // Redirects one request may take from extensions, so two can't bounce it forever.
 const MAX_REDIRECTS = 5
 const WEB_SCHEMES = /^(https?|wss?):/i
+// Headers Chrome shows a webRequest listener only with extraHeaders.
+const EXTRA_REQUEST_HEADERS = new Set(['accept-encoding', 'accept-language', 'cookie', 'referer'])
+const EXTRA_RESPONSE_HEADERS = new Set(['set-cookie'])
 const EVENTS = ['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders', 'onHeadersReceived', 'onAuthRequired', 'onResponseStarted', 'onBeforeRedirect', 'onCompleted', 'onErrorOccurred']
 
 // An origin of an address, or undefined for one without (about:blank, data:).
@@ -98,6 +101,8 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     }
     for (const id of state.static.keys()) if (!ids.has(id)) state.static.delete(id)
   }
+  // Every ruleset an extension holds, to let go of when it is done with them.
+  const releaseAll = (state) => { for (const set of rulesetsOf(state)) dnr.release(set) }
   const enabledIds = (state) => state.enabled || new Set(resourcesOf(state.extension).filter((each) => each.enabled).map((each) => each.id))
 
   async function load(extension) {
@@ -141,7 +146,9 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     sync()
   })
   ses.extensions.on('extension-unloaded', (_event, extension) => {
+    const state = loaded.get(extension.id)
     loaded.delete(extension.id)
+    if (state) releaseAll(state)
     activeTabs.delete(extension.id)
     for (const [key, listener] of listeners) if (listener.extensionId === extension.id) listeners.delete(key)
     sync()
@@ -387,9 +394,13 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     if (details.fromCache !== undefined) out.fromCache = details.fromCache
     if (name === 'onBeforeRedirect') out.redirectUrl = details.redirectURL
     if (name === 'onErrorOccurred') out.error = details.error
-    if (spec.includes('requestHeaders') && details.requestHeaders) out.requestHeaders = Object.entries(details.requestHeaders).map(([key, value]) => ({ name: key, value: String(value) }))
+    // As in Chrome, some headers only go to listeners that ask for extraHeaders.
+    const shown = (hidden) => ([key]) => spec.includes('extraHeaders') || !hidden.has(key.toLowerCase())
+    if (spec.includes('requestHeaders') && details.requestHeaders) {
+      out.requestHeaders = Object.entries(details.requestHeaders).filter(shown(EXTRA_REQUEST_HEADERS)).map(([key, value]) => ({ name: key, value: String(value) }))
+    }
     if (spec.includes('responseHeaders') && details.responseHeaders) {
-      out.responseHeaders = Object.entries(details.responseHeaders).flatMap(([key, values]) => [values].flat().map((value) => ({ name: key, value: String(value) })))
+      out.responseHeaders = Object.entries(details.responseHeaders).filter(shown(EXTRA_RESPONSE_HEADERS)).flatMap(([key, values]) => [values].flat().map((value) => ({ name: key, value: String(value) })))
     }
     return out
   }
@@ -407,14 +418,16 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
       if (listener.event !== name) continue
       const state = { extension: ses.extensions.getExtension(listener.extensionId) }
       if (!state.extension || !mayAct(state, request, true) || !passes(listener.filter, request)) continue
+      // One message per page or worker and options, so each listener gets
+      // only the headers its own options show.
       const where = listener.target || listener.extensionId
-      if (!byTarget.has(where)) byTarget.set(where, { keys: [], spec: new Set() })
-      const entry = byTarget.get(where)
-      entry.keys.push(listener.key)
-      for (const each of listener.spec) entry.spec.add(each)
+      const spec = [...new Set(listener.spec)].sort()
+      const group = `${typeof where === 'string' ? where : `frame:${where.id}`}|${spec.join(',')}`
+      if (!byTarget.has(group)) byTarget.set(group, { where, keys: [], spec })
+      byTarget.get(group).keys.push(listener.key)
     }
-    for (const [where, { keys, spec }] of byTarget) {
-      const sent = chromeDetails(name, details, request, [...spec])
+    for (const { where, keys, spec } of byTarget.values()) {
+      const sent = chromeDetails(name, details, request, spec)
       if (typeof where === 'string') {
         ses.serviceWorkers.startWorkerForScope(`chrome-extension://${where}/`).then((worker) => worker.send('lit-webRequest', name, keys, sent), () => {})
       } else if (!where.isDestroyed()) where.send('lit-webRequest', name, keys, sent)
@@ -480,11 +493,17 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
   }
   const filterIds = (rules, filter) => (Array.isArray(filter?.ruleIds) ? rules.filter((rule) => filter.ruleIds.includes(rule.id)) : rules)
   handle('updateDynamicRules', async (state, options) => {
-    state.dynamic = updated(state.dynamic, dnr.DYNAMIC, options, dnr.LIMITS.MAX_NUMBER_OF_DYNAMIC_RULES)
+    const old = state.dynamic
+    state.dynamic = updated(old, dnr.DYNAMIC, options, dnr.LIMITS.MAX_NUMBER_OF_DYNAMIC_RULES)
+    dnr.release(old)
     await save(state)
   })
   handle('getDynamicRules', (state, filter) => filterIds(state.dynamic.all.map((rule) => rule.rule), filter))
-  handle('updateSessionRules', (state, options) => { state.session = updated(state.session, dnr.SESSION, options, dnr.LIMITS.MAX_NUMBER_OF_SESSION_RULES) })
+  handle('updateSessionRules', (state, options) => {
+    const old = state.session
+    state.session = updated(old, dnr.SESSION, options, dnr.LIMITS.MAX_NUMBER_OF_SESSION_RULES)
+    dnr.release(old)
+  })
   handle('getSessionRules', (state, filter) => filterIds(state.session.all.map((rule) => rule.rule), filter))
   handle('getEnabledRulesets', (state) => [...enabledIds(state)])
   // Static rules in use, by every extension in the profile.
@@ -508,10 +527,13 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     const before = new Map(state.static)
     const usedBefore = staticCount(state)
     await loadStatic(state, next)
+    const dropped = (from, to) => [...from].filter(([id, set]) => to.get(id) !== set).map(([, set]) => set)
     if (staticCount(state) > usedBefore && staticCount(state) > allowance(state)) {
+      for (const set of dropped(state.static, before)) dnr.release(set)
       state.static = before
       throw new Error('The number of enabled static rules exceeds the limit.')
     }
+    for (const set of dropped(before, state.static)) dnr.release(set)
     state.enabled = next
     await save(state)
   })

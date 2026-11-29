@@ -12,6 +12,7 @@
 // started), frames (the frames it is made from, nearest first, each { url,
 // type, initiator }), responseHeaders (once they are in, { name: [values] }) }.
 const { getDomain } = require('tldts-experimental')
+const { RE2 } = require('re2-wasm')
 
 const RESOURCE_TYPES = ['main_frame', 'sub_frame', 'stylesheet', 'script', 'image', 'font', 'object', 'xmlhttprequest', 'ping', 'csp_report', 'media', 'websocket', 'webtransport', 'webbundle', 'other']
 // Electron's names for a request's resource type, as DNR names them.
@@ -52,17 +53,33 @@ const hostOf = (url) => {
 // The part of a host its owner registered (news.example.co.uk -> example.co.uk).
 const siteOf = (host) => (host && getDomain(host, { allowPrivateDomains: true })) || host
 
-// Whether Chrome's RE2 takes a regular expression: JavaScript's own syntax,
-// less what RE2 leaves out (lookaround and backreferences).
+// regexFilter rules match with RE2, as in Chrome (Google's own, built for
+// WebAssembly): it takes the same patterns, refuses the same (lookaround,
+// backreferences), and never backtracks, so no rule can stall Lit on an
+// address. 'u' is required by this build; 'i' unless case matters.
+const regexOf = (source, caseSensitive) => new RE2(source, caseSensitive ? 'u' : 'iu')
+// Its memory isn't JavaScript's, so a pattern no longer used is let go.
+const free = (regex) => regex?.wrapper?.delete?.()
+// Why RE2 refuses a regular expression, as isRegexSupported says it, or
+// null if it takes it.
 function regexProblem(source) {
   if (typeof source !== 'string' || !source) return 'syntaxError'
-  if (/\(\?<?[=!]|\\[1-9]|\\k</.test(source)) return 'syntaxError'
   try {
-    new RegExp(source)
+    free(regexOf(source, true))
   } catch {
     return 'syntaxError'
   }
   return null
+}
+// Lets go of a ruleset's patterns, once nothing uses it (or a ruleset made
+// from it with `without`).
+function release(set) {
+  for (const rule of set?.all || []) {
+    free(rule.regex)
+    // Let go, it matches nothing.
+    if (rule.regex) rule.released = true
+    rule.regex = null
+  }
 }
 
 // A urlFilter (||ads.example^, |https://*/track, banner) as a regular
@@ -181,7 +198,7 @@ function compile(rule, rulesetId) {
     rule,
     urlFilter: urlFilter ?? null,
     caseSensitive,
-    regex: regexFilter !== undefined ? new RegExp(regexFilter, caseSensitive ? '' : 'i') : null,
+    regex: regexFilter !== undefined ? regexOf(regexFilter, caseSensitive) : null,
     matcher: null,
     types,
     requestDomains: condition.requestDomains ? lower(condition.requestDomains) : null,
@@ -271,7 +288,9 @@ function ruleset(id, rules, { strict = true } = {}) {
       compiled.push(compile(rule, id))
       ids.add(rule.id)
     } catch (error) {
-      if (strict) throw error
+      if (!strict) continue
+      release({ all: compiled })
+      throw error
     }
   }
   return new Ruleset(id, compiled)
@@ -321,7 +340,7 @@ function holds(rule, request, facts) {
     rule.matcher ||= filterRegex(rule.urlFilter, rule.caseSensitive)
     if (!rule.matcher.test(request.url)) return false
   }
-  if (rule.regex && !rule.regex.test(request.url)) return false
+  if (rule.released || (rule.regex && !rule.regex.test(request.url))) return false
   if (rule.type === 'upgradeScheme' && !/^(http|ws):/i.test(request.url)) return false
   return true
 }
@@ -478,4 +497,4 @@ function applyHeaders(rules, headers, which) {
   return { headers: used.length ? result : null, used }
 }
 
-module.exports = { RESOURCE_TYPES, TYPE_OF, DYNAMIC, SESSION, LIMITS, regexProblem, compile, ruleset, evaluate, redirectTarget, applyHeaders, filterTokens, siteOf }
+module.exports = { RESOURCE_TYPES, TYPE_OF, DYNAMIC, SESSION, LIMITS, regexProblem, release, compile, ruleset, evaluate, redirectTarget, applyHeaders, filterTokens, siteOf }
