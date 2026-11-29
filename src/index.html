@@ -2326,6 +2326,9 @@
     // Whether Show more was pressed; the window keeps it until it closes.
     let tilesOpen = false
     let draggedTile = null
+    // What main sent during a drag (an icon arriving, another window's
+    // change), drawn once the drag ends, so the dragged tile stays put.
+    let heldTiles = null
     const fromTemplate = (id) => document.getElementById(id).content.cloneNode(true)
     // A form for a shortcut opens centered under the search box.
     const tileFormAt = () => {
@@ -2424,7 +2427,8 @@
         root.classList.remove('is-dragged')
         if (draggedTile !== root) return
         draggedTile = null
-        placeTiles()
+        if (heldTiles) drawTiles(heldTiles)
+        else placeTiles()
       })
       return root
     }
@@ -2444,6 +2448,8 @@
     }
 
     function drawTiles(next) {
+      if (draggedTile) { heldTiles = next; return }
+      heldTiles = null
       const changed = JSON.stringify(next.items) !== JSON.stringify(tiles.items)
       tiles = next
       tileList.classList.toggle('is-on', next.visible)
@@ -2451,7 +2457,6 @@
       // Drawn again whole; focus stays on the same shortcut.
       const focused = tileNodes.find(({ root }) => root.contains(document.activeElement))?.item.id
       tileNodes = next.items.map((item) => ({ item, root: createTile(item) }))
-      draggedTile = null
       placeTiles()
       tileNodes.find(({ item }) => item.id === focused)?.root.querySelector('.tile-open').focus()
     }
@@ -2499,6 +2504,8 @@
       const next = order[order.indexOf(draggedTile) + 1]
       window.lit.moveTile(tileNode(draggedTile).item.id, next ? tileNode(next).item.id : null)
       draggedTile = null
+      // The move's own list follows; a held one is older.
+      heldTiles = null
     })
 
     // The downloads indicator ({ count, active, progress } from main).
