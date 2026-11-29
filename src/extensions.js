@@ -372,7 +372,10 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
     if ((asked.origins || []).some((origin) => !declared.some((pattern) => covers(pattern, origin)))) {
       throw new Error('Permissions request includes an undeclared site.')
     }
-    return run(asked)
+    // What it has already needs no asking, as in Chrome.
+    const has = (asked.permissions || []).every((name) => rights.permissions.includes(name))
+      && (asked.origins || []).every((origin) => rights.origins.some((pattern) => covers(pattern, origin)))
+    return has ? true : run(asked)
   })
   wrap('permissions.remove', (rights, run, [asked = {}], event) => {
     const manifest = event.extension?.manifest || {}
