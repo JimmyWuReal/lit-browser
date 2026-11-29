@@ -45,6 +45,7 @@ const { createAdblock } = require('./adblock')
 const background = require('./background')
 const chrome = require('./chrome')
 const fullScreen = require('./fullscreen')
+const promptQueue = require('./prompts')
 
 // Keep in sync with .strip and .bar heights in index.html.
 const STRIP_HEIGHT = 38
@@ -2359,57 +2360,24 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   const zoomBy = (tab, direction) => { const url = urlOf(tab); if (tab.pdf) zoomPdf(tab, direction); else if (url) changeZoom(url, zoom.step(tab.zoom, direction)) }
   const resetZoom = (tab) => { const url = urlOf(tab); if (tab.pdf) zoomPdf(tab, 0); else if (url) changeZoom(url, profile.settings.defaultZoom) }
 
-  // Permission prompts. A tab's requests wait in order, one prompt at a
-  // time; the same request asked again joins the one waiting. Each prompt
-  // is { id, site, kinds, callbacks }: `kinds` is the whole request, which
-  // settles it, while the prompt asks only about the undecided ones.
-  // A page can ask to open apps as often as it likes, each scheme a kind of
-  // its own, so a tab asks about one at a time and refuses others meanwhile.
-  // The same one asked again takes its place: Allow opens the last link, once.
+  // Permission prompts: a tab's requests wait in tab.prompts, one in the
+  // toolbar at a time (see src/prompts.js).
   function askPermission(contents, site, kinds, callback) {
     const tab = tabs.find((each) => each.page === contents)
     if (!tab) return false
-    const same = tab.prompts.find((prompt) => prompt.site === site && prompt.kinds.join() === kinds.join())
-    const toApp = permissions.isApp(kinds[0])
-    if (toApp && !same && tab.prompts.some((prompt) => permissions.isApp(prompt.kinds[0]))) {
-      callback(false)
-      return true
-    }
-    if (toApp && same) for (const replaced of same.callbacks.splice(0)) replaced(false)
-    if (same) same.callbacks.push(callback)
-    else tab.prompts.push({ id: nextPromptId++, site, kinds, callbacks: [callback] })
+    const asked = promptQueue.ask(tab.prompts, { id: nextPromptId++, site, kinds }, callback)
+    tab.prompts = asked.prompts
+    for (const refused of asked.refused) refused(false)
     // The question is in the toolbar.
     leaveFullScreen(tab)
     sync()
     return true
   }
-  // What the toolbar shows for a tab: its oldest request, else its offer to
-  // save a password, or undefined.
-  function promptOf({ prompts: [prompt], offer }) {
-    if (prompt) {
-      const site = permissions.label(prompt.site)
-      const kinds = asking(prompt)
-      const does = permissions.describe(kinds)
-      return {
-        id: prompt.id, site, kinds, says: `wants to ${does}`,
-        allow: { text: 'Allow', label: `Allow ${site} to ${does}` },
-        block: { text: 'Block', label: `Block ${site} from being able to ${does}` },
-      }
-    }
-    if (!offer) return undefined
-    const site = passwords.label(offer.site)
-    const update = offer.action === 'update'
-    const text = update ? 'Update' : 'Save'
-    const whose = offer.username ? ` for ${offer.username}` : ''
-    return {
-      id: offer.id, site, kinds: ['password'], says: `— ${text.toLowerCase()} password${whose}?`,
-      allow: { text, label: `${text} password${whose} on ${site}` },
-      // A site with a saved password was never refused one.
-      block: update ? null : { text: 'Never', label: `Never save passwords for ${site}` },
-    }
-  }
   // What a prompt asks about now: its kinds without a choice yet.
   const asking = (prompt) => permissions.undecided(permissionStore.sites, prompt.site, prompt.kinds)
+  // What the toolbar shows for a tab: its oldest request, else its offer to
+  // save a password, or undefined.
+  const promptOf = (tab) => promptQueue.shown(tab, asking)
 
   // Refuses the tab's waiting requests, without saving anything.
   function dropPrompts(tab) {
@@ -2446,19 +2414,14 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     sync()
   }
 
-  // Answers every waiting request the saved choices now decide. The rest
-  // are redrawn too, as what they ask about may have changed. Allow opens an
-  // app only for the prompt it was clicked on: a request waiting elsewhere,
-  // in a tab that may be hidden, has its own link, and is dropped.
+  // Answers every waiting request the saved choices now decide (see
+  // promptQueue.settle). The rest are redrawn too, as what they ask about may
+  // have changed.
   function settlePrompts() {
     for (const tab of tabs) {
-      for (const prompt of [...tab.prompts]) {
-        const answer = permissions.status(permissionStore.sites, prompt.site, prompt.kinds)
-        if (answer === 'ask') continue
-        tab.prompts.splice(tab.prompts.indexOf(prompt), 1)
-        const allowed = answer === 'allow' && (prompt.answered || !permissions.isApp(prompt.kinds[0]))
-        for (const callback of prompt.callbacks) callback(allowed)
-      }
+      const settled = promptQueue.settle(tab.prompts, (prompt) => permissions.status(permissionStore.sites, prompt.site, prompt.kinds))
+      tab.prompts = settled.prompts
+      for (const [callbacks, allowed] of settled.answers) for (const callback of callbacks) callback(allowed)
     }
     sync()
   }
@@ -2759,9 +2722,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     grantShare(tab.page, site, callback, streams)
   }
 
-  // Sign-in prompts. A tab's wait in order, one at a time, each { id,
-  // callbacks } and what signIn.describe says; a request the same answer fits
-  // joins the one waiting. Electron's callbacks are each called exactly once:
+  // Sign-in prompts: a tab's wait in tab.signIns, one at a time (see
+  // src/prompts.js). Electron's callbacks are each called exactly once:
   // with the username and password, or with none, which refuses it and leaves
   // the server's own response.
   // A page that asks is on its way to replace the one there, whose requests
@@ -2770,11 +2732,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   function askSignIn(contents, request, callback) {
     const tab = tabs.find((each) => each.page === contents)
     if (!request.main && tab.leaving) return callback()
-    const same = tab.signIns.find((prompt) => prompt.key === request.key)
-    if (same) {
-      same.callbacks.push(callback)
-      same.retry ||= request.retry
-    } else tab.signIns.push({ id: nextPromptId++, ...request, callbacks: [callback] })
+    tab.signIns = promptQueue.askSignIn(tab.signIns, { id: nextPromptId++, ...request }, callback)
     // The question is in the toolbar.
     leaveFullScreen(tab)
     hideLoginsOf(tab)
@@ -3673,7 +3631,6 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       else if (logins?.tab === tab) hideLogins(true)
     },
     focusActive: () => { const tab = active(); if (tab) show(tab) },
-    askPermission,
     askShare,
     shareState,
     shareTabsChanged,
