@@ -25,9 +25,13 @@ fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ blockAds
 // holding the store's public key, from which Chromium takes its id). It
 // marks the pages it runs in, has a toolbar button with a badge and a
 // popup, an options page, and a right-click item.
-const extensionKey = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'der' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } }).publicKey
-const extensionId = [...crypto.createHash('sha256').update(extensionKey).digest('hex').slice(0, 32)]
-  .map((digit) => String.fromCharCode(97 + parseInt(digit, 16))).join('')
+// A store key, and the id Chromium takes from it.
+function storeKey() {
+  const key = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'der' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } }).publicKey
+  const id = [...crypto.createHash('sha256').update(key).digest('hex').slice(0, 32)].map((digit) => String.fromCharCode(97 + parseInt(digit, 16))).join('')
+  return { key, id }
+}
+const { key: extensionKey, id: extensionId } = storeKey()
 const extensionFolder = path.join(userData, 'Extensions', extensionId, '1.0.0_0')
 fs.mkdirSync(extensionFolder, { recursive: true })
 for (const [name, content] of Object.entries({
@@ -53,7 +57,21 @@ browser.action.setBadgeText({ text: '7' })`,
   'options.html': '<!doctype html><title>Lit Test Options</title>',
 })) fs.writeFileSync(path.join(extensionFolder, name), content)
 fs.writeFileSync(path.join(extensionFolder, 'icon.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64'))
-
+// Another, with an update beside it that asks for more and was still
+// unanswered when Lit last quit. Launching asks about it; the answer is no.
+const pending = storeKey()
+for (const [version, permissions] of [['1.0.0', []], ['1.1.0', ['tabs']]]) {
+  const folder = path.join(userData, 'Extensions', pending.id, `${version}_0`)
+  fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(path.join(folder, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Lit Pending', version, key: pending.key.toString('base64'), permissions }))
+}
+let launchQuestion = null
+const showMessageBox = dialog.showMessageBox
+dialog.showMessageBox = (...args) => {
+  if (!args.at(-1).message?.includes('Lit Pending')) return showMessageBox(...args)
+  launchQuestion = args.at(-1)
+  return Promise.resolve({ response: 1 })
+}
 // Time can be moved ahead, for tabs to fall asleep, and the timer that puts
 // them to sleep (the only one every minute) is kept, to run it at once.
 let skew = 0
@@ -490,6 +508,13 @@ test('a private window\'s pages stay out of History', async () => {
   }
 })
 
+test('an update left unanswered when Lit quit is asked about at launch', async () => {
+  const extension = await waitFor(() => session.defaultSession.extensions.getExtension(pending.id), 'the pending extension')
+  assert.equal(extension.version, '1.0.0')
+  assert.equal(launchQuestion.message, '“Lit Pending” wants more permissions')
+  assert.ok(!fs.existsSync(path.join(userData, 'Extensions', pending.id, '1.1.0_0')))
+})
+
 test('an installed extension runs in pages, shows its button and menu item, opens tabs, and can be removed', async (win) => {
   const tab = await visit(win, 'Marked')
   const page = await pageAt(tab.url)
@@ -520,7 +545,7 @@ test('an installed extension runs in pages, shows its button and menu item, open
   // Settings lists it, and removes it once that is confirmed.
   await lit(win, 'openSettings')
   const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
-  const listed = (await settings.executeJavaScript('window.lit.settings.get()')).extensions
+  const listed = (await settings.executeJavaScript('window.lit.settings.get()')).extensions.filter(({ id }) => id === extensionId)
   assert.deepEqual(listed.map(({ id, name, version, options }) => ({ id, name, version, options })), [{ id: extensionId, name: 'Lit Test', version: '1.0.0', options: true }])
   assert.match(listed[0].icon, /^data:image\/png;base64,/)
   const ask = dialog.showMessageBox
@@ -547,7 +572,7 @@ test('an installed extension runs in pages, shows its button and menu item, open
     dialog.showMessageBox = async () => ({ response: 0 })
     assert.equal((await install()).version, '1.1.0')
     const after = await settings.executeJavaScript(`window.lit.settings.removeExtension('${extensionId}')`)
-    assert.deepEqual(after.extensions, [])
+    assert.ok(!after.extensions.some(({ id }) => id === extensionId))
   } finally {
     dialog.showMessageBox = ask
   }

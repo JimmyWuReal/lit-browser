@@ -610,6 +610,8 @@ function setUpExtensions(profile) {
       }
       return -1
     },
+    // The profile's window used last, for chrome.tabs.query's currentWindow.
+    currentWindowId: () => windowsOf(profile).filter((each) => !each.isPrivate).at(-1)?.win.id,
     isActive: (tabId) => {
       const page = webContents.fromId(tabId)
       const controls = page && windowsOf(profile).find((each) => each.indexOfPage(page) >= 0)
@@ -689,22 +691,39 @@ function confirmMore(profile, name, lines) {
   return confirmExtension(controls?.win, name, lines, { adding: false })
 }
 
-// An update that would let an extension do more than the version added asks
-// first, as in Chrome. electron-chrome-web-store loads an update into the
-// session in place of the version before (see updateExtension there), so
-// loading is where it is caught: refused, the update's files go, the
-// version before loads again, and the library, seeing the load fail, keeps
-// its files. The next check for updates asks again.
+// An update that would let an extension do more than the version before
+// asks first, as in Chrome. electron-chrome-web-store writes an update beside
+// the version before and loads it in its place (see updateExtension there),
+// removing the one before only once it loaded; at launch it loads the newest
+// version there is. So loading is where an update is caught, against the
+// version loaded last or, at launch, one still beside it (an update
+// unanswered when Lit quit). Refused, the update's files go and the version
+// before loads again; the library, seeing the load fail, keeps its files.
+// The next check for updates asks again.
 function guardUpdates(profile) {
   const extensions = profile.session.extensions
   // Each extension's version loaded last: { name, path, manifest }.
   const loaded = new Map()
   extensions.on('extension-loaded', (_event, extension) => loaded.set(extension.id, { name: extensionStore.describe(extension).name, path: extension.path, manifest: extension.manifest }))
+  // Another version in the same extension's folder (named by its id), if any.
+  async function beside(folder) {
+    const parent = path.dirname(folder)
+    const names = await fs.promises.readdir(parent).catch(() => [])
+    for (const name of names.sort().reverse()) {
+      const other = path.join(parent, name)
+      if (other === folder) continue
+      try {
+        const manifest = JSON.parse(await fs.promises.readFile(path.join(other, 'manifest.json'), 'utf8'))
+        return { name: extensionStore.describe({ id: path.basename(parent), manifest, name: manifest.name }).name, path: other, manifest }
+      } catch {}
+    }
+    return null
+  }
   const load = extensions.loadExtension.bind(extensions)
   extensions.loadExtension = async (folder, options) => {
-    // A version's folder is in its extension's, named by its id.
-    const before = loaded.get(path.basename(path.dirname(folder)))
-    if (before && before.path !== folder && fs.existsSync(before.path)) {
+    const last = loaded.get(path.basename(path.dirname(folder)))
+    const before = last && last.path !== folder && fs.existsSync(last.path) ? last : last ? null : await beside(folder)
+    if (before) {
       const manifest = JSON.parse(await fs.promises.readFile(path.join(folder, 'manifest.json'), 'utf8'))
       const added = extensionStore.addedWarnings(before.manifest, manifest)
       if (added.length && !(await confirmMore(profile, before.name, added))) {
@@ -713,7 +732,10 @@ function guardUpdates(profile) {
         throw new Error('The update was refused, so the version before stays.')
       }
     }
-    return load(folder, options)
+    const extension = await load(folder, options)
+    // At launch, the version an update left behind is done with.
+    if (before && !last) await fs.promises.rm(before.path, { recursive: true, force: true })
+    return extension
   }
 }
 

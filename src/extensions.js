@@ -191,10 +191,13 @@ function reachesCookie(granted, { domain = '', path, secure } = {}) {
 // describes get their place among their window's tabs from `indexOf(tabId)`
 // (-1 if not known), as the library's go stale as tabs move, and whether
 // they are active from `isActive(tabId)` (undefined if not known), as the
-// library keeps one active tab across all windows. `extensionOf(id)` is
-// the loaded extension. Throws if the library no longer
+// library keeps one active tab across all windows. `currentWindowId()` is
+// the window chrome.tabs.query's currentWindow and lastFocusedWindow mean,
+// which the library ignores. A window's tabs are its tabs now, not the
+// library's copy from when it opened. `extensionOf(id)` is the loaded
+// extension. Throws if the library no longer
 // has a handler it guards, so an update to it can't drop a check unseen.
-function guard(router, { extensionOf, indexOf, isActive = () => undefined }) {
+function guard(router, { extensionOf, indexOf, isActive = () => undefined, currentWindowId = () => undefined }) {
   const permissionsOf = router.handlers.get('permissions.getAll')?.callback
   const granted = (extension) => {
     const own = extension && permissionsOf?.({ extension })
@@ -214,7 +217,12 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined }) {
     return shown
   }
   const clickedTab = (rights, tab) => shownTab(rights.permissions.includes('activeTab') ? { ...rights, permissions: [...rights.permissions, 'tabs'] } : rights, tab)
-  const shownWindow = (rights, win) => (win && Array.isArray(win.tabs) ? { ...win, tabs: win.tabs.map((tab) => shownTab(rights, tab)) } : win)
+  // A window without its tabs, as events and calls without `populate` give it.
+  const bareWindow = (win) => {
+    if (!win || typeof win !== 'object') return win
+    const { tabs, ...rest } = win
+    return rest
+  }
   const refuse = (name) => { throw new Error(`${name} needs a permission this extension doesn't have.`) }
   const handlerOf = (name) => {
     const handler = router.handlers.get(name)
@@ -241,6 +249,8 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined }) {
     return Array.isArray(cookies) ? cookies.filter((cookie) => reachesCookie(rights, cookie)) : cookies
   })
   const getTab = handlerOf('tabs.get').callback
+  const queryTabs = handlerOf('tabs.query').callback
+  const byPlace = (a, b) => a.windowId - b.windowId || a.index - b.index
   // CSS can read a page (by its selectors), so only on sites it reaches.
   wrap('tabs.insertCSS', async (rights, run, [tabId, details], event) => (reaches(rights, (await getTab(event, tabId))?.url) ? run(tabId, details) : refuse('tabs.insertCSS')))
   for (const name of ['tabs.get', 'tabs.getCurrent', 'tabs.create', 'tabs.update']) {
@@ -248,23 +258,38 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined }) {
   }
   for (const name of ['tabs.query', 'tabs.getAllInWindow']) {
     wrap(name, async (rights, run, args) => {
-      const { active, ...rest } = (name === 'tabs.query' && args[0]) || {}
+      const asked = name === 'tabs.query' ? args[0] || {} : {}
+      // Lit answers these itself (see isActive and currentWindowId).
+      const { active, currentWindow, lastFocusedWindow, ...rest } = asked
+      const current = currentWindowId()
+      if (rest.windowId === -2 && current !== undefined) rest.windowId = current
       let tabs = await (name === 'tabs.query' ? run(rest) : run(...args))
       if (!Array.isArray(tabs)) return tabs
       // Asking by address or title tells what a tab shows, so only those it may see answer.
-      const asked = name === 'tabs.query' ? args[0] || {} : {}
       if (asked.url !== undefined || asked.title !== undefined) tabs = tabs.filter((tab) => sees(rights, tab.url))
-      tabs = tabs.map((tab) => shownTab(rights, tab)).sort((a, b) => a.windowId - b.windowId || a.index - b.index)
-      // Asked by whether they are active, by what is now (see isActive).
-      return asked.active === undefined ? tabs : tabs.filter((tab) => tab.active === asked.active)
+      tabs = tabs.map((tab) => shownTab(rights, tab)).sort(byPlace)
+      if (active !== undefined) tabs = tabs.filter((tab) => tab.active === active)
+      for (const inCurrent of [currentWindow, lastFocusedWindow]) {
+        if (typeof inCurrent === 'boolean') tabs = tabs.filter((tab) => (tab.windowId === current) === inCurrent)
+      }
+      return tabs
     })
   }
-  for (const name of ['windows.get', 'windows.getCurrent', 'windows.getLastFocused', 'windows.create', 'windows.update']) {
-    wrap(name, async (rights, run, args) => shownWindow(rights, await run(...args)))
+  // With `populate` (always, for a new window), its tabs as they are now.
+  const shownWindow = async (rights, win, event, populate) => {
+    const bare = bareWindow(win)
+    if (!populate || !bare || typeof bare !== 'object') return bare
+    const tabs = await queryTabs(event, { windowId: bare.id })
+    return { ...bare, tabs: (Array.isArray(tabs) ? tabs : []).map((tab) => shownTab(rights, tab)).sort(byPlace) }
   }
-  wrap('windows.getAll', async (rights, run, args) => {
+  // Where each call has its getInfo (populate), if it takes one.
+  const INFO = { 'windows.get': 1, 'windows.getCurrent': 0, 'windows.getLastFocused': 0 }
+  for (const name of ['windows.get', 'windows.getCurrent', 'windows.getLastFocused', 'windows.create', 'windows.update']) {
+    wrap(name, async (rights, run, args, event) => shownWindow(rights, await run(...args), event, name === 'windows.create' || args[INFO[name]]?.populate === true))
+  }
+  wrap('windows.getAll', async (rights, run, args, event) => {
     const windows = await run(...args)
-    return Array.isArray(windows) ? windows.map((win) => shownWindow(rights, win)) : windows
+    return Array.isArray(windows) ? Promise.all(windows.map((win) => shownWindow(rights, win, event, args[0]?.populate === true))) : windows
   })
   // The library adds any site asked for, and never takes one away.
   const ownPermissions = (extension) => (extension && permissionsOf?.({ extension })) || null
@@ -302,7 +327,7 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined }) {
         return Object.keys(shown).length ? [tabId, shown, shownTab(rights, tab)] : null
       }
       case 'windows.onCreated':
-      case 'windows.onBoundsChanged': return [shownWindow(rights, args[0])]
+      case 'windows.onBoundsChanged': return [bareWindow(args[0])]
       case 'cookies.onChanged': return rights.permissions.includes('cookies') && reachesCookie(rights, args[0]?.cookie) ? args : null
       // A click on its button or its right-click item grants activeTab, as
       // in Chrome; without that, the tab goes as any other.

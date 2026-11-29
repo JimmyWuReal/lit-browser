@@ -83,7 +83,7 @@ test('matches follows Chrome\'s match patterns', () => {
 function fakeRouter() {
   const sent = []
   const handlers = new Map()
-  const tabs = [{ id: 1, windowId: 1, index: 0, url: 'https://a.com/', title: 'A', favIconUrl: 'https://a.com/i.png' }, { id: 2, windowId: 1, index: 0, url: 'https://b.com/', title: 'B' }]
+  const tabs = [{ id: 1, windowId: 1, index: 0, url: 'https://a.com/', title: 'A', favIconUrl: 'https://a.com/i.png' }, { id: 2, windowId: 1, index: 0, url: 'https://b.com/', title: 'B' }, { id: 3, windowId: 2, index: 0, url: 'https://c.com/', title: 'C' }]
   const cookies = [{ name: 'a', domain: '.a.com', path: '/', secure: true }, { name: 'b', domain: 'b.com', path: '/' }]
   const handle = (name, callback) => handlers.set(name, { callback })
   const extensions = {
@@ -102,16 +102,18 @@ function fakeRouter() {
   handle('tabs.get', (_event, id) => tabs.find((tab) => tab.id === id))
   handle('tabs.insertCSS', () => 'inserted')
   for (const name of ['tabs.getCurrent', 'tabs.create', 'tabs.update']) handle(name, () => tabs[0])
-  for (const name of ['tabs.query', 'tabs.getAllInWindow']) handle(name, () => tabs)
-  for (const name of ['windows.get', 'windows.getCurrent', 'windows.getLastFocused', 'windows.create', 'windows.update']) handle(name, () => ({ id: 1, tabs }))
-  handle('windows.getAll', () => [{ id: 1, tabs }])
+  // The library's query, by window only.
+  for (const name of ['tabs.query', 'tabs.getAllInWindow']) handle(name, (_event, asked = {}) => tabs.filter((tab) => asked.windowId === undefined || tab.windowId === asked.windowId))
+  // Its windows keep the tabs they had when they opened: none.
+  for (const name of ['windows.get', 'windows.getCurrent', 'windows.getLastFocused', 'windows.create', 'windows.update']) handle(name, () => ({ id: 1, tabs: [] }))
+  handle('windows.getAll', () => [{ id: 1, tabs: [] }])
   for (const name of ['webNavigation.getFrame', 'webNavigation.getAllFrames']) handle(name, () => 'frames')
   const router = {
     handlers,
     listeners: new Map([['tabs.onUpdated', [{ extensionId: 'none' }, { extensionId: 'tabs' }]], ['cookies.onChanged', [{ extensionId: 'none' }, { extensionId: 'site' }]]]),
     sendEvent: (target, name, ...args) => sent.push({ target, name, args }),
   }
-  guard(router, { extensionOf: (id) => extensions[id], indexOf: (id) => (id === 2 ? 1 : -1), isActive: (id) => id === 2 })
+  guard(router, { extensionOf: (id) => extensions[id], indexOf: (id) => (id === 2 ? 1 : -1), isActive: (id) => id === 2 || id === 3, currentWindowId: () => 1 })
   const call = (who, name, ...args) => Promise.resolve().then(() => handlers.get(name).callback({ extension: extensions[who] }, ...args))
   return { router, sent, call }
 }
@@ -140,8 +142,12 @@ test('guard grants only declared optional sites, and takes back the ones given u
 
 test('guard answers which tabs are active by each window, not the library\'s one active tab', async () => {
   const { call } = fakeRouter()
-  assert.deepEqual((await call('tabs', 'tabs.query', { active: true })).map((tab) => tab.id), [2])
+  assert.deepEqual((await call('tabs', 'tabs.query', { active: true })).map((tab) => tab.id), [2, 3])
   assert.deepEqual((await call('tabs', 'tabs.query', { active: false })).map((tab) => tab.id), [1])
+  // The current window is Lit's window used last.
+  assert.deepEqual((await call('tabs', 'tabs.query', { active: true, currentWindow: true })).map((tab) => tab.id), [2])
+  assert.deepEqual((await call('tabs', 'tabs.query', { active: true, lastFocusedWindow: false })).map((tab) => tab.id), [3])
+  assert.deepEqual((await call('tabs', 'tabs.query', { windowId: -2 })).map((tab) => tab.id), [1, 2])
 })
 
 test('guard hides tabs\' addresses and titles from extensions without tabs or the site, and gives their place', async () => {
@@ -149,10 +155,13 @@ test('guard hides tabs\' addresses and titles from extensions without tabs or th
   assert.deepEqual(await call('none', 'tabs.get', 2), { id: 2, windowId: 1, index: 1, active: true })
   assert.equal((await call('tabs', 'tabs.get', 2)).url, 'https://b.com/')
   const seen = await call('site', 'tabs.query', {})
-  assert.deepEqual(seen.map((tab) => tab.title), ['A', undefined])
+  assert.deepEqual(seen.map((tab) => tab.title), ['A', undefined, undefined])
   // Asking by address only finds tabs it may see.
   assert.deepEqual((await call('none', 'tabs.query', { url: 'https://b.com/*' })), [])
-  assert.deepEqual((await call('none', 'windows.getAll')).map((win) => win.tabs.map((tab) => tab.url)), [[undefined, undefined]])
+  assert.deepEqual(await call('none', 'windows.getAll'), [{ id: 1 }])
+  assert.deepEqual((await call('none', 'windows.getAll', { populate: true })).map((win) => win.tabs.map((tab) => [tab.id, tab.url])), [[[1, undefined], [2, undefined]]])
+  assert.deepEqual((await call('tabs', 'windows.get', 1, { populate: true })).tabs.map((tab) => tab.url), ['https://a.com/', 'https://b.com/'])
+  assert.deepEqual((await call('tabs', 'windows.create', {})).tabs.length, 2)
   await assert.rejects(call('none', 'tabs.insertCSS', 1, { code: 'a{}' }), /permission/)
   assert.equal(await call('site', 'tabs.insertCSS', 1, { code: 'a{}' }), 'inserted')
   await assert.rejects(call('none', 'webNavigation.getAllFrames', { tabId: 1 }), /permission/)
