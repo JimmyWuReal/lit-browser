@@ -401,10 +401,20 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
       const siteAllowed = mayAct(state, known.request, true)
       const result = dnr.evaluate(rulesetsOf(state), { ...known.request, responseHeaders: details.responseHeaders || {} }, siteAllowed ? undefined : (each) => !needsSite(state, each.type))
       late.set(state, result)
-      if (result.rule?.type === 'block') {
-        record(state, result.rule, known.request)
+      const { rule } = result
+      if (rule?.type === 'block') {
+        record(state, rule, known.request)
         count(state, known.request.tabId)
         return { cancel: true }
+      }
+      // A redirect that waited for the headers sends the response on as one.
+      if ((rule?.type === 'redirect' || rule?.type === 'upgradeScheme') && (rule.responseHeaders || rule.excludedResponseHeaders)) {
+        const target = rule.type === 'redirect' ? dnr.redirectTarget(rule, known.request.url, hostFor(state.extension, rule)) : known.request.url.replace(/^http:/i, 'https:').replace(/^ws:/i, 'wss:')
+        if (target) {
+          record(state, rule, known.request)
+          count(state, known.request.tabId)
+          return { statusLine: 'HTTP/1.1 307 Internal Redirect', responseHeaders: { Location: [target] } }
+        }
       }
     }
     const responseHeaders = changeHeaders(details, 'responseHeaders', details.responseHeaders || {}, late)
@@ -508,24 +518,24 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
       // Listeners hear of it even when a rule blocks or redirects it.
       tell('onBeforeRequest', details)
       return answer
-    }, any)
+    }, any || heard.has('onBeforeRequest'))
     set('onBeforeSendHeaders', (details) => {
       const requestHeaders = changeHeaders(details, 'requestHeaders', details.requestHeaders || {})
       // Listeners see the headers as they go, rules' changes and all.
       tell('onBeforeSendHeaders', requestHeaders ? { ...details, requestHeaders } : details)
       return requestHeaders ? { requestHeaders } : undefined
-    }, any)
+    }, any || heard.has('onBeforeSendHeaders'))
     set('onHeadersReceived', (details) => {
       const answer = headersReceived(details)
       if (!answer?.cancel) tell('onHeadersReceived', answer?.responseHeaders ? { ...details, responseHeaders: answer.responseHeaders } : details)
       return answer
-    }, any)
+    }, any || heard.has('onHeadersReceived'))
     for (const event of ['onSendHeaders', 'onResponseStarted', 'onBeforeRedirect']) set(event, (details) => tell(event, details), heard.has(event))
     for (const event of ['onCompleted', 'onErrorOccurred']) {
       set(event, (details) => {
         tell(event, details)
         ended(details)
-      }, any)
+      }, any || heard.has(event))
     }
   }
   // Extensions loaded before this was set up (none, as main sets it up first).

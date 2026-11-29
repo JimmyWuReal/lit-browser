@@ -295,8 +295,9 @@ function setUpHost({ router, api, ses, lit }) {
   })
   handle('tabs.move', async (event, tabIds, { index, windowId } = {}) => {
     const tabs = [tabIds].flat().map(pageOf)
-    if (Number.isInteger(windowId) && tabs.some((tab) => tab.windowId !== windowId)) throw new Error('Lit can’t move a tab to another window.')
-    tabs.forEach((tab, i) => lit.move(tab, index === -1 ? -1 : index + i))
+    const target = Number.isInteger(windowId) ? windowId : tabs[0].windowId
+    if (tabs.some((tab) => tab.windowId !== target)) throw new Error('Lit can’t move a tab to another window.')
+    lit.move(tabs, index)
     const moved = await Promise.all(tabs.map((tab) => tabDetails(event, tab.page)))
     return Array.isArray(tabIds) ? moved : moved[0]
   })

@@ -691,7 +691,7 @@ function setUpExtensions(profile) {
         return page ? { page, controls, windowId: controls.win.id } : null
       },
       duplicate: ({ page, controls }) => controls.duplicatePage(page),
-      move: ({ page, controls }, index) => controls.movePage(page, index),
+      move: (tabs, index) => tabs[0].controls.movePages(tabs.map(({ page }) => page), index),
       select: ({ page, controls }) => controls.selectPage(page),
       bookmarks: () => profile.bookmarks,
       setBookmarks: (next) => setBookmarks(profile, next),
@@ -1024,7 +1024,8 @@ function extensionSignIn(profile, url, finish, interactive) {
       event?.preventDefault?.()
       end(null, next)
     }
-    win.webContents.on('will-redirect', (event) => check(event, event.url))
+    // Only the window's own page finishes it, not a frame in it.
+    win.webContents.on('will-redirect', (event) => { if (event.isMainFrame !== false) check(event, event.url) })
     win.webContents.on('will-navigate', (event) => check(event, event.url))
     win.webContents.on('did-navigate', (_event, next) => check(null, next))
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -3573,11 +3574,13 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       const tab = tabOf(page)
       return tab ? addTab({ ...tab.copy(), index: tabs.indexOf(tab) + 1 }).page : null
     },
-    movePage(page, index) {
-      const tab = tabOf(page)
-      if (!tab) return
-      const rest = ids().filter((id) => id !== tab.id)
-      arrange(moved(ids(), tab.id, index >= 0 && index < rest.length ? rest[index] : null))
+    // The pages' tabs together at `index` among the rest (-1 for the end), in
+    // the order given, as chrome.tabs.move places them.
+    movePages(pages, index) {
+      const moving = pages.map((page) => tabOf(page)?.id).filter((id) => id !== undefined)
+      const rest = ids().filter((id) => !moving.includes(id))
+      const at = index >= 0 && index < rest.length ? index : rest.length
+      arrange([...rest.slice(0, at), ...moving, ...rest.slice(at)])
     },
     navigatePage(page, url) {
       const tab = tabOf(page)
