@@ -9,7 +9,8 @@
     "dev": "LIT_FOREGROUND=1 node --watch-path=src node_modules/electron/cli.js .",
     "build": "electron-builder",
     "app": "sh scripts/install-app.sh",
-    "test": "node --test"
+    "test": "node --test",
+    "test:e2e": "electron e2e/smoke.js"
   },
   "build": {
     "appId": "app.jimmywu.lit",

@@ -1,0 +1,405 @@
+// End-to-end smoke tests: Lit itself, run hidden from source (see
+// src/quiet.js) with a data folder of its own, driven the way people drive
+// it, through the toolbar's bridge (window.lit, src/preload.js) and the
+// application menu, against pages from a local server. They check what the
+// toolbar is sent (its `state`), so they hold however main is arranged
+// inside. Run with `npm run test:e2e`.
+//
+// Each test opens a window of its own and closes it when done. Nothing here
+// needs the network, the Keychain or a window on screen.
+const { app, BrowserWindow, Menu, webContents } = require('electron')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const http = require('node:http')
+const os = require('node:os')
+const path = require('node:path')
+
+// A fresh data folder, with ad blocking off so no lists download.
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-e2e-'))
+app.setPath('userData', userData)
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ blockAds: false }))
+
+// Time can be moved ahead, for tabs to fall asleep, and the timer that puts
+// them to sleep (the only one every minute) is kept, to run it at once.
+let skew = 0
+const realNow = Date.now
+Date.now = () => realNow() + skew
+let sleepTimer = null
+const realSetInterval = global.setInterval
+global.setInterval = (callback, ms, ...args) => {
+  if (ms === 60_000) sleepTimer = callback
+  return realSetInterval(callback, ms, ...args)
+}
+
+// Pages: /page/<title> (with three "needle"s to find), /empty-404 (an HTTP
+// error with nothing in it) and /auth (asks to sign in as user:pass).
+const server = http.createServer((request, response) => {
+  const { pathname } = new URL(request.url, 'http://localhost')
+  if (pathname.startsWith('/page/')) {
+    const title = decodeURIComponent(pathname.slice(6))
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end(`<!doctype html><title>${title}</title><p>needle, needle and needle</p>`)
+  }
+  if (pathname === '/empty-404') {
+    response.writeHead(404)
+    return response.end()
+  }
+  if (pathname === '/auth') {
+    if (request.headers.authorization === `Basic ${Buffer.from('user:pass').toString('base64')}`) {
+      response.writeHead(200, { 'Content-Type': 'text/html' })
+      return response.end('<!doctype html><title>Signed in</title>')
+    }
+    response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Lit test"' })
+    return response.end()
+  }
+  response.writeHead(404, { 'Content-Type': 'text/plain' })
+  response.end('Not found')
+})
+let base = ''
+// A port nothing listens on, for a page that can't load.
+let closedPort = 0
+
+// Helpers.
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// Waits until `check` (maybe async) answers something truthy, and returns it.
+async function waitFor(check, what, timeout = 8000) {
+  const end = realNow() + timeout
+  let last
+  for (;;) {
+    try {
+      last = await check()
+      if (last) return last
+    } catch (error) {
+      last = error
+    }
+    if (realNow() > end) throw new Error(`Timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`)
+    await sleep(50)
+  }
+}
+
+// Runs `code` in the window's toolbar (src/index.html).
+const inToolbar = (win, code) => win.webContents.executeJavaScript(code)
+// Calls window.lit[name](...args) in the toolbar.
+const lit = (win, name, ...args) => inToolbar(win, `window.lit.${name}(...${JSON.stringify(args)})`)
+// What the toolbar was last sent: { activeId, split, tabs: [...] }.
+const state = (win) => inToolbar(win, 'state')
+const activeTab = async (win) => {
+  const { activeId, tabs } = await state(win)
+  return tabs.find((tab) => tab.id === activeId)
+}
+// Waits until the active tab passes `check`, and returns it.
+const waitForActive = (win, check, what) => waitFor(async () => {
+  const tab = await activeTab(win)
+  return tab && check(tab) && tab
+}, what)
+const loaded = (title) => (tab) => tab.title === title && !tab.loading
+
+// Clicks the application menu's item `label` with `win` in front.
+function clickMenu(label, win) {
+  const find = (items) => {
+    for (const item of items) {
+      if (item.label === label) return item
+      const inner = item.submenu && find(item.submenu.items)
+      if (inner) return inner
+    }
+    return null
+  }
+  const item = find(Menu.getApplicationMenu().items)
+  assert.ok(item, `no menu item ${label}`)
+  item.click({}, win, win?.webContents)
+}
+
+// Lit's windows, and waiting for a new one's toolbar to show its tabs.
+const litWindows = () => BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed())
+async function newWindowFrom(open) {
+  const before = new Set(litWindows())
+  open()
+  const win = await waitFor(() => litWindows().find((each) => !before.has(each)), 'a new window')
+  await waitFor(async () => (await state(win)).tabs.length > 0, 'the new window\'s tabs')
+  return win
+}
+const openWindow = () => newWindowFrom(() => clickMenu('New Window'))
+async function closeWindow(win) {
+  if (win.isDestroyed()) return
+  const closed = new Promise((resolve) => win.once('closed', resolve))
+  win.close()
+  await closed
+}
+
+// The page shown at `url`, to act on as a script or the system would.
+const pageAt = (url) => waitFor(() => webContents.getAllWebContents().find((each) => !each.isDestroyed() && each.getURL() === url), `a page at ${url}`)
+
+// Opens `title`'s page in the window's active tab, and waits for it.
+async function visit(win, title) {
+  await lit(win, 'navigate', `${base}/page/${title}`)
+  return waitForActive(win, loaded(title), `${title} to load`)
+}
+
+// The tests, run in order; each gets a window of its own.
+
+const tests = []
+const test = (name, run) => tests.push({ name, run })
+
+test('a new window opens on a blank tab', async (win) => {
+  const { activeId, tabs } = await state(win)
+  assert.equal(tabs.length, 1)
+  assert.equal(tabs[0].id, activeId)
+  assert.equal(tabs[0].started, false)
+})
+
+test('an address typed loads its page, which History then suggests', async (win) => {
+  const tab = await visit(win, 'Alpha')
+  assert.equal(tab.url, `${base}/page/Alpha`)
+  assert.equal(tab.error, null)
+  const items = await waitFor(async () => {
+    const found = await lit(win, 'suggest', 'Alpha', { x: 0, y: 0, width: 400 })
+    return found.some((item) => item.url === tab.url) && found
+  }, 'Alpha in the suggestions')
+  assert.equal(items.find((item) => item.url === tab.url).title, 'Alpha')
+  await lit(win, 'closeSuggestions')
+})
+
+test('Back and Forward move along the tab\'s pages', async (win) => {
+  await visit(win, 'Alpha')
+  const tab = await visit(win, 'Beta')
+  assert.equal(tab.canGoBack, true)
+  await lit(win, 'step', tab.id, -1)
+  const back = await waitForActive(win, loaded('Alpha'), 'Back to Alpha')
+  assert.equal(back.canGoForward, true)
+  await lit(win, 'step', tab.id, 1)
+  await waitForActive(win, loaded('Beta'), 'Forward to Beta')
+})
+
+test('a closed tab reopens in its place, with its history', async (win) => {
+  await visit(win, 'Alpha')
+  await visit(win, 'Beta')
+  await lit(win, 'newTab')
+  await waitFor(async () => (await state(win)).tabs.length === 2, 'a second tab')
+  await visit(win, 'Gamma')
+  const [first] = (await state(win)).tabs
+  await lit(win, 'closeTab', first.id)
+  await waitFor(async () => (await state(win)).tabs.length === 1, 'the tab to close')
+  clickMenu('Reopen Closed Tab', win)
+  const reopened = await waitFor(async () => {
+    const { tabs } = await state(win)
+    return tabs.length === 2 && loaded('Beta')(tabs[0]) && tabs[0]
+  }, 'Beta to reopen first')
+  assert.equal(reopened.canGoBack, true)
+  assert.equal((await activeTab(win)).id, reopened.id)
+})
+
+test('a page that can\'t load shows an error until another loads', async (win) => {
+  await lit(win, 'navigate', `http://127.0.0.1:${closedPort}/`)
+  const failed = await waitForActive(win, (tab) => tab.error, 'the error page')
+  assert.equal(failed.error.action, 'Try again')
+  await visit(win, 'Alpha')
+})
+
+test('an empty HTTP error shows an error page', async (win) => {
+  await lit(win, 'navigate', `${base}/empty-404`)
+  const failed = await waitForActive(win, (tab) => tab.error, 'the error page')
+  assert.equal(failed.error.action, 'Try again')
+})
+
+test('a crashed page shows an error, and Reload brings it back', async (win) => {
+  const tab = await visit(win, 'Alpha');
+  (await pageAt(tab.url)).forcefullyCrashRenderer()
+  const crashed = await waitForActive(win, (each) => each.error, 'the crash page')
+  assert.equal(crashed.error.action, 'Reload')
+  await lit(win, 'reload', tab.id)
+  await waitForActive(win, (each) => !each.error && loaded('Alpha')(each), 'Alpha to load again')
+})
+
+test('Find counts the matches and steps through them', async (win) => {
+  const tab = await visit(win, 'Alpha')
+  clickMenu('Find…', win)
+  await waitForActive(win, (each) => each.find, 'the find field')
+  await lit(win, 'find', tab.id, 'needle')
+  await waitForActive(win, (each) => each.find?.matches === 3 && each.find.active === 1, 'three matches')
+  await lit(win, 'findAgain', tab.id, true)
+  await waitForActive(win, (each) => each.find?.active === 2, 'the second match')
+  await lit(win, 'closeFind', tab.id)
+  await waitForActive(win, (each) => each.find === null, 'find to close')
+})
+
+test('zoom is per site, and Reset Zoom puts it back', async (win) => {
+  await visit(win, 'Alpha')
+  await lit(win, 'newTab')
+  await visit(win, 'Beta')
+  clickMenu('Zoom In', win)
+  const zoomed = await waitForActive(win, (tab) => tab.zoom, 'the zoom to show')
+  // Both pages are on the same site.
+  const { tabs } = await state(win)
+  assert.deepEqual(tabs.map((tab) => tab.zoom), [zoomed.zoom, zoomed.zoom])
+  clickMenu('Reset Zoom', win)
+  await waitFor(async () => (await state(win)).tabs.every((tab) => tab.zoom === ''), 'the zoom to reset')
+})
+
+test('Split View shows a new tab beside the active one, and ends', async (win) => {
+  const first = await visit(win, 'Alpha')
+  clickMenu('Split View', win)
+  const split = await waitFor(async () => (await state(win)).split, 'the split view')
+  const { activeId, tabs } = await state(win)
+  assert.equal(tabs.length, 2)
+  assert.deepEqual(split, [first.id, activeId])
+  assert.equal(tabs[1].started, false)
+  // A tab picked in the blank pane takes its place.
+  await lit(win, 'newTab')
+  const picked = await visit(win, 'Beta')
+  await lit(win, 'activateTab', activeId)
+  await lit(win, 'pickForSplit', activeId, picked.id)
+  await waitFor(async () => {
+    const now = await state(win)
+    return now.tabs.length === 2 && String(now.split) === String([first.id, picked.id])
+  }, 'Beta to take the blank pane')
+  clickMenu('Split View', win)
+  await waitFor(async () => (await state(win)).split === null, 'the split to end')
+})
+
+test('a tab out of sight falls asleep, and wakes where it was', async (win) => {
+  await visit(win, 'Alpha')
+  const tab = await visit(win, 'Beta')
+  await lit(win, 'newTab')
+  await waitFor(async () => (await state(win)).tabs.length === 2, 'a second tab')
+  skew += 31 * 60_000
+  sleepTimer()
+  await waitFor(async () => (await state(win)).tabs[0].asleep, 'the first tab to sleep')
+  assert.equal((await state(win)).tabs[1].asleep, false)
+  await lit(win, 'activateTab', tab.id)
+  const woken = await waitForActive(win, (each) => !each.asleep && loaded('Beta')(each), 'Beta to wake')
+  assert.equal(woken.url, tab.url)
+  assert.equal(woken.canGoBack, true)
+})
+
+test('a site asking to sign in gets the toolbar\'s prompt', async (win) => {
+  await lit(win, 'navigate', `${base}/auth`)
+  const asking = await waitForActive(win, (tab) => tab.signIn, 'the sign-in prompt')
+  assert.equal(asking.signIn.main, true)
+  await lit(win, 'answerSignIn', asking.id, asking.signIn.id, { username: 'user', password: 'pass' })
+  await waitForActive(win, (tab) => !tab.signIn && loaded('Signed in')(tab), 'the signed-in page')
+})
+
+test('a permission request waits in the toolbar until answered', async (win) => {
+  const tab = await visit(win, 'Alpha')
+  const page = await pageAt(tab.url)
+  const answer = page.executeJavaScript('Notification.requestPermission()', true)
+  const asking = await waitForActive(win, (each) => each.prompt, 'the permission prompt')
+  assert.deepEqual(asking.prompt.kinds, ['notifications'])
+  // Dismissed, so nothing is saved.
+  await lit(win, 'answerPermission', tab.id, asking.prompt.id, asking.prompt.kinds, null)
+  await waitForActive(win, (each) => !each.prompt, 'the prompt to go')
+  assert.notEqual(await answer, 'granted')
+})
+
+test('a page opening a window opens a tab next to it', async (win) => {
+  const opener = await visit(win, 'Alpha')
+  await lit(win, 'newTab')
+  await lit(win, 'activateTab', opener.id)
+  await waitForActive(win, (tab) => tab.id === opener.id, 'Alpha to show')
+  await (await pageAt(opener.url)).executeJavaScript(`window.open('/page/Child'), null`, true)
+  const child = await waitForActive(win, loaded('Child'), 'the opened page')
+  const { tabs } = await state(win)
+  assert.deepEqual(tabs.map((tab) => tab.id), [opener.id, child.id, tabs[2].id])
+})
+
+test('Duplicate Tab copies the tab with its history', async (win) => {
+  await visit(win, 'Alpha')
+  const tab = await visit(win, 'Beta')
+  clickMenu('Duplicate Tab', win)
+  const copy = await waitForActive(win, (each) => each.id !== tab.id && loaded('Beta')(each), 'the copy')
+  assert.equal(copy.canGoBack, true)
+  assert.deepEqual((await state(win)).tabs.map((each) => each.id), [tab.id, copy.id])
+})
+
+test('Mute Tab shows the tab muted', async (win) => {
+  const tab = await visit(win, 'Alpha')
+  await lit(win, 'toggleMute', tab.id)
+  await waitForActive(win, (each) => each.audio === 'muted', 'the tab to be muted')
+  await lit(win, 'toggleMute', tab.id)
+  await waitForActive(win, (each) => each.audio === null, 'the tab to be unmuted')
+})
+
+test('a closed window reopens with its tabs, and the session is saved', async (win) => {
+  await visit(win, 'Alpha')
+  await lit(win, 'newTab')
+  await visit(win, 'Beta')
+  const sessionFile = path.join(userData, 'session.json')
+  await waitFor(() => fs.existsSync(sessionFile) && fs.readFileSync(sessionFile, 'utf8').includes(`${base}/page/Beta`), 'the session to be saved')
+  await closeWindow(win)
+  const reopened = await newWindowFrom(() => clickMenu('Reopen Closed Tab'))
+  try {
+    await waitFor(async () => {
+      const { tabs } = await state(reopened)
+      return tabs.length === 2 && loaded('Alpha')(tabs[0]) && loaded('Beta')(tabs[1])
+    }, 'both tabs back')
+  } finally {
+    await closeWindow(reopened)
+  }
+})
+
+test('a private window\'s pages stay out of History', async () => {
+  const win = await newWindowFrom(() => clickMenu('New Private Window'))
+  try {
+    await visit(win, 'Secret')
+  } finally {
+    await closeWindow(win)
+  }
+  const normal = await openWindow()
+  try {
+    const items = await lit(normal, 'suggest', 'Secret', { x: 0, y: 0, width: 400 })
+    assert.deepEqual(items, [])
+  } finally {
+    await closeWindow(normal)
+  }
+})
+
+// The runner: each test in a new window, with a time limit, then Lit quits
+// with the result.
+async function main() {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  base = `http://127.0.0.1:${server.address().port}`
+  const probe = http.createServer()
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  closedPort = probe.address().port
+  await new Promise((resolve) => probe.close(resolve))
+  require('../src/main.js')
+  await app.whenReady()
+  // The window a launch opens.
+  const first = await waitFor(() => litWindows()[0], 'the first window')
+  await waitFor(async () => (await state(first)).tabs.length > 0, 'the first window\'s tabs')
+  await closeWindow(first)
+  const only = process.argv.slice(2).find((arg) => !arg.startsWith('-'))
+  let failed = 0
+  let ran = 0
+  for (const { name, run } of tests) {
+    if (only && !name.includes(only)) continue
+    ran++
+    const started = realNow()
+    let win = null
+    try {
+      win = await openWindow()
+      await Promise.race([run(win), sleep(30_000).then(() => { throw new Error('timed out') })])
+      console.log(`✔ ${name} (${realNow() - started}ms)`)
+    } catch (error) {
+      failed++
+      console.log(`✖ ${name}\n  ${error.stack.split('\n').join('\n  ')}`)
+    } finally {
+      if (win) await closeWindow(win).catch(() => {})
+    }
+  }
+  console.log(failed ? `\n${failed} of ${ran} failed` : `\n${ran} passed`)
+  return failed
+}
+
+// Whatever happens, Lit quits: a hung run must not linger.
+setTimeout(() => { console.error('The smoke tests took too long.'); app.exit(2) }, 5 * 60_000).unref()
+main().then((failed) => {
+  server.close()
+  fs.rmSync(userData, { recursive: true, force: true })
+  app.exit(failed ? 1 : 0)
+}, (error) => {
+  console.error(error)
+  app.exit(2)
+})
