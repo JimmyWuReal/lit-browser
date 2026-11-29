@@ -343,6 +343,9 @@ function splitWith(split, activeId, id, pane) {
   return splitBeside(split, activeId, id, !pane || pane.width >= pane.height ? 'right' : 'bottom')
 }
 
+// Whether the active tab is in a split with no room for another.
+const splitFull = (split, activeId) => splitIds(split).includes(activeId) && splitIds(split).length >= SPLIT_MOST
+
 // A saved split (see src/session.js) as a tree of places among `length`
 // tabs, or undefined if it is not one: a well-formed tree of two to
 // SPLIT_MOST different places. A file from before (two places side by
@@ -379,4 +382,4 @@ const sleepy = (tab, now, minutes) => minutes > 0 && !tab.shown && !tab.asleep &
   !tab.loading && !tab.error && !tab.audible && !tab.fullScreen && !tab.asking && !tab.edited && !tab.inUse && !tab.keepAwake &&
   now - tab.seen >= minutes * 60_000
 
-module.exports = { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitBeside, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, cleanSplit, sleepy }
+module.exports = { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitBeside, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit, sleepy }

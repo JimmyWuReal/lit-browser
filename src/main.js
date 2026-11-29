@@ -21,7 +21,7 @@ const fs = require('node:fs')
 const { quiet } = require('./quiet')
 const { toUrl, webAddress, searchUrl, engineOf, addressParts } = require('./url')
 const quickSearch = require('./quicksearch')
-const { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, cleanSplit, sleepy } = require('./tabs')
+const { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit, sleepy } = require('./tabs')
 const settingsStore = require('./settings')
 const historyStore = require('./history')
 const bookmarkStore = require('./bookmarks')
@@ -2889,8 +2889,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (!current || id === activeId || (id !== null && !find(id))) return
     // The active tab's pane, to split the way it is longer.
     const pane = paneTabs() ? current.view.getBounds() : null
-    const full = inSplit(activeId) && splitIds(split).length >= SPLIT_MOST
-    if (id === null ? full : !splitWith(split, activeId, id, pane)) return
+    if (id === null ? splitFull(split, activeId) : !splitWith(split, activeId, id, pane)) return
     const other = id === null ? addTab({ index: tabs.indexOf(current) + 1, background: true }) : find(id)
     split = splitWith(split, activeId, other.id, pane)
     activate(other.id)
@@ -3093,7 +3092,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     const keys = Object.fromEntries(['reload', 'duplicateTab', 'muteTab', 'splitView', 'leaveSplit', 'closeTab', 'closeOtherTabs', 'closeTabsToRight']
       .map((command) => [command, profile.settings[`shortcuts.${command}`]]))
     const count = inSplit(id) ? splitIds(split).length : 0
-    const full = inSplit(activeId) && splitIds(split).length >= SPLIT_MOST
+    const full = splitFull(split, activeId)
     popup(tabMenu({ index: tabs.indexOf(tab), count: tabs.length, started: tab.started, muted: audioOf(tab) === 'muted', split: count, full, active: id === activeId, keys }), (command) => {
       if (!find(id)) return
       switch (command) {
