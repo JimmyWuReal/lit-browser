@@ -106,7 +106,10 @@ function fakeRouter() {
   // The library's query, by window only.
   for (const name of ['tabs.query', 'tabs.getAllInWindow']) handle(name, (_event, asked = {}) => tabs.filter((tab) => asked.windowId === undefined || tab.windowId === asked.windowId))
   // Its windows keep the tabs they had when they opened: none.
-  for (const name of ['windows.get', 'windows.getCurrent', 'windows.getLastFocused', 'windows.create', 'windows.update']) handle(name, () => ({ id: 1, tabs: [] }))
+  // The library's idea of the current window is long gone: none.
+  handle('windows.get', (_event, id) => (id === -2 ? null : { id, tabs: [] }))
+  for (const name of ['windows.getCurrent', 'windows.getLastFocused']) handle(name, () => null)
+  for (const name of ['windows.create', 'windows.update']) handle(name, () => ({ id: 1, tabs: [] }))
   handle('windows.getAll', () => [{ id: 1, tabs: [] }])
   for (const name of ['webNavigation.getFrame', 'webNavigation.getAllFrames']) handle(name, () => 'frames')
   const router = {
@@ -151,6 +154,9 @@ test('guard answers which tabs are active by each window, not the library\'s one
   assert.deepEqual((await call('tabs', 'tabs.query', { active: true, currentWindow: true })).map((tab) => tab.id), [2])
   assert.deepEqual((await call('tabs', 'tabs.query', { active: true, lastFocusedWindow: false })).map((tab) => tab.id), [3])
   assert.deepEqual((await call('tabs', 'tabs.query', { windowId: -2 })).map((tab) => tab.id), [1, 2])
+  assert.equal((await call('tabs', 'windows.getCurrent')).id, 1)
+  assert.equal((await call('tabs', 'windows.getLastFocused', { populate: true })).tabs.length, 2)
+  assert.equal((await call('tabs', 'windows.get', -2)).id, 1)
 })
 
 test('guard hides tabs\' addresses and titles from extensions without tabs or the site, and gives their place', async () => {
@@ -202,6 +208,10 @@ test('addedWarnings asks about a site none before reached, even when the wording
   assert.deepEqual(addedWarnings({ host_permissions: ['https://*.a.com/*'] }, { host_permissions: ['https://mail.a.com/inbox/*'] }), [])
   assert.deepEqual(addedWarnings({ host_permissions: ['<all_urls>'] }, { host_permissions: ['*://*/*'] }), [])
   assert.deepEqual(addedWarnings({ host_permissions: ['https://a.com/*'] }, { host_permissions: ['*://a.com/*'] }), ['Read and change your data on a.com'])
+  // A site only scripted before asks when it becomes a host permission, but
+  // not as a script where a host permission was.
+  assert.deepEqual(addedWarnings({ content_scripts: [{ matches: ['https://a.com/*'] }] }, { content_scripts: [{ matches: ['https://a.com/*'] }], host_permissions: ['https://a.com/*'] }), ['Read and change your data on a.com'])
+  assert.deepEqual(addedWarnings({ host_permissions: ['https://a.com/*'] }, { host_permissions: ['https://a.com/*'], content_scripts: [{ matches: ['https://a.com/*'] }] }), [])
   // A permission worded as one already had asks nothing.
   assert.deepEqual(addedWarnings({ permissions: ['tabs'] }, { permissions: ['tabs', 'webNavigation'] }), [])
 })

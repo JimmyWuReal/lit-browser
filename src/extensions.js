@@ -132,14 +132,25 @@ function covers(wide, narrow) {
 
 // What a newer version would warn of that the one before didn't: the
 // permissions it adds, and the sites none of the ones before reach (a fifth
-// site words the same as four). An update that asks for more is asked about
-// before it loads.
+// site words the same as four). Host permissions give more than a content
+// script on the same site (its cookies, its tabs), so a site only scripted
+// before still asks when it becomes a host permission. An update that asks
+// for more is asked about before it loads.
 function addedWarnings(before, after) {
   const had = asks(before)
   const wants = asks(after)
+  const hosts = (manifest) => asks({ ...manifest, content_scripts: [] }).origins
+  const hadHosts = hosts(before)
+  const isPattern = (pattern) => PATTERN.test(pattern) || pattern === '<all_urls>'
+  const reachedBy = (wides, pattern) => wides.some((wide) => covers(wide, pattern))
   const warned = new Set(warnings({ permissions: had.permissions }))
   const permissions = warnings({ permissions: wants.permissions.filter((name) => !had.permissions.includes(name)) }).filter((line) => !warned.has(line))
-  const origins = wants.origins.filter((pattern) => (PATTERN.test(pattern) || pattern === '<all_urls>') && !had.origins.some((wide) => covers(wide, pattern)))
+  // A new host is new unless a host before reached it; a new script site,
+  // unless any site before (host or script) did.
+  const origins = [
+    ...hosts(after).filter((pattern) => isPattern(pattern) && !reachedBy(hadHosts, pattern)),
+    ...wants.origins.filter((pattern) => isPattern(pattern) && !reachedBy(had.origins, pattern)),
+  ]
   return [...warnings({ origins }), ...permissions]
 }
 
@@ -292,8 +303,17 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
   }
   // Where each call has its getInfo (populate), if it takes one.
   const INFO = { 'windows.get': 1, 'windows.getCurrent': 0, 'windows.getLastFocused': 0 }
+  // The current window is Lit's (see currentWindowId), as for tabs.query.
+  const getWindow = handlerOf('windows.get').callback
+  const CURRENT = { 'windows.getCurrent': true, 'windows.getLastFocused': true }
   for (const name of ['windows.get', 'windows.getCurrent', 'windows.getLastFocused', 'windows.create', 'windows.update']) {
-    wrap(name, async (rights, run, args, event) => shownWindow(rights, await run(...args), event, name === 'windows.create' || args[INFO[name]]?.populate === true))
+    wrap(name, async (rights, run, args, event) => {
+      const current = currentWindowId()
+      const win = current !== undefined && (CURRENT[name] || (name === 'windows.get' && args[0] === -2))
+        ? await getWindow(event, current, args[INFO[name]])
+        : await run(...args)
+      return shownWindow(rights, win, event, name === 'windows.create' || args[INFO[name]]?.populate === true)
+    })
   }
   wrap('windows.getAll', async (rights, run, args, event) => {
     const windows = await run(...args)
