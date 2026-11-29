@@ -697,8 +697,8 @@ function confirmMore(profile, name, lines) {
 // removing the one before only once it loaded; at launch it loads the newest
 // version there is. So loading is where an update is caught, against the
 // version loaded last or, at launch, one still beside it (an update
-// unanswered when Lit quit). Refused, the update's files go and the version
-// before loads again; the library, seeing the load fail, keeps its files.
+// unanswered when Lit quit). Refused, or failing to load, the update's
+// files go and the version before loads again; the library, seeing the load fail, keeps its files.
 // The next check for updates asks again.
 function guardUpdates(profile) {
   const extensions = profile.session.extensions
@@ -723,18 +723,24 @@ function guardUpdates(profile) {
   extensions.loadExtension = async (folder, options) => {
     const last = loaded.get(path.basename(path.dirname(folder)))
     const before = last && last.path !== folder && fs.existsSync(last.path) ? last : last ? null : await beside(folder)
-    if (before) {
+    if (!before) return load(folder, options)
+    // Refused, or not loading, the update goes and the version before comes back.
+    const restore = async (error) => {
+      await fs.promises.rm(folder, { recursive: true, force: true })
+      await load(before.path, options)
+      throw error
+    }
+    let extension = null
+    try {
       const manifest = JSON.parse(await fs.promises.readFile(path.join(folder, 'manifest.json'), 'utf8'))
       const added = extensionStore.addedWarnings(before.manifest, manifest)
-      if (added.length && !(await confirmMore(profile, before.name, added))) {
-        await fs.promises.rm(folder, { recursive: true, force: true })
-        await load(before.path, options)
-        throw new Error('The update was refused, so the version before stays.')
-      }
+      if (!added.length || await confirmMore(profile, before.name, added)) extension = await load(folder, options)
+    } catch (error) {
+      return restore(error)
     }
-    const extension = await load(folder, options)
+    if (!extension) return restore(new Error('The update was refused, so the version before stays.'))
     // At launch, the version an update left behind is done with.
-    if (before && !last) await fs.promises.rm(before.path, { recursive: true, force: true })
+    if (!last) await fs.promises.rm(before.path, { recursive: true, force: true })
     return extension
   }
 }

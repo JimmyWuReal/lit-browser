@@ -243,6 +243,14 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
       return run(details)
     })
   }
+  // The cookie found for a page may be its whole domain's (a sign-in shared
+  // with other sites), which the extension must reach too, as in getAll.
+  const getCookie = handlerOf('cookies.get')
+  const checkedGet = getCookie.callback
+  getCookie.callback = async (event, ...args) => {
+    const cookie = await checkedGet(event, ...args)
+    return cookie && !reachesCookie(granted(event.extension), cookie) ? null : cookie
+  }
   wrap('cookies.getAll', async (rights, run, [details]) => {
     if (!rights.permissions.includes('cookies')) refuse('cookies.getAll')
     const cookies = await run(details)
@@ -337,7 +345,14 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
     }
   }
   const send = router.sendEvent.bind(router)
+  // The library says a tab closed by chrome.tabs.remove is removed twice: as
+  // it is asked, and as its page goes.
+  const removedTabs = new Set()
   router.sendEvent = (target, name, ...args) => {
+    if (name === 'tabs.onRemoved' && !target) {
+      if (removedTabs.has(args[0])) return
+      removedTabs.add(args[0])
+    }
     const ids = target ? [target] : [...new Set((router.listeners.get(name) || []).map((listener) => listener.extensionId))]
     for (const id of ids) {
       const shown = eventFor(granted(extensionOf(id)), name, args)

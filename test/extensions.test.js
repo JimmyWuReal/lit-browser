@@ -97,7 +97,8 @@ function fakeRouter() {
   handle('permissions.getAll', ({ extension }) => granted.get(extension.id))
   handle('permissions.request', ({ extension }, asked) => { granted.get(extension.id).origins.push(...(asked.origins || [])); return true })
   handle('permissions.remove', () => true)
-  for (const name of ['cookies.get', 'cookies.set', 'cookies.remove']) handle(name, (_event, details) => ({ name, details }))
+  for (const name of ['cookies.set', 'cookies.remove']) handle(name, (_event, details) => ({ name, details }))
+  handle('cookies.get', (_event, { name }) => ({ name, domain: '.a.com', path: '/', secure: true }))
   handle('cookies.getAll', () => cookies)
   handle('tabs.get', (_event, id) => tabs.find((tab) => tab.id === id))
   handle('tabs.insertCSS', () => 'inserted')
@@ -125,7 +126,9 @@ test('guard lets only extensions with the cookies permission and the site reach 
   await assert.rejects(call('site', 'cookies.set', { url: 'https://b.com/' }), /permission/)
   assert.equal((await call('site', 'cookies.remove', { url: 'https://www.a.com/' })).name, 'cookies.remove')
   assert.deepEqual((await call('site', 'cookies.getAll', {})).map((cookie) => cookie.name), ['a'])
-  // A cookie for the whole domain needs the whole domain.
+  // A cookie for the whole domain needs the whole domain, to read or set.
+  assert.equal(await call('sub', 'cookies.get', { url: 'https://mail.a.com/', name: 'shared' }), null)
+  assert.equal(await call('site', 'cookies.get', { url: 'https://mail.a.com/', name: 'shared' }).then((cookie) => cookie.name), 'shared')
   await assert.rejects(call('sub', 'cookies.set', { url: 'https://mail.a.com/', domain: '.a.com' }), /permission/)
   assert.equal((await call('site', 'cookies.set', { url: 'https://mail.a.com/', domain: '.a.com' })).name, 'cookies.set')
 })
@@ -134,10 +137,10 @@ test('guard grants only declared optional sites, and takes back the ones given u
   const { call } = fakeRouter()
   await assert.rejects(call('site', 'permissions.request', { origins: ['https://evil.com/*'] }), /undeclared/)
   await call('site', 'permissions.request', { origins: ['https://c.com/*'] })
-  assert.ok((await call('site', 'cookies.get', { url: 'https://c.com/' })))
+  assert.ok((await call('site', 'cookies.set', { url: 'https://c.com/' })))
   await assert.rejects(call('site', 'permissions.remove', { permissions: ['cookies'] }), /Required/)
   assert.equal(await call('site', 'permissions.remove', { origins: ['https://c.com/*'] }), true)
-  await assert.rejects(call('site', 'cookies.get', { url: 'https://c.com/' }), /permission/)
+  await assert.rejects(call('site', 'cookies.set', { url: 'https://c.com/' }), /permission/)
 })
 
 test('guard answers which tabs are active by each window, not the library\'s one active tab', async () => {
@@ -176,6 +179,12 @@ test('guard sends each extension events as it may see them', () => {
   // Nothing left to say about a change it may not see.
   router.sendEvent(undefined, 'tabs.onUpdated', 2, { title: 'B' }, { id: 2, url: 'https://b.com/', title: 'B' })
   assert.deepEqual(sent.map(({ target }) => target), ['tabs'])
+  sent.length = 0
+  // Removed once, however often the library says so.
+  router.listeners.set('tabs.onRemoved', [{ extensionId: 'none' }])
+  router.sendEvent(undefined, 'tabs.onRemoved', 7, {})
+  router.sendEvent(undefined, 'tabs.onRemoved', 7, {})
+  assert.equal(sent.length, 1)
   sent.length = 0
   router.sendEvent(undefined, 'cookies.onChanged', { cookie: { domain: '.a.com', path: '/', secure: true } })
   router.sendEvent(undefined, 'cookies.onChanged', { cookie: { domain: 'b.com', path: '/' } })

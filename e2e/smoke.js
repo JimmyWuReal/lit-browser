@@ -569,6 +569,13 @@ test('an installed extension runs in pages, shows its button and menu item, open
     assert.match(asked.detail, /Read your browsing history/)
     assert.equal(extensions.getExtension(extensionId).version, '1.0.0')
     assert.ok(!fs.existsSync(update))
+    // One that won't load goes the same way.
+    fs.cpSync(extensionFolder, update, { recursive: true })
+    fs.writeFileSync(path.join(update, 'manifest.json'), '{ not json')
+    extensions.removeExtension(extensionId)
+    await assert.rejects(extensions.loadExtension(update))
+    assert.equal(extensions.getExtension(extensionId).version, '1.0.0')
+    assert.ok(!fs.existsSync(update))
     dialog.showMessageBox = async () => ({ response: 0 })
     assert.equal((await install()).version, '1.1.0')
     const after = await settings.executeJavaScript(`window.lit.settings.removeExtension('${extensionId}')`)
