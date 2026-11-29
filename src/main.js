@@ -1,5 +1,6 @@
 // Lit's main process. Each window has a toolbar on top (src/index.html,
-// the window's own page) and one Chromium WebContentsView per tab below it.
+// the window's own page) and one Chromium WebContentsView per tab below it,
+// whose page src/tab.js looks after.
 // Only the active tab's view is visible, or, in split view, it and the tabs
 // beside it (see `split` in createWindow). The Settings, History and
 // Downloads popups and the command palette (src/commands.js) are each one
@@ -19,9 +20,9 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const fs = require('node:fs')
 const { quiet } = require('./quiet')
-const { toUrl, webAddress, searchUrl, engineOf, addressParts } = require('./url')
+const { toUrl, webAddress, searchUrl, engineOf } = require('./url')
 const quickSearch = require('./quicksearch')
-const { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit, sleepy } = require('./tabs')
+const { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit } = require('./tabs')
 const settingsStore = require('./settings')
 const historyStore = require('./history')
 const bookmarkStore = require('./bookmarks')
@@ -30,22 +31,20 @@ const sessionStore = require('./session')
 const shortcuts = require('./shortcuts')
 const downloadsStore = require('./downloads')
 const zoom = require('./zoom')
-const pdf = require('./pdf')
 const permissions = require('./permissions')
 const passwords = require('./passwords')
 const cookieStore = require('./cookies')
 const shareStore = require('./share')
 const signIn = require('./signin')
-const errors = require('./errors')
 const profileStore = require('./profiles')
 const findState = require('./find')
-const { pageMenu, tabMenu, navigationMenu, bookmarkMenu, tileMenu, adsMenu } = require('./menus')
+const { pageMenu, tabMenu, bookmarkMenu, tileMenu, adsMenu } = require('./menus')
 const commandStore = require('./commands')
 const { createAdblock } = require('./adblock')
 const background = require('./background')
 const chrome = require('./chrome')
 const fullScreen = require('./fullscreen')
-const promptQueue = require('./prompts')
+const { Tab, PAGE_PREFERENCES } = require('./tab')
 
 // Keep in sync with .strip and .bar heights in index.html.
 const STRIP_HEIGHT = 38
@@ -84,9 +83,6 @@ const PRELOAD = path.join(__dirname, 'preload.js')
 // What runs in web pages.
 const PAGE_PRELOAD = path.join(__dirname, 'page.js')
 const PASSKEYS_PRELOAD = path.join(__dirname, 'passkeys.js')
-// Runs preloads in the frames inside a page too, for passkeys.js. page.js and
-// the ad blocker's keep to the top frame. Pages get no Node either way.
-const PAGE_PREFERENCES = { nodeIntegrationInSubFrames: true }
 // Keep in sync with .menu padding and .row height in suggestions.html.
 const SUGGESTION_ROW = 38
 const SUGGESTIONS_PAD = 5
@@ -105,10 +101,6 @@ const SUGGESTIONS_FADE = 160
 const windowsByToolbar = new WeakMap()
 const windowsByPopup = new WeakMap()
 const openWindows = new Set()
-let nextTabId = 1
-let nextPromptId = 1
-// Names each page a tab loads, so the sharing picker can tell one from the next.
-let nextPageId = 1
 let nextShareId = 1
 // Names a window for Reopen Closed Tab; a reopened window keeps its key,
 // so tabs closed from it earlier still find their way back to it.
@@ -604,7 +596,8 @@ function setVisited(profile, next, { now = false } = {}) {
 
 // Records a visit and returns what unvisit needs to take it back, or
 // null when nothing was recorded (Save history is off, or not a real page).
-// Which navigations count as visits is up to the tab (see `committed`).
+// Which navigations count as visits is up to the tab (see committed in
+// src/tab.js).
 // Each visit gets its own time, so unvisit never mistakes one for another.
 let lastVisitTime = 0
 function recordVisit(profile, url, title) {
@@ -626,27 +619,6 @@ function takeBack(profile, visit) {
   if (next === profile.visited) takenBack.set(visit.time, { ...visit, previous })
   else setVisited(profile, next)
 }
-
-// How long (ms) a tab must be silent to stop showing as playing audio.
-const SILENCE_AFTER = 1500
-// Run on a page to end its full screen. A page can have one element full
-// screen over another, so it leaves each (up to a point, as a page can break
-// exitFullscreen). One told it may enter has not done so yet, and can't leave
-// before it has; waiting for that ends soon, so as not to undo a later one.
-const EXIT_FULL_SCREEN = `{
-  const exit = async () => {
-    try {
-      for (let tries = 20; document.fullscreenElement && tries; tries--) await document.exitFullscreen()
-    } catch {}
-  }
-  if (document.fullscreenElement) exit()
-  else document.addEventListener('fullscreenchange', exit, { once: true, signal: AbortSignal.timeout(1000) })
-}`
-
-// Chromium's code for a load that was stopped, not one that failed.
-const ERR_ABORTED = -3
-// The isolated world Lit asks a page in, apart from the page's own scripts.
-const CHECK_WORLD = 1001
 
 // Saved first, so a failed write keeps the old list. Returns whether the
 // change was made.
@@ -1189,8 +1161,8 @@ function turnAwayPasskeys() {
 
 // Ad and tracker blocking, in private sessions too (src/adblock.js), made at
 // launch and switched with each profile's Block ads and trackers setting.
-// It spares the pages of sites ads were stopped on (see adsOf in
-// createWindow).
+// It spares the pages of sites ads were stopped on (see ads in
+// src/tab.js).
 let adblock
 const sparesAds = (contents, url) => [...openWindows].some((controls) => controls.sparesAds(contents, url))
 
@@ -1388,6 +1360,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   const find = (id) => tabs.find((tab) => tab.id === id)
   const active = () => find(activeId)
   const ids = () => tabs.map((tab) => tab.id)
+  // The tab showing the page in `contents`, if one of this window's does.
+  const tabOf = (contents) => tabs.find((tab) => tab.page === contents)
   // Split view: two to SPLIT_MOST tabs laid out as a tree of rows and
   // columns (see src/tabs.js), or null. It shows while any of them is the
   // active tab, which the toolbar is for; clicking another page makes that
@@ -1442,14 +1416,12 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // src/fullscreen.js).
   let fullScreenState = fullScreen.initial
 
-  // The sign-in prompt on show, which goes before a permission prompt, and
-  // the one for the tab's page itself, which is hidden meanwhile.
-  const signInOf = (tab) => tab?.signIns[0]
-  const signInPage = (tab) => tab?.signIns.find((prompt) => prompt.main)
+  // The height of the toolbar's row for the active tab's question: its
+  // sign-in prompt, which goes before a permission prompt, or that.
   const promptHeight = (tab) => {
-    const asked = signInOf(tab)
+    const asked = tab?.signIns[0]
     if (asked) return SIGN_IN_HEIGHT + (asked.note ? SIGN_IN_NOTE : 0)
-    return tab && promptOf(tab) ? PROMPT_HEIGHT : 0
+    return tab?.shownPrompt() ? PROMPT_HEIGHT : 0
   }
 
   // With no bookmarks the bar would be an empty row, so it stays hidden.
@@ -1478,7 +1450,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (moved) slideSidebar(beside, slides)
     if (top !== pageTop || frame !== framed || moved || panes !== shownPanes || chosenSidebar() !== sentSidebar) { pageTop = top; framed = frame; layout() }
     else reveal()
-    const title = signInPage(current)?.url || current?.title || (current?.started ? current.url : '') || 'New Tab'
+    const title = current?.signInPage()?.url || current?.title || (current?.started ? current.url : '') || 'New Tab'
     const named = profiles.length > 1 ? `${title} — ${profile.name}` : title
     win.setTitle(isPrivate ? `${named} (Private)` : named)
     win.webContents.send('tabs', {
@@ -1488,38 +1460,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       tabsAt,
       // The split view's tabs, shown or not, so the strip can mark them.
       split: split ? splitIds(split) : null,
-      tabs: tabs.map(({ id, title, url, favicon, loading, started, find, zoom: factor, pdf: isPdf, page, prompts, signIns, offer, error, audible, asleep }, index) => ({
-        id, title, url, favicon, loading, started,
-        asleep: Boolean(asleep),
-        canGoBack: asleep ? asleep.history.index > 0 : !page.isDestroyed() && page.navigationHistory.canGoBack(),
-        canGoForward: asleep ? asleep.history.index < asleep.history.entries.length - 1 : !page.isDestroyed() && page.navigationHistory.canGoForward(),
-        audio: profile.settings.tabAudio ? audioOf({ page, audible, asleep }) : null,
-        address: addressParts(signInPage({ signIns })?.url ?? url, profile.settings.fullAddress),
-        // The address asking to sign in, not the page it would replace, so
-        // another site's name is never over its prompt.
-        ...(signInPage({ signIns }) && { title: '', url: signInPage({ signIns }).url, favicon: null }),
-        // The tab's oldest unanswered sign-in; the rest wait.
-        signIn: signIns[0] && { id: signIns[0].id, name: signIns[0].name, asks: signIn.asks(signIns[0]), note: signIns[0].note, main: signIns[0].main },
-        // The tab's oldest unanswered permission request; the rest wait. Then
-        // its offer to save a password.
-        prompt: signIns[0] ? undefined : promptOf({ prompts, offer }),
-        // The address bar shows the zoom, to reset it, when it is not the
-        // default or the site has its own (which can match a later default).
-        // A PDF's viewer shows its own zoom instead.
-        zoom: started && !error && !isPdf && !signInPage({ signIns }) && (!zoom.same(factor, profile.settings.defaultZoom) || ownZoom(asleep ? url : page.isDestroyed() ? '' : page.getURL()))
-          ? zoom.percent(factor)
-          : '',
-        find: find && { text: find.text, active: find.active, matches: find.matches },
-        // The ad blocking button: what blocking does on the page, and its
-        // site's name, or null to hide the button.
-        ads: started && !error && !signInPage({ signIns }) && adsOf(tabs[index], url)
-          ? { state: adsOf(tabs[index], url), site: permissions.label(permissions.originOf(url)) }
-          : null,
-        error: error && !signInPage({ signIns }) && {
-          ...errors.describe(error, url),
-          action: error.kind === 'crash' ? 'Reload' : 'Try again',
-        },
-      })),
+      tabs: tabs.map((tab) => tab.forToolbar()),
     })
     for (const each of openWindows) each.shareTabsChanged()
     // A private window is no part of the saved session.
@@ -1615,26 +1556,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   function reveal() {
     const pair = paneTabs()
     // A sleeping tab coming on show wakes first.
-    for (const tab of shownTabs()) wake(tab)
-    for (const tab of tabs) tab.view.setVisible((pair ? pair.includes(tab) : tab.id === activeId) && tab.started && !tab.error && !signInPage(tab))
-  }
-
-  // Takes a full screen page out of it, bringing the toolbar back right
-  // away, as the page may be slow to answer. Electron then restores the
-  // window if the page had changed it; it needs the page to leave first.
-  // Until the page has left, asking again tries again.
-  function leaveFullScreen(tab) {
-    if (!tab?.fullScreen) return
-    tab.fullScreen = 'leaving'
-    sync()
-    if (tab.page.isDestroyed()) return
-    // In a world of Lit's own, as a page can replace the method in its own.
-    // That would wait for a page still loading, so its own world is tried
-    // meanwhile, and did-stop-loading asks again if that didn't do.
-    const left = tab.page.isLoadingMainFrame()
-      ? tab.page.mainFrame.executeJavaScript(EXIT_FULL_SCREEN)
-      : tab.page.executeJavaScriptInIsolatedWorld(CHECK_WORLD, [{ code: EXIT_FULL_SCREEN }])
-    left.catch(() => {})
+    for (const tab of shownTabs()) tab.wake()
+    for (const tab of tabs) tab.view.setVisible((pair ? pair.includes(tab) : tab.id === activeId) && tab.started && !tab.error && !tab.signInPage())
   }
 
   // Tab `tab`'s page left full screen, or the tab is gone: the window leaves
@@ -1646,7 +1569,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   }
 
   function focusAddress() {
-    leaveFullScreen(active())
+    active()?.leaveFullScreen()
     win.webContents.focus()
     win.webContents.send('focus-address')
   }
@@ -1658,97 +1581,14 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   function show(tab, focus = true) {
     reveal()
     if (!focus || popupOpen) return
-    if (signInPage(tab)) {
+    if (tab.signInPage()) {
       win.webContents.focus()
-      win.webContents.send('focus-sign-in', signInPage(tab).id)
+      win.webContents.send('focus-sign-in', tab.signInPage().id)
     } else if (tab.error) {
       win.webContents.focus()
       win.webContents.send('focus-error')
     } else if (tab.started) tab.page.focus()
     else focusAddress()
-  }
-
-  // A page failed: the toolbar shows why in its place (`error` as in
-  // src/errors.js), until another page commits. Its find and requests go,
-  // and it has no visit to take back or title.
-  // Focus follows the page, but is never taken from the toolbar, where
-  // someone may be typing, nor does it bring a window behind to the front.
-  function fail(tab, error) {
-    if (win.isDestroyed() || !find(tab.id)) return
-    settle(tab)
-    tab.visit = null
-    tab.error = error
-    tab.find = null
-    tab.restoring = false
-    tab.startedByPage = false
-    tab.submitted = null
-    dropPrompts(tab)
-    hideLoginsOf(tab)
-    dropSignIns(tab)
-    if (tab.id === activeId) show(tab, win.isFocused() && !win.webContents.isFocused())
-    sync()
-  }
-
-  // Reload, for a page as it is or one that failed.
-  function reload(tab, ignoreCache = false) {
-    // A sleeping tab loads its page again by waking.
-    if (tab?.asleep) return wake(tab)
-    if (!tab?.started || tab.page.isDestroyed()) return
-    if (tab.error) retry(tab, ignoreCache)
-    else if (ignoreCache) tab.page.reloadIgnoringCache()
-    else tab.page.reload()
-  }
-
-  // Stops loading. A tab stopped before its first page came has nothing to
-  // show, so it goes back to the search box. A restored one keeps its address
-  // and back/forward list, for Reload to load, as in other browsers.
-  function stop(tab) {
-    if (!tab?.started || tab.page.isDestroyed()) return
-    // Before its first page, a restored tab stopped is not to try again (addTab).
-    tab.stopped = true
-    tab.page.stop()
-    if (tab.url || tab.error || tab.page.getURL()) return
-    tab.started = false
-    tab.pendingUrl = undefined
-    show(tab)
-    sync()
-  }
-
-  // Back (`delta` -1) or forward (1) one page, or in a new tab next to this
-  // one, with its back/forward list, as ⌘-clicked links open. Chromium may
-  // skip a page that added itself to the list; the new tab can't, as Electron
-  // doesn't say which those are.
-  function stepPage(tab, delta, newTab) {
-    if (!tab?.started || tab.page.isDestroyed()) return
-    const list = tab.page.navigationHistory
-    if (!newTab) return delta < 0 ? list.goBack() : list.goForward()
-    const history = { entries: list.getAllEntries(), index: list.getActiveIndex() + delta }
-    if (history.entries[history.index]) addTab({ history, index: tabs.indexOf(tab) + 1, background: !profile.settings.switchToNewTabs })
-  }
-
-  // The pages Back or Forward leads to, to pick one.
-  function showStepMenu(tab, delta, { x, y }) {
-    if (!tab?.started || tab.page.isDestroyed()) return
-    const list = tab.page.navigationHistory
-    const entries = list.getAllEntries()
-    popup(navigationMenu({ entries, index: list.getActiveIndex() }, delta), (_command, index) => {
-      // The list may have changed while the menu was open.
-      if (tab.page.isDestroyed() || list.getEntryAtIndex(index)?.url !== entries[index].url) return
-      list.goToIndex(index)
-      if (tab.id === activeId) show(tab)
-    }, { x, y })
-  }
-
-  // Loads the failed address again. Chromium reloads nothing when that would
-  // send a form again, so its address is opened without the form instead (past
-  // the cache, if asked, only for the page itself: Electron can't for the rest).
-  function retry(tab, ignoreCache = false) {
-    const url = tab.url || tab.page.getURL() || tab.pendingUrl
-    if (tab.page.getURL() === url) {
-      if (ignoreCache) tab.page.reloadIgnoringCache()
-      else tab.page.reload()
-    }
-    if (!tab.page.isLoading()) tab.page.loadURL(url, ignoreCache ? { extraHeaders: 'Cache-Control: no-cache\nPragma: no-cache' } : {}).catch(() => {})
   }
 
   function activate(id, focus = true) {
@@ -1764,390 +1604,28 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     tab.keepAwake = false
     activeId = id
     // A page stays full screen only while it is the one on show.
-    for (const other of tabs) if (other !== tab) leaveFullScreen(other)
+    for (const other of tabs) if (other !== tab) other.leaveFullScreen()
     show(tab, focus)
     sync()
   }
 
-  // `webContents` is passed when a page opens the tab itself, so the new
-  // page keeps its link back to the opener (sign-in popups need it).
-  // `history` ({ entries, index }) restores a back/forward list, of a closed
-  // tab or of the tab being duplicated; `url` is then loaded only if that
-  // fails. `referrer` ({ url, policy }) is sent with `url`, as a link opened
-  // from a page sends it.
+  // A new tab at `index`, made the active one unless it opens in the
+  // `background`; the rest is what it opens with (see open in src/tab.js).
   function addTab({ url, webContents, history, referrer, background = false, index = tabs.length } = {}) {
-    // `seen` is when the tab was last on show, for sleepIdle; `asleep`
-    // holds what a sleeping tab needs to wake (see sleep).
-    const tab = { id: nextTabId++, view: null, page: null, title: '', url: '', favicon: null, loading: false, started: Boolean(url || webContents || history), history: null, find: null, zoom: profile.settings.defaultZoom, pdf: false, prompts: [], signIns: [], submitted: null, offer: null, fullScreen: null, error: null, audible: false, seen: Date.now(), asleep: null }
+    const tab = new Tab(host, { started: Boolean(url || webContents || history) })
     tabs.splice(index, 0, tab)
-    const page = attach(tab, webContents)
-    if (history) restore(tab, history, url)
-    else if (url) page.loadURL(url, referrer ? { httpReferrer: referrer } : {}).catch(() => {})
-    // A popup can stay on the about:blank its opener writes into, without
-    // ever firing did-navigate, so it gets its zoom here.
-    if (webContents) setZoom(tab, zoomOf(page.getURL() || 'about:blank'))
+    tab.open({ url, webContents, history, referrer })
     if (background) sync()
     else activate(tab.id)
     return tab
   }
 
-  // Gives the tab a page of its own, in a view under the window's popups:
-  // when it opens, and again each time it wakes. Its events act on the
-  // tab while this page is the tab's.
-  function attach(tab, webContents) {
-    // A page a tab opened is already in its session.
-    // Private pages get no DevTools, which saves its state (breakpoints and
-    // the like) to the profile on disk, whatever the session. A page opened
-    // by another needs PAGE_PREFERENCES both here and in its opener's
-    // setWindowOpenHandler, or its frames miss them.
-    const view = new WebContentsView(webContents ? { webContents, webPreferences: PAGE_PREFERENCES } : { webPreferences: { ...PAGE_PREFERENCES, session: ses, devTools: !isPrivate } })
-    // `page` keeps the WebContents itself: once it is destroyed (a popup
-    // calling window.close(), or the tab going to sleep), Electron clears
-    // `view.webContents`.
-    const page = view.webContents
-    tab.view = view
-    tab.page = page
-    // A page opened by another ignores the devTools preference.
-    if (isPrivate) page.on('devtools-opened', () => page.closeDevTools())
-    // Lit sets each page's zoom itself (setZoom). Chromium's own sharing,
-    // by URL, would also zoom Lit's toolbar when a tab shows its file.
-    page.setZoomMode('isolated')
-    view.setVisible(false)
-    win.contentView.addChildView(view)
-    // Re-adding a view moves it to the top, so popups stay over new tabs.
-    for (const overlay of Object.values(popups)) win.contentView.addChildView(overlay)
-    layout()
-
-    page.on('did-start-loading', () => { tab.loading = true; tab.started = true; refresh(tab) })
-    page.on('did-stop-loading', () => { tab.loading = false; tab.leaving = false; settle(tab); dropSignIns(tab, true); sync(); checkResponse(tab); checkLogin(tab) })
-    // The address being opened, before it commits: a tab duplicated or
-    // closed before its first page commits gets it.
-    // Whether the page started it (a link, a script) or Lit did (the
-    // address bar, Back, a reload), for `committed`.
-    page.on('did-start-navigation', ({ url, isMainFrame, isSameDocument, initiator }) => {
-      if (!isMainFrame) return
-      tab.pendingUrl = url
-      // Leaving the page, or a load that asks, drops their sign-ins, and the
-      // page left asks no more (askSignIn); a load only stopped drops its own
-      // (did-stop-loading).
-      if (!isSameDocument) { tab.leaving = true; dropSignIns(tab) }
-      // For onAppRedirect. Read now: a frame can be gone by the time its
-      // navigation redirects. A new page cancels the one still on its way, so
-      // this is the latest's; a move within the page (#section) leaves it
-      // loading, so it changes nothing here.
-      if (!isSameDocument) tab.startedByFrame = Boolean(initiator?.parent)
-      tab.startedByPage = Boolean(initiator)
-      // The address bar, Back or a reload is not the sign-in going on.
-      if (!isSameDocument && !initiator) tab.submitted = tab.loginName = null
-    })
-    // Asked about in onAppRedirect, not here; a frame's is refused.
-    page.on('will-redirect', (event) => { if (permissions.opensApp(event.url)) event.preventDefault() })
-    // A click, key press, touch or scroll on the page since its last page
-    // committed, for `committed`: a page moving on with none is redirecting.
-    page.on('input-event', (_event, input) => {
-      if (['mouseDown', 'rawKeyDown', 'keyDown', 'touchStart', 'mouseWheel', 'gestureScrollBegin'].includes(input.type)) tab.touched = true
-      // In split view, clicking another page makes it the active one; the
-      // click gives it focus itself. The pages move for its prompts once the
-      // click is done (see heldTop).
-      if (['mouseDown', 'touchStart'].includes(input.type) && tab.id !== activeId && paneTabs()?.includes(tab)) {
-        heldTop = { tab, top: pageTop }
-        activate(tab.id, false)
-      }
-      if (['mouseUp', 'touchEnd', 'touchCancel'].includes(input.type) && heldTop?.tab === tab) releaseHeldTop()
-      // Back skips pages that added themselves with no click or key press on
-      // them, so one can be what makes it possible, with no other event.
-      // Chromium counts it a moment later.
-      const canGoBack = () => !page.isDestroyed() && page.navigationHistory.canGoBack()
-      if (['mouseDown', 'rawKeyDown', 'keyDown', 'touchEnd'].includes(input.type) && !canGoBack()) {
-        setTimeout(() => { if (canGoBack()) sync() }, 200)
-      }
-    })
-    // Each new page opens at its site's zoom. A new page has no title yet; a restored one keeps its entry's title,
-    // as Chromium does not announce a title it already had.
-    page.on('did-navigate', (_event, url, status) => {
-      const history = page.navigationHistory
-      tab.title = history.getEntryAtIndex(history.getActiveIndex())?.title || ''
-      tab.favicon = null
-      tab.pageId = nextPageId++
-      mediaPages.delete(page)
-      // A new page has nothing typed into it (page-edited).
-      tab.edited = false
-      tab.find = findState.reset(tab.find)
-      // A new page has not asked for anything yet; the old page's requests go.
-      dropPrompts(tab)
-      moveLogin(tab, status)
-      dropSignIns(tab)
-      tab.leaving = false
-      // Until checkPdf says otherwise.
-      tab.pdf = false
-      // Leaving the site ends its Stop on This Site Once.
-      if (tab.adsOnce && permissions.originOf(url) !== tab.adsOnce) tab.adsOnce = null
-      setZoom(tab, zoomOf(url))
-      // For checkResponse; a new object for each page.
-      tab.response = { status }
-      committed(tab, url, false)
-      if (tab.error) {
-        tab.error = null
-        if (tab.id === activeId) show(tab, false)
-      }
-      sync()
-    })
-    // A page that couldn't load, whose address and place in the back/forward
-    // list are now the tab's. This event is only for those: a page that
-    // breaks off halfway, or a load stopped or turned into a download, keeps
-    // what the tab shows.
-    page.on('did-fail-provisional-load', (_event, code, name, url, isMainFrame) => {
-      if (!isMainFrame || code === ERR_ABORTED) return
-      tab.url = url
-      tab.title = ''
-      tab.favicon = null
-      tab.response = null
-      fail(tab, { kind: 'load', name })
-    })
-    // Within a page that failed (#section), it is still the failed one. Back
-    // from a page that couldn't load or crashed is never one of these, even
-    // to the same page: Chromium loads that again.
-    page.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-      if (isMainFrame) committed(tab, url, true)
-      // A frame's moves are in the back/forward list too.
-      sync()
-    })
-    // A title goes to the tab's visit once it is recorded; until then the
-    // visit takes the tab's latest title when it is.
-    page.on('page-title-updated', (_event, title) => {
-      tab.title = title
-      if (tab.toRecord) tab.toRecord.title = title
-      else if (tab.visit && profile.settings.saveHistory) setVisited(profile, historyStore.retitle(profile.visited, tab.visit.url, title))
-      sync()
-    })
-    // A bookmark added by hand gets its icon the first time its page shows,
-    // and a shortcut without one the first time its site does.
-    // Not in a private window, so browsing there changes nothing saved.
-    page.on('page-favicon-updated', (_event, favicons) => {
-      tab.favicon = favicons[0] || null
-      if (!isPrivate) {
-        addIcon(profile, tab.url, tab.favicon, ses)
-        addTileIcon(profile, tab.url, tab.favicon, ses)
-      }
-      sync()
-    })
-    // A short silence (between songs) doesn't count as stopping, so the
-    // tab's speaker doesn't come and go.
-    page.on('audio-state-changed', ({ audible }) => {
-      clearTimeout(tab.silence)
-      if (audible) { tab.audible = true; sync() }
-      else tab.silence = setTimeout(() => { tab.audible = false; sync() }, SILENCE_AFTER)
-    })
-    page.on('did-stop-loading', () => { if (tab.fullScreen === 'leaving') leaveFullScreen(tab) })
-    // The page asked to be full screen (a video's button), or stopped;
-    // tab.fullScreen is 'on', 'leaving' (asked to stop), or null.
-    // Electron makes the window full screen with it; the toolbar hides.
-    // One granted it only after its tab was left gives it back, as does one
-    // with a question in the toolbar.
-    page.on('enter-html-full-screen', () => {
-      tab.fullScreen = 'on'
-      fullScreenState = fullScreen.pageEntered(fullScreenState, tab.id)
-      sync()
-      if (tab.id !== activeId || tab.prompts.length || tab.signIns.length) leaveFullScreen(tab)
-    })
-    page.on('leave-html-full-screen', () => {
-      tab.fullScreen = null
-      pageFullScreenDone(tab)
-      sync()
-    })
-    // Keys for the list under a login field, while it shows; any other goes
-    // to the page. Here, so the page never answers them itself.
-    page.on('before-input-event', (event, input) => {
-      if (input.type === 'keyDown' && !input.isComposing && tab.id === activeId && loginsKey(input.key)) event.preventDefault()
-    })
-    // Escape in the page closes its find field too, as in Safari and
-    // Firefox. The page still gets the key, and an input method's keeps it.
-    page.on('before-input-event', (_event, input) => {
-      if (input.type === 'keyDown' && input.key === 'Escape' && !input.isComposing && !loginsClosed && tab.find && tab.id === activeId) closeFind()
-    })
-    // A new page (or a reload) gets the open search run again once its
-    // document is ready, without waiting for slow images; did-stop-loading
-    // covers pages restored from the back-forward cache, which skip dom-ready.
-    const rerunFind = () => { if (tab.find?.text && tab.find.requestId === null) search(tab) }
-    page.on('dom-ready', rerunFind)
-    page.on('did-stop-loading', rerunFind)
-    // Whether the page is a PDF, which zooms in its viewer (src/pdf.js).
-    // Asked apart from the page's own scripts, so no page passes for one.
-    const checkPdf = async () => {
-      const { pageId } = tab
-      if (page.isDestroyed()) return
-      const isPdf = (await page.executeJavaScriptInIsolatedWorld(CHECK_WORLD, [{ code: pdf.IS_PDF }]).catch(() => false)) === true
-      if (tab.pageId !== pageId || tab.pdf === isPdf) return
-      tab.pdf = isPdf
-      sync()
-    }
-    page.on('dom-ready', checkPdf)
-    page.on('did-stop-loading', checkPdf)
-    page.on('found-in-page', (_event, result) => {
-      const next = findState.result(tab.find, result)
-      if (next === tab.find) return
-      tab.find = next
-      sync()
-      // A step asked for while the search was starting goes now.
-      if (next.matches !== null && next.queued !== null) {
-        tab.find = { ...next, queued: null }
-        if (tab.id === activeId) findAgain(next.queued)
-      }
-    })
-    // A page's process can also end in good order, which is no crash, nor is
-    // the end of one that only holds a failed page's empty document.
-    page.on('render-process-gone', (_event, { reason, exitCode }) => {
-      if (reason !== 'clean-exit' && !tab.error) fail(tab, { kind: 'crash', reason, exitCode })
-    })
-    // Every tab leaves through here: after closeTab's request, or when a
-    // page closes itself (window.close() on a popup it opened). A page
-    // closed to sleep leaves its tab asleep instead.
-    page.on('destroyed', () => {
-      if (tab.page !== page) return
-      if (tab.sleeping && !tab.closedByUser) fellAsleep(tab)
-      else removeTab(tab)
-    })
-    // Electron cancels an unload a page objects to without asking; ask the
-    // way other browsers do, both for closing the tab and for leaving the page.
-    // A page going to sleep is not asked: it stays awake, until it is next
-    // on show, as it may hold something typed that would be lost.
-    page.on('will-prevent-unload', (event) => {
-      if (tab.sleeping && !tab.closedByUser) {
-        tab.sleeping = null
-        tab.keepAwake = true
-        return
-      }
-      const choice = dialog.showMessageBoxSync(win, {
-        type: 'question',
-        buttons: ['Leave', 'Stay'],
-        defaultId: 0,
-        cancelId: 1,
-        message: 'Leave this page?',
-        detail: 'Changes you made may not be saved.',
-      })
-      if (choice === 0) event.preventDefault()
-      // Staying cancels a close in progress, so a later close the page
-      // makes itself is not taken for one made here.
-      else {
-        // A quit waits for every page, so staying cancels it too.
-        quitting = false
-        delete tab.closedByUser
-        delete tab.closeFocus
-        delete tab.closeSnapshot
-      }
-    })
-
-    // Links and window.open become tabs right after the opener: Cmd-click
-    // opens in the background (unless Settings says to switch to it),
-    // everything else comes to the front.
-    // The new tab outlives its opener, so closing the page a link came from
-    // keeps the link's tab.
-    // A link to another app loads nothing in its tab, and its prompt is on
-    // this one, so that tab stays behind and closes once the app was asked for.
-    page.setWindowOpenHandler(({ url, disposition }) => ({
-      action: 'allow',
-      outlivesOpener: true,
-      overrideBrowserWindowOptions: { webPreferences: PAGE_PREFERENCES },
-      createWindow: (options) => {
-        const toApp = permissions.opensApp(url)
-        const opened = addTab({
-          webContents: options.webContents,
-          background: toApp || (disposition === 'background-tab' && !profile.settings.switchToNewTabs),
-          index: tabs.indexOf(tab) + 1,
-        }).page
-        if (toApp) opened.once('did-stop-loading', () => { if (!opened.getURL()) opened.close() })
-        return opened
-      },
-    }))
-
-    // A right-click's menu takes the release of the click (see heldTop).
-    page.on('context-menu', (_event, params) => { releaseHeldTop(); showPageMenu(page, params) })
-    return page
-  }
-
-  // Loads a back/forward list ({ entries, index }) into the tab's page: a
-  // closed tab reopened, a tab restored or duplicated, or one waking.
-  // `url` loads if that fails.
-  function restore(tab, history, url) {
-    const { page } = tab
-    // Shows the page's address and title until it loads.
-    const current = history.entries[history.index] || {}
-    tab.url = current.url || ''
-    tab.title = current.title || ''
-    tab.history = history
-    // Reopening a page is not a new visit to it, as in other browsers.
-    tab.restoring = true
-    // If restoring fails, the page it was on still loads.
-    const retry = url || current.url
-    // When neither commits, the next page is a visit again.
-    const restored = () => { tab.restoring = false }
-    page.navigationHistory.restore(history).catch(() => {
-      // Restored, though its page couldn't load; the error page says so.
-      if (tab.error || tab.page !== page) return
-      if (retry && !tab.stopped && !page.isDestroyed()) page.loadURL(retry).catch(restored)
-      else restored()
-    })
-  }
-
-  // Sleeping tabs. A tab out of sight for a while (the Sleep tabs setting)
-  // closes its page, which frees its memory, and keeps what the tab strip
-  // shows (title, icon, address) and its back/forward list, with each
-  // page's scroll position and form values, to load again once shown. The
-  // page is closed the way closing the tab does, so one that would ask
-  // before leaving stays awake instead (will-prevent-unload).
-  // tab.sleeping is set while its page closes, tab.asleep once it has.
-  function sleep(tab) {
-    const history = liveHistory(tab)
-    if (!history) return
-    tab.sleeping = { history, muted: tab.page.isAudioMuted() }
-    tab.page.close({ waitForBeforeUnload: true })
-  }
-
-  // The page closed; the tab keeps no view until it wakes. Shown meanwhile
-  // (or beside the active tab in split view), it wakes right away.
-  function fellAsleep(tab) {
-    if (win.isDestroyed() || !find(tab.id)) return
-    win.contentView.removeChildView(tab.view)
-    tab.asleep = tab.sleeping
-    tab.sleeping = null
-    tab.loading = false
-    clearTimeout(tab.silence)
-    tab.audible = false
-    tab.leaving = false
-    if (tab.id === activeId) show(tab)
-    else if (shownTabs().includes(tab)) reveal()
-    sync()
-  }
-
-  // A new page for the tab, on the page it was on, as when it is reopened:
-  // not a new visit. Muting belongs to the tab, so it stays. One woken
-  // out of sight (Reload in its menu) counts as just seen, so it isn't put
-  // back to sleep as soon as it loads.
-  function wake(tab) {
-    if (!tab.asleep) return
-    const { history, muted } = tab.asleep
-    tab.asleep = null
-    tab.stopped = false
-    tab.seen = Date.now()
-    attach(tab)
-    tab.page.setAudioMuted(muted)
-    restore(tab, history)
-  }
-
-  // Puts to sleep the tabs out of sight for `minutes` (see sleepy in
-  // src/tabs.js), from a timer in main.
+  // Puts to sleep the tabs out of sight long enough (see maySleep in
+  // src/tab.js), from a timer in main.
   function sleepIdle(now, minutes) {
     const shown = shownTabs()
     for (const tab of shown) tab.seen = now
-    for (const tab of tabs) {
-      if (tab.sleeping || tab.page.isDestroyed()) continue
-      const site = permissions.originOf(tab.url)
-      const inUse = tab.page.isBeingCaptured() || tab.page.isCurrentlyAudible() || tab.page.isDevToolsOpened() || mediaPages.has(tab.page) ||
-        (Boolean(site) && permissions.status(permissionStore.sites, site, ['notifications']) === 'allow')
-      const asking = tab.prompts.length > 0 || tab.signIns.length > 0 || Boolean(tab.offer) || share?.tab === tab
-      // The page's own address: a popup can be on one that never committed.
-      if (sleepy({ ...tab, shown: shown.includes(tab), url: tab.started && tab.url && urlOf(tab), asking, inUse }, now, minutes)) sleep(tab)
-    }
+    for (const tab of tabs) if (tab.maySleep(now, minutes, shown.includes(tab))) tab.sleep()
   }
 
   // A new tab from ⌘T or the + button, placed and filled as Settings says.
@@ -2157,88 +1635,6 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       url,
       index: profile.settings.newTabPosition === 'next' && current ? tabs.indexOf(current) + 1 : tabs.length,
     })
-  }
-
-  // Copies the tab's back/forward list onto it, as it is now, for Reopen
-  // Closed Tab. Read when the tab or its window closes, so scroll positions
-  // and form values are fresh; a reopened tab starts with the list it was
-  // restored from. A page still loading is not part of it: a tab reopens
-  // as it was when closed.
-  // Until its first page commits (tab.url is set), Chromium's list holds
-  // only its initial blank entry, so it is not read; the address being
-  // loaded stands in, if any.
-  function saveHistory(tab) {
-    // While Save history is off, or in a private window, nothing is kept to reopen.
-    if (!profile.settings.saveHistory || isPrivate) return (tab.history = null)
-    tab.history = liveHistory(tab) || tab.history
-    return tab.history || pendingHistory(tab)
-  }
-
-  // The page's back/forward list as Chromium has it now, once its first
-  // page has committed; a sleeping tab's, as it was when it fell asleep.
-  function liveHistory(tab) {
-    if (tab.asleep) return tab.asleep.history
-    if (tab.page.isDestroyed() || !tab.url) return null
-    const entries = tab.page.navigationHistory.getAllEntries()
-    return entries.length ? { entries, index: tab.page.navigationHistory.getActiveIndex() } : null
-  }
-
-  // Before its first page commits, the address being opened stands in.
-  const pendingHistory = (tab) => (!tab.url && tab.pendingUrl ? { entries: [{ url: tab.pendingUrl, title: '' }], index: 0 } : null)
-
-  // A tab's back/forward list for the next launch. Unlike saveHistory it is
-  // kept while Save history is off, but then only as the page the tab is on.
-  function sessionHistory(tab) {
-    if (!tab.started) return null
-    const history = liveHistory(tab) || tab.history || pendingHistory(tab)
-    if (!history || profile.settings.saveHistory) return history
-    // Without its page state, which holds form values and scroll position.
-    const current = history.entries[history.index]
-    return current ? { entries: [{ url: current.url, title: current.title }], index: 0 } : null
-  }
-
-  // History follows the back/forward list, and records a page only once it
-  // has settled (see afterCommit in src/history.js, for the rules). A
-  // restored page (a reopened or restored tab, a duplicate) is not a new
-  // visit.
-  // tab.visit is the visit this tab's page recorded; tab.toRecord is the
-  // page ({ url, title }) still waiting to be.
-  function committed(tab, url, sameDocument) {
-    const list = tab.page.navigationHistory
-    const position = { length: list.length(), index: list.getActiveIndex(), next: list.getEntryAtIndex(list.getActiveIndex() + 1)?.url }
-    const before = tab.position
-    const left = tab.url
-    // A same-document move that adds or replaces an entry is always the
-    // page's own (Electron names no initiator for pushState).
-    const unprompted = (tab.startedByPage || sameDocument) && !tab.touched
-    tab.position = position
-    tab.url = url
-    tab.startedByPage = false
-    if (tab.restoring) {
-      tab.restoring = false
-      tab.touched = false
-      tab.toRecord = null
-      tab.visit = null
-      return
-    }
-    const move = historyStore.afterCommit({ before, after: position, url, left, sameDocument, unprompted, visit: tab.visit, now: Date.now() })
-    if (!move) return
-    tab.touched = false
-    if (move.takeBack) {
-      takeBack(profile, tab.visit)
-      tab.visit = null
-    }
-    // A page left while loading, other than by its own doing, still counts.
-    if (!move.redirected) settle(tab)
-    tab.toRecord = { url, title: tab.title }
-    if (!tab.page.isLoading()) settle(tab)
-  }
-
-  // A private window records nothing.
-  function settle(tab) {
-    if (!tab.toRecord) return
-    tab.visit = isPrivate ? null : recordVisit(profile, tab.toRecord.url, tab.toRecord.title)
-    tab.toRecord = null
   }
 
   // What Reopen Closed Tab needs to bring this window back. Full screen only
@@ -2251,39 +1647,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     }
   }
 
-  // A site can answer with an HTTP error and an empty page, which would show
-  // as a blank one. The page is asked once it has loaded: what Chromium makes
-  // of no bytes (HTML, plain text, JSON and the like) has nothing in it to
-  // see, and anything else from the site is left alone. The site answered,
-  // so History has it like its other error pages.
-  async function checkResponse(tab) {
-    const { response } = tab
-    if (!(response?.status >= 400) || tab.error || tab.page.isDestroyed()) return
-    const empty = await tab.page.executeJavaScriptInIsolatedWorld(CHECK_WORLD, [{
-      code: `document.documentElement?.outerHTML === '<html><head></head><body></body></html>'`,
-    }]).catch(() => false)
-    // Another page may have come meanwhile.
-    if (empty === true && tab.response === response && !tab.error) fail(tab, { kind: 'http', status: response.status })
-  }
-
-  // A tab's first load turns it from the search box into its page.
-  function refresh(tab) {
-    if (tab.id === activeId && !tab.error && !signInPage(tab) && !tab.view.getVisible()) show(tab)
-    sync()
-  }
-
-  // Asks the page to close, so its beforeunload can still keep it open;
-  // removeTab runs once it is gone. Only tabs closed through here can be
-  // reopened.
+  // Only tabs closed through here can be reopened (see close in src/tab.js).
   function closeTab(id, focus = true) {
-    const tab = find(id)
-    if (!tab) return
-    tab.closeFocus = focus
-    tab.closedByUser = true
-    // Read now, while the page is still there to read.
-    tab.closeSnapshot = saveHistory(tab)
-    if (tab.page.isDestroyed()) removeTab(tab)
-    else tab.page.close({ waitForBeforeUnload: true })
+    find(id)?.close(focus)
   }
 
   // The same tabs, in the order of their ids.
@@ -2294,8 +1660,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
 
   function removeTab(tab) {
     if (!find(tab.id)) return
-    dropPrompts(tab)
-    dropSignIns(tab)
+    tab.dropPrompts()
+    tab.dropSignIns()
     // It leaves its split view, which ends once one tab is left, and a tab
     // beside it takes its place.
     const partner = inSplit(tab.id) ? afterClose(splitIds(split), activeId, tab.id) : null
@@ -2303,9 +1669,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     const nextId = partner !== null && activeId === tab.id ? partner : afterClose(ids(), activeId, tab.id)
     const focus = tab.closeFocus ?? true
     const index = tabs.indexOf(tab)
-    const history = tab.started ? saveHistory(tab) || tab.closeSnapshot || null : null
+    const history = tab.started ? tab.saveHistory() || tab.closeSnapshot || null : null
     // A page closed before it finished loading was still seen.
-    if (tab.closedByUser) settle(tab)
+    if (tab.closedByUser) tab.settle()
     tabs.splice(index, 1)
     if (win.isDestroyed()) return
     if (!tab.asleep) win.contentView.removeChildView(tab.view)
@@ -2321,173 +1687,29 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     else sync()
   }
 
-  // Zoom is per site, so changing it goes through changeZoom, which comes
-  // back here (applyZoom) for every tab on that site.
-  function setZoom(tab, factor) {
-    tab.zoom = factor
-    if (!tab.page.isDestroyed()) tab.page.setZoomFactor(factor)
-  }
-  // The page's own URL, not tab.url: a popup can stay on the about:blank its
-  // opener writes into, which never fires did-navigate.
-  // A sleeping tab's is the one it fell asleep on.
-  const urlOf = (tab) => (tab.asleep ? tab.url : tab.page.isDestroyed() ? '' : tab.page.getURL())
-  // A PDF zooms in its viewer, apart from its site's zoom (see src/pdf.js).
-  const zoomPdf = (tab, direction) => { if (!tab.page.isDestroyed()) pdf.viewerOf(tab.page)?.executeJavaScript(pdf.zoomScript(direction)).catch(() => {}) }
-  const zoomBy = (tab, direction) => { const url = urlOf(tab); if (tab.pdf) zoomPdf(tab, direction); else if (url) changeZoom(url, zoom.step(tab.zoom, direction)) }
-  const resetZoom = (tab) => { const url = urlOf(tab); if (tab.pdf) zoomPdf(tab, 0); else if (url) changeZoom(url, profile.settings.defaultZoom) }
-
-  // Permission prompts: a tab's requests wait in tab.prompts, one in the
-  // toolbar at a time (see src/prompts.js).
+  // Permission prompts, on the tab whose page asks (see askPermission in
+  // src/tab.js). Answers whether the page is one of this window's.
   function askPermission(contents, site, kinds, callback) {
-    const tab = tabs.find((each) => each.page === contents)
+    const tab = tabOf(contents)
     if (!tab) return false
-    const asked = promptQueue.ask(tab.prompts, { id: nextPromptId++, site, kinds }, callback)
-    for (const refused of asked.refused) refused(false)
-    // Refused outright: nothing new to show.
-    if (asked.prompts === tab.prompts) return true
-    tab.prompts = asked.prompts
-    // The question is in the toolbar.
-    leaveFullScreen(tab)
-    sync()
+    tab.askPermission(site, kinds, callback)
     return true
   }
-  // What a prompt asks about now: its kinds without a choice yet.
-  const asking = (prompt) => permissions.undecided(permissionStore.sites, prompt.site, prompt.kinds)
-  // What the toolbar shows for a tab: its oldest request, else its offer to
-  // save a password, or undefined.
-  const promptOf = (tab) => promptQueue.shown(tab, asking)
 
-  // Refuses the tab's waiting requests, without saving anything.
-  function dropPrompts(tab) {
-    if (share?.tab === tab) closePopup(!tab.page.isDestroyed())
-    if (!tab.prompts.length) return
-    for (const prompt of tab.prompts.splice(0)) for (const callback of prompt.callbacks) callback(false)
-    sync()
-  }
-
-  // Allow or Block saves the choice for the site, which answers this
-  // prompt and any other it settles; dismissing (null) refuses only this
-  // request, so the site can ask again. `kinds` is what the row showed; an
-  // answer to a row that has since changed is ignored.
+  // The toolbar answers only the active tab's prompt.
   function answerPrompt(tabId, promptId, kinds, choice) {
-    const tab = find(tabId)
-    if (tab?.offer && tabId === activeId && !tab.prompts.length && !tab.signIns.length && tab.offer.id === promptId) return answerOffer(tab, choice)
-    // Only the prompt on show: the active tab's first.
-    const prompt = tabId === activeId ? tab?.prompts[0] : null
-    if (prompt?.id !== promptId || !Array.isArray(kinds) || kinds.join() !== asking(prompt).join()) return
-    if (choice) {
-      const kinds = asking(prompt)
-      prompt.answered = true
-      if (permissionStore.choose(prompt.site, kinds, choice) || win.isDestroyed()) return
-      // The choice still holds; say it won't outlast this run.
-      dialog.showMessageBox(win, {
-        type: 'warning',
-        message: 'Couldn’t save site permissions',
-        detail: `${permissions.label(prompt.site)} ${choice === 'allow' ? 'can' : 'can’t'} ${permissions.describe(kinds)} until Lit quits, but it will be asked again after that.`,
-      }).catch(() => {})
-      return
-    }
-    tab.prompts.splice(tab.prompts.indexOf(prompt), 1)
-    for (const callback of prompt.callbacks) callback(false)
-    sync()
+    if (tabId === activeId) find(tabId)?.answerPrompt(promptId, kinds, choice)
   }
 
-  // Answers every waiting request the saved choices now decide (see
-  // promptQueue.settle). The rest are redrawn too, as what they ask about may
-  // have changed.
+  // The saved choices changed: each tab's requests they now decide are
+  // answered, and the rest redrawn.
   function settlePrompts() {
-    for (const tab of tabs) {
-      const settled = promptQueue.settle(tab.prompts, (prompt) => permissions.status(permissionStore.sites, prompt.site, prompt.kinds))
-      tab.prompts = settled.prompts
-      for (const [callbacks, allowed] of settled.answers) for (const callback of callbacks) callback(allowed)
-    }
+    for (const tab of tabs) tab.settlePrompts()
     sync()
   }
 
-  // Saving a password someone signed in with. src/page.js says what was
-  // submitted, kept on the tab (tab.submitted) until the sign-in looks to have
-  // worked: the next page, once loaded, has no password field, or the page
-  // that stayed lost its own. Then tab.offer asks, until it is answered or a
-  // later page comes. The password never leaves main.
-  const LOGIN_TIME = 60000
+  // Whether sign-ins in the window are offered to be saved (see src/tab.js).
   const savesPasswords = () => profile.settings.savePasswords && !isPrivate
-  function loginSubmitted(tab, site, { username, password, old }) {
-    const { loginName } = tab
-    // A click and the submit it makes both say so, the name only once.
-    const before = tab.submitted
-    const known = before?.site === site && before.password === password && !before.moved ? before.username : loginName?.site === site && Date.now() - loginName.at < LOGIN_TIME * 5 ? loginName.username : ''
-    tab.loginName = null
-    tab.submitted = savesPasswords() ? { site, username: username || known, password, old, at: Date.now(), moved: false } : null
-  }
-  // A new page came, or an error page, after which nothing is saved.
-  function moveLogin(tab, status) {
-    hideLoginsOf(tab)
-    if (tab.submitted) {
-      if (status >= 400 || Date.now() - tab.submitted.at > LOGIN_TIME) tab.submitted = null
-      else tab.submitted.moved = true
-    }
-    // The second step's page comes by itself; one the person went on to from
-    // there is no part of it.
-    if (tab.loginName?.moved && tab.touched) tab.loginName = null
-    else if (tab.loginName) tab.loginName.moved = true
-    // Signing in often passes through more pages by itself.
-    if (tab.offer && Date.now() - tab.offer.at > LOGIN_TIME) tab.offer = null
-  }
-  async function checkLogin(tab) {
-    const { submitted } = tab
-    if (!submitted?.moved || tab.page.isDestroyed()) return
-    const failed = await tab.page.executeJavaScriptInIsolatedWorld(CHECK_WORLD, [{
-      // Pages often draw their form after they load, maybe in a shadow tree,
-      // so it is looked for a while.
-      code: `(async () => {
-        const asks = (root) => [...root.querySelectorAll('*')].some((each) => (each.matches('input[type=password]') && each.checkVisibility()) || (each.shadowRoot && asks(each.shadowRoot)))
-        for (let i = 0; i < 8; i++) {
-          if (asks(document)) return true
-          await new Promise((resolve) => setTimeout(resolve, 250))
-        }
-        return asks(document)
-      })()`,
-    }]).catch(() => null)
-    // The page left before it could tell; the next one is checked.
-    if (failed === null) return
-    // Another page or sign-in may have come meanwhile.
-    if (tab.submitted !== submitted || tab.page.isDestroyed() || tab.page.isLoadingMainFrame()) return
-    if (failed) tab.submitted = null
-    else offerLogin(tab)
-  }
-  function offerLogin(tab) {
-    const { submitted } = tab
-    tab.submitted = null
-    if (!submitted || !find(tab.id) || !savesPasswords()) return
-    const offer = passwords.offerFor(profile.passwords, submitted, decrypt)
-    if (!offer) return
-    tab.offer = { id: nextPromptId++, site: submitted.site, action: offer.action, username: offer.username, login: offer.id, secret: offer.secret, submitted, at: Date.now() }
-    sync()
-  }
-  // 'allow' saves it, 'block' never asks for the site again, null is not now.
-  function answerOffer(tab, choice) {
-    const { offer } = tab
-    tab.offer = null
-    sync()
-    // Saved, changed or removed meanwhile (in another tab or Settings): what
-    // was asked no longer holds, so ask again if there is still reason to.
-    const now = passwords.offerFor(profile.passwords, offer.submitted, decrypt)
-    if (choice && (now?.action !== offer.action || now.id !== offer.login || now.secret !== offer.secret)) {
-      tab.submitted = offer.submitted
-      return offerLogin(tab)
-    }
-    let saved = true
-    if (choice === 'allow') {
-      const secret = encrypt(offer.submitted.password)
-      saved = secret !== null && setPasswords(profile, passwords.put(profile.passwords, { site: offer.site, username: offer.username, secret }))
-    } else if (choice === 'block' && offer.action === 'save') saved = setPasswords(profile, passwords.neverFor(profile.passwords, offer.site))
-    if (saved || win.isDestroyed()) return
-    dialog.showMessageBox(win, {
-      type: 'warning',
-      message: choice === 'allow' ? 'Couldn’t save the password' : 'Couldn’t save that choice',
-      detail: 'Nothing was changed.',
-    }).catch(() => {})
-  }
 
   // The site's saved logins, listed under the field someone is in (src/
   // logins.html), in a view of its own like the suggestions. The page keeps
@@ -2499,8 +1721,6 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   let loginsFading = null
   let loginsHide = null
   let loginsGeneration = 0
-  // Whether the Escape being handled closed the list, so it only does that.
-  let loginsClosed = false
 
   function showLogins(tab, frame, site, { request, x, top: fieldTop, y, width, needsPassword }) {
     const items = profile.settings.fillPasswords ? passwords.forSite(profile.passwords, site).map(({ id, username }) => ({ id, username })) : []
@@ -2565,12 +1785,11 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
 
   // Whether the list took the key.
   function loginsKey(key) {
-    loginsClosed = false
     if (!logins) return false
     const count = logins.items.length
     if (key === 'Escape') {
       hideLogins()
-      return (loginsClosed = true)
+      return true
     }
     if (key === 'ArrowDown' || key === 'ArrowUp') {
       logins.selected = key === 'ArrowDown' ? (logins.selected + 1) % count : logins.selected < 1 ? count - 1 : logins.selected - 1
@@ -2612,7 +1831,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // popup is open. Closing the picker, however that comes about, refuses it.
   let share = null
   function askShare(contents, site, { mediaTypes = [], isMainFrame, requestingUrl }, callback) {
-    const tab = tabs.find((each) => each.page === contents)
+    const tab = tabOf(contents)
     if (!tab) return false
     if (!profile.settings.screenSharing || share || popupOpen || tab.id !== activeId) {
       callback(false)
@@ -2700,46 +1919,15 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     grantShare(tab.page, site, callback, streams)
   }
 
-  // Sign-in prompts: a tab's wait in tab.signIns, one at a time (see
-  // src/prompts.js). Electron's callbacks are each called exactly once:
-  // with the username and password, or with none, which refuses it and leaves
-  // the server's own response.
-  // A page that asks is on its way to replace the one there, whose requests
-  // are refused as soon as it starts to load, so its prompt is the tab's only one. It gets the keyboard,
-  // but not from someone typing in the toolbar, nor in a window behind.
+  // Sign-in prompts, on the tab whose page asks (see askSignIn in
+  // src/tab.js), which main has checked is one of this window's.
   function askSignIn(contents, request, callback) {
-    const tab = tabs.find((each) => each.page === contents)
-    if (!request.main && tab.leaving) return callback()
-    tab.signIns = promptQueue.askSignIn(tab.signIns, { id: nextPromptId++, ...request }, callback)
-    // The question is in the toolbar.
-    leaveFullScreen(tab)
-    hideLoginsOf(tab)
-    if (request.main && tab.id === activeId) show(tab, win.isFocused() && !win.webContents.isFocused())
-    sync()
+    tabOf(contents).askSignIn(request, callback)
   }
 
-  // Refuses the tab's waiting sign-ins, or (`mainOnly`) only its page's. The
-  // page there is shown again; the toolbar hands back the focus.
-  function dropSignIns(tab, mainOnly = false) {
-    const dropped = tab.signIns.filter((prompt) => prompt.main || !mainOnly)
-    if (dropped.length) endSignIns(tab, dropped)
-  }
-
-  function endSignIns(tab, ended, ...credentials) {
-    tab.signIns = tab.signIns.filter((prompt) => !ended.includes(prompt))
-    for (const prompt of ended) for (const callback of prompt.callbacks) callback(...credentials)
-    if (tab.id === activeId && !tab.page.isDestroyed()) show(tab, false)
-    sync()
-  }
-
-  // Signs in, or (`credentials` null) cancels. Only the prompt on show: the
-  // active tab's first.
+  // The toolbar answers only the active tab's prompt.
   function answerSignIn(tabId, promptId, credentials) {
-    const tab = find(tabId)
-    const prompt = tabId === activeId ? signInOf(tab) : null
-    if (prompt?.id !== promptId) return
-    if (credentials) endSignIns(tab, [prompt], credentials.username, credentials.password)
-    else endSignIns(tab, [prompt])
+    if (tabId === activeId) find(tabId)?.answerSignIn(promptId, credentials)
   }
 
   function navigate(input) {
@@ -2749,67 +1937,6 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     tab.started = true
     show(tab)
     tab.page.loadURL(destination(input, profile.settings)).catch(() => {})
-  }
-
-  // Starts a new search for the tab's find text; results come back through
-  // found-in-page. A new search starts from the page's selection, which
-  // closing Find keeps, so reopening carries on from the last match.
-  function search(tab, forward = true) {
-    if (tab.page.isDestroyed()) return
-    tab.find = { ...tab.find, requestId: tab.page.findInPage(tab.find.text, { forward, findNext: true }) }
-  }
-
-  // Find in page. ⌘F opens the active tab's find field in the toolbar (or
-  // selects its text again); a tab on the search box has nothing to search.
-  // Reopening brings back the tab's last search and runs it again, in
-  // `forward`'s direction (⇧⌘G on a closed field searches backward).
-  function openFind(forward = true) {
-    const tab = active()
-    if (!tab?.started || tab.error || tab.page.isDestroyed()) return
-    closePopup()
-    leaveFullScreen(tab)
-    if (!tab.find) {
-      tab.find = findState.open(null, tab.lastFindText)
-      if (tab.find.text) search(tab, forward)
-    }
-    sync()
-    win.webContents.focus()
-    win.webContents.send('focus-find')
-  }
-
-  // Searches as the field changes; empty text clears the highlights.
-  function findText(text) {
-    const tab = active()
-    if (!tab?.find || tab.page.isDestroyed()) return
-    tab.find = findState.setText(tab.find, text)
-    if (text) search(tab)
-    else tab.page.stopFindInPage('clearSelection')
-    sync()
-  }
-
-  // The next or previous match (Enter, ⇧Enter, ⌘G, ⇧⌘G). Without text yet,
-  // it opens the field instead. After a navigation it starts a new search.
-  function findAgain(forward) {
-    const tab = active()
-    if (!tab?.find?.text) return openFind(forward)
-    if (tab.page.isDestroyed()) return
-    if (tab.find.requestId === null) return search(tab, forward)
-    // Chromium drops a step sent before a new search's first answer, so
-    // it waits for that answer (see found-in-page).
-    if (tab.find.matches === null) { tab.find = { ...tab.find, queued: forward }; return }
-    tab.find = { ...tab.find, requestId: tab.page.findInPage(tab.find.text, { forward, findNext: false }) }
-  }
-
-  // Escape or the close button: the page keeps the selected match, and
-  // focus goes back to the page, like other browsers.
-  function closeFind() {
-    const tab = active()
-    if (!tab?.find) return
-    tab.lastFindText = tab.find.text
-    tab.find = null
-    if (!tab.page.isDestroyed()) tab.page.stopFindInPage('keepSelection')
-    sync()
-    show(tab)
   }
 
   // Pops up a right-click menu of items from src/menus.js, at `at` ({ x, y },
@@ -2843,7 +1970,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     popup(items, (command, arg) => {
       if (contents.isDestroyed()) return
       // New tabs go right after the page's tab (or the active one).
-      const from = tabs.find((tab) => tab.page === contents) || active()
+      const from = tabOf(contents) || active()
       const index = from ? tabs.indexOf(from) + 1 : tabs.length
       switch (command) {
         // Like ⌘-click: in the background unless Settings says to switch.
@@ -2871,10 +1998,6 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       }
     })
   }
-
-  // What a tab's speaker shows: 'muted' (even while nothing plays),
-  // 'playing', or null.
-  const audioOf = ({ page, audible, asleep }) => ((asleep ? asleep.muted : !page.isDestroyed() && page.isAudioMuted()) ? 'muted' : audible ? 'playing' : null)
 
   // Split View: the active tab beside a new one, or, in split view, its
   // tabs one at a time again.
@@ -3041,33 +2164,15 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     layout()
   }
 
-  // Muting belongs to the tab: it lasts across pages, until it closes.
   function toggleMute(id) {
-    const tab = find(id)
-    if (tab?.asleep) {
-      tab.asleep.muted = !tab.asleep.muted
-      return sync()
-    }
-    if (!tab || tab.page.isDestroyed()) return
-    tab.page.setAudioMuted(!tab.page.isAudioMuted())
-    sync()
+    find(id)?.toggleMute()
   }
 
-  // A copy of the tab right after it, with its back/forward history. A
-  // tab whose first page has not committed yet has no history, so its copy
-  // loads the address being opened, as does a copy whose history fails to
-  // restore. A tab on the search box copies as blank.
+  // A copy of the tab right after it, with its back/forward history (see
+  // copy in src/tab.js).
   function duplicateTab(id) {
     const tab = find(id)
-    if (!tab) return
-    const index = tabs.indexOf(tab) + 1
-    if (tab.asleep) return addTab({ history: tab.asleep.history, url: tab.url, index })
-    const destroyed = tab.page.isDestroyed()
-    const url = (!destroyed && tab.page.getURL()) || tab.url || tab.pendingUrl || undefined
-    const history = destroyed ? null : tab.page.navigationHistory
-    const entries = history ? history.getAllEntries() : []
-    if (entries.length) return addTab({ history: { entries, index: history.getActiveIndex() }, url, index })
-    addTab({ url, index })
+    if (tab) addTab({ ...tab.copy(), index: tabs.indexOf(tab) + 1 })
   }
 
   // The kept tab comes to the front first, so closing the others never
@@ -3095,14 +2200,14 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       .map((command) => [command, profile.settings[`shortcuts.${command}`]]))
     const count = inSplit(id) ? splitIds(split).length : 0
     const full = splitFull(split, activeId)
-    popup(tabMenu({ index: tabs.indexOf(tab), count: tabs.length, started: tab.started, muted: audioOf(tab) === 'muted', split: count, full, active: id === activeId, keys }), (command) => {
+    popup(tabMenu({ index: tabs.indexOf(tab), count: tabs.length, started: tab.started, muted: tab.audio() === 'muted', split: count, full, active: id === activeId, keys }), (command) => {
       if (!find(id)) return
       switch (command) {
         // Beside the active tab, or, for the active tab itself, a new one.
         case 'split': return openSplit(id === activeId ? null : id)
         case 'unsplit': return inSplit(id) && closeSplit()
         case 'leaveSplit': return removeFromSplit(id)
-        case 'reload': return reload(tab)
+        case 'reload': return tab.reload()
         case 'duplicate': return duplicateTab(id)
         case 'mute': return toggleMute(id)
         case 'close': return closeTab(id)
@@ -3112,24 +2217,12 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     })
   }
 
-  // What ad blocking does on the page at `url` in `tab`: null where it does
-  // nothing (it is off, or the page is no web site's), else 'block', 'site'
-  // (Stop on This Site: the site's ads kind saved as Allow, in the window's
-  // permission store) or 'once' (Stop on This Site Once: this tab, until it
-  // leaves the site). See adsMenu and src/adblock.js.
-  function adsOf(tab, url) {
-    const site = profile.settings.blockAds && /^https?:/i.test(url || '') ? permissions.originOf(url) : null
-    if (!site) return null
-    if (tab.adsOnce === site) return 'once'
-    return permissions.status(permissionStore.sites, site, ['ads']) === 'allow' ? 'site' : 'block'
-  }
-
   // The toolbar's ad blocking button, for the tab it showed. Each choice
   // reloads the page, for its ads to come or go; other tabs on the site
   // change at their next load.
   function showAdsMenu(id, at) {
     const tab = find(id)
-    const ads = tab && !tab.error && adsOf(tab, tab.url)
+    const ads = tab && !tab.error && tab.ads(tab.url)
     if (!ads) return
     const site = permissions.originOf(tab.url)
     popup(adsMenu({ ads, label: permissions.label(site) }), (command) => {
@@ -3139,8 +2232,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       tab.adsOnce = command === 'stopOnce' ? site : null
       // Unsaved, a choice still holds until Lit quits.
       if (command === 'stopSite') permissionStore.choose(site, ['ads'], 'allow')
-      if (command === 'resume' && adsOf(tab, tab.url) === 'site') permissionStore.choose(site, ['ads'], null)
-      reload(tab)
+      if (command === 'resume' && tab.ads(tab.url) === 'site') permissionStore.choose(site, ['ads'], null)
+      tab.reload()
       sync()
     }, at)
   }
@@ -3361,7 +2454,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // change its name or folder; a page already bookmarked just opens that.
   function bookmarkPage() {
     const tab = active()
-    const url = tab?.started && !signInPage(tab) ? bookmarkStore.address(tab.url) : null
+    const url = tab?.started && !tab.signInPage() ? bookmarkStore.address(tab.url) : null
     if (!url) return
     const existing = bookmarkStore.pages(profile.bookmarks).find((item) => item.url === url)
     if (existing) return editBookmark(existing.id)
@@ -3538,6 +2631,92 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // Every page the window has besides its toolbar, to wait for as they close.
   const pages = () => [...tabs.map((tab) => tab.page), ...Object.values(popups).map((view) => view.webContents), suggestionsView?.webContents, loginsView?.webContents, dropView?.webContents]
 
+  // What each tab gets of its window (see src/tab.js).
+  const host = {
+    profile,
+    isPrivate,
+    permissionStore,
+    mediaPages,
+    has: (tab) => !win.isDestroyed() && tabs.includes(tab),
+    isActive: (tab) => tab.id === activeId,
+    isShown: (tab) => shownTabs().includes(tab),
+    indexOf: (tab) => tabs.indexOf(tab),
+    addTab,
+    removeTab,
+    sync,
+    show,
+    reveal,
+    mayTakeFocus: () => win.isFocused() && !win.webContents.isFocused(),
+    focusToolbar(message) {
+      win.webContents.focus()
+      win.webContents.send(message)
+    },
+    newView: (webContents) => new WebContentsView(webContents
+      ? { webContents, webPreferences: PAGE_PREFERENCES }
+      : { webPreferences: { ...PAGE_PREFERENCES, session: ses, devTools: !isPrivate } }),
+    addView(view) {
+      view.setVisible(false)
+      win.contentView.addChildView(view)
+      // Re-adding a view moves it to the top, so popups stay over new tabs.
+      for (const overlay of Object.values(popups)) win.contentView.addChildView(overlay)
+      layout()
+    },
+    removeView: (view) => win.contentView.removeChildView(view),
+    // In split view, clicking another page makes it the active one; the
+    // click gives it focus itself. The pages move for its prompts once the
+    // click is done (see heldTop).
+    pagePressed(tab) {
+      if (tab.id === activeId || !paneTabs()?.includes(tab)) return
+      heldTop = { tab, top: pageTop }
+      activate(tab.id, false)
+    },
+    pageReleased(tab) {
+      if (heldTop?.tab === tab) releaseHeldTop()
+    },
+    // A right-click's menu takes the release of the click (see heldTop).
+    contextMenu(page, params) {
+      releaseHeldTop()
+      showPageMenu(page, params)
+    },
+    popup,
+    loginsKey,
+    hideLoginsOf,
+    pageEnteredFullScreen(tab) {
+      fullScreenState = fullScreen.pageEntered(fullScreenState, tab.id)
+    },
+    pageLeftFullScreen: pageFullScreenDone,
+    closePopup,
+    asksToShare: (tab) => share?.tab === tab,
+    zoomOf,
+    ownZoom,
+    changeZoom,
+    recordVisit: (url, title) => recordVisit(profile, url, title),
+    takeBack: (visit) => takeBack(profile, visit),
+    retitle: (url, title) => setVisited(profile, historyStore.retitle(profile.visited, url, title)),
+    addIcons(url, favicon) {
+      addIcon(profile, url, favicon, ses)
+      addTileIcon(profile, url, favicon, ses)
+    },
+    savesPasswords,
+    encrypt,
+    decrypt,
+    setPasswords: (next) => setPasswords(profile, next),
+    warn(message, detail) {
+      if (!win.isDestroyed()) dialog.showMessageBox(win, { type: 'warning', message, detail }).catch(() => {})
+    },
+    confirmLeave: () => dialog.showMessageBoxSync(win, {
+      type: 'question',
+      buttons: ['Leave', 'Stay'],
+      defaultId: 0,
+      cancelId: 1,
+      message: 'Leave this page?',
+      detail: 'Changes you made may not be saved.',
+    }) === 0,
+    cancelQuit() {
+      quitting = false
+    },
+  }
+
   const controls = {
     win,
     key,
@@ -3562,7 +2741,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     },
     activate,
     // Every tab but the active one, for the command palette.
-    otherTabs: () => tabs.filter((tab) => tab.id !== activeId).map((tab) => ({ id: tab.id, title: tab.title, url: urlOf(tab) })),
+    otherTabs: () => tabs.filter((tab) => tab.id !== activeId).map((tab) => ({ id: tab.id, title: tab.title, url: tab.pageUrl() })),
     navigate,
     focusAddress,
     step: (delta) => activate(step(ids(), activeId, delta)),
@@ -3571,22 +2750,22 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     page: () => (active()?.started && !active().page.isDestroyed() ? active().page : null),
     // Whether it failed, so there is nothing of it to print.
     failed: () => Boolean(active()?.error),
-    reload: (ignoreCache) => reload(active(), ignoreCache),
-    stop: () => stop(active()),
-    stepPage: (delta, newTab) => stepPage(active(), delta, newTab),
-    showStepMenu: (delta, at) => showStepMenu(active(), delta, at),
+    reload: (ignoreCache) => active()?.reload(ignoreCache),
+    stop: () => active()?.stop(),
+    stepPage: (delta, newTab) => active()?.stepPage(delta, newTab),
+    showStepMenu: (delta, at) => active()?.showStepMenu(delta, at),
     // The page came back while its error page or sign-in prompt had focus,
     // or asks to sign in again already.
     focusPage: () => { const tab = active(); if (tab?.started && !tab.error && !popupOpen && !tab.page.isDestroyed()) show(tab) },
     // Zoom acts on the active tab's page, once it has an address.
     // No zoom while an error shows in its place.
-    zoomBy: (direction) => { const tab = active(); if (tab?.started && !tab.error) zoomBy(tab, direction) },
-    resetZoom: () => { const tab = active(); if (tab?.started && !tab.error) resetZoom(tab) },
+    zoomBy: (direction) => { const tab = active(); if (tab?.started && !tab.error) tab.zoomBy(direction) },
+    resetZoom: () => { const tab = active(); if (tab?.started && !tab.error) tab.zoomBy(0) },
     // Every tab's zoom again, or only those on `site`.
     applyZoom(site) {
       for (const tab of tabs) {
-        const url = urlOf(tab)
-        if (url && (!site || zoom.siteOf(url) === site)) setZoom(tab, zoomOf(url))
+        const url = tab.pageUrl()
+        if (url && (!site || zoom.siteOf(url) === site)) tab.setZoom(zoomOf(url))
       }
       sync()
     },
@@ -3597,15 +2776,12 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     // A message from src/page.js in the tab whose top frame sent it, now on
     // `site`.
     pageMessage(contents, frame, site, message, value) {
-      const tab = tabs.find((each) => each.page === contents)
+      const tab = tabOf(contents)
       if (!tab) return
-      // Kept for the second step of a sign-in (loginSubmitted).
-      if (message === 'name') tab.loginName = !savesPasswords() ? null : { site, username: value.username, at: Date.now() }
-      else if (message === 'abandoned') tab.submitted = tab.loginName = null
-      else if (message === 'submitted') loginSubmitted(tab, site, value)
-      else if (message === 'done') { if (tab.submitted?.site === site && !tab.submitted.moved) offerLogin(tab) }
-      else if (message === 'field') showLogins(tab, frame, site, value)
-      else if (logins?.tab === tab) hideLogins(true)
+      // A login field came into focus, or left it: the list of logins under it.
+      if (message === 'field') showLogins(tab, frame, site, value)
+      else if (message === 'left') { if (logins?.tab === tab) hideLogins(true) }
+      else tab.loginMessage(message, site, value)
     },
     focusActive: () => { const tab = active(); if (tab) show(tab) },
     askShare,
@@ -3617,20 +2793,21 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     shareableTabs: () => tabs.filter((tab) => tab.started && !tab.error && tab.url && !tab.page.isDestroyed()),
     // A page in the tab, or a frame in it, was edited by hand.
     pageEdited(contents) {
-      const tab = tabs.find((each) => each.page === contents)
+      const tab = tabOf(contents)
       if (tab) tab.edited = true
     },
     askSignIn,
     answerSignIn,
-    hasTab: (contents) => tabs.some((tab) => tab.page === contents),
+    hasTab: (contents) => Boolean(tabOf(contents)),
     // Whether a frame started the page's current navigation.
-    startedByFrame: (contents) => Boolean(tabs.find((tab) => tab.page === contents)?.startedByFrame),
+    startedByFrame: (contents) => Boolean(tabOf(contents)?.startedByFrame),
     answerPrompt,
     settlePrompts,
-    openFind,
-    findText,
-    findAgain,
-    closeFind,
+    // Find in page, in the active tab.
+    openFind: (forward) => active()?.openFind(forward),
+    findText: (text) => active()?.findText(text),
+    findAgain: (forward) => active()?.findAgain(forward),
+    closeFind: () => active()?.closeFind(),
     openPopup,
     closePopup,
     popupOpen: () => popupOpen,
@@ -3641,8 +2818,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     // Whether ad blocking leaves the page in `contents` alone, if it is one
     // of this window's tabs: at `url`, the page it shows or is opening.
     sparesAds(contents, url) {
-      const tab = tabs.find((each) => each.page === contents)
-      const ads = tab && adsOf(tab, url)
+      const ads = tabOf(contents)?.ads(url)
       return ads === 'site' || ads === 'once'
     },
     openFromHistory,
@@ -3701,7 +2877,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     },
     settingsChanged() {
       if (!profile.settings.savePasswords) {
-        for (const tab of tabs) { tab.submitted = tab.loginName = tab.offer = null }
+        for (const tab of tabs) tab.forgetLogin()
       }
       if (!profile.settings.fillPasswords) hideLogins()
       sendShortcuts()
@@ -3718,25 +2894,17 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     // History removed `url` (or everything, without one): tabs drop their
     // visits to it, and their pages still loading are not recorded.
     forgetVisits(url) {
-      for (const tab of tabs) {
-        if (!url || tab.visit?.url === url) tab.visit = null
-        if (!url || tab.toRecord?.url === url) tab.toRecord = null
-      }
+      for (const tab of tabs) tab.forgetVisits(url)
     },
     // Save history was turned off: drop what each tab kept to reopen.
     forgetTabHistories() {
-      for (const tab of tabs) {
-        tab.history = null
-        tab.visit = null
-        tab.toRecord = null
-        delete tab.closeSnapshot
-      }
+      for (const tab of tabs) tab.forgetHistory()
     },
     // Records the pages still loading, as Lit quits.
-    settleAll: () => { for (const tab of tabs) settle(tab) },
+    settleAll: () => { for (const tab of tabs) tab.settle() },
     sleepIdle,
     // What reopening this window at the next launch needs (see src/session.js).
-    snapshot: () => (tabs.length && !isPrivate ? closedWindow(tabs.map(sessionHistory), Math.max(tabs.indexOf(active()), 0)) : null),
+    snapshot: () => (tabs.length && !isPrivate ? closedWindow(tabs.map((tab) => tab.sessionHistory()), Math.max(tabs.indexOf(active()), 0)) : null),
     historyChanged() {
       if (popupOpen === 'history') popups.history.webContents.send('history-changed', historyState(profile))
     },
@@ -3760,7 +2928,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     const { state, reenter } = fullScreen.windowLeft(fullScreenState, find(fullScreenState.page)?.fullScreen === 'on')
     fullScreenState = state
     if (reenter) win.setFullScreen(true)
-    else leaveFullScreen(active())
+    else active()?.leaveFullScreen()
     // Electron tells a page that left that it has only as its view changes
     // size, and not while the window is still changing; so change it now.
     const view = active()?.view
@@ -3783,7 +2951,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   let closingWindow = null
   win.on('close', () => {
     if (isPrivate) return
-    const histories = tabs.map((tab) => (tab.started ? saveHistory(tab) : null))
+    const histories = tabs.map((tab) => (tab.started ? tab.saveHistory() : null))
     closingWindow = histories.length ? closedWindow(histories, Math.max(tabs.indexOf(active()), 0)) : null
   })
   // The toolbar asks for the tabs once it has loaded (and again if reloaded).
@@ -3796,12 +2964,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (closingWindow) rememberClosed(profile, closingWindow)
     // Its own pages too, read before they close.
     const open = pages()
-    for (const tab of tabs.splice(0)) {
-      for (const prompt of tab.prompts) for (const callback of prompt.callbacks) callback(false)
-      for (const prompt of tab.signIns.splice(0)) for (const callback of prompt.callbacks) callback()
-      settle(tab)
-      if (!tab.page.isDestroyed()) tab.page.close()
-    }
+    for (const tab of tabs.splice(0)) tab.closeWithWindow()
     for (const view of Object.values(popups)) view.webContents.close()
     clearTimeout(suggestionsHide)
     suggestionsView?.webContents.close()
@@ -3981,7 +3144,7 @@ function buildMenu() {
           ? [hidden('Zoom In', 'CmdOrCtrl+Plus', inFocused((c) => c.zoomBy(1)))]
           : []),
         { type: 'separator' },
-        // Private windows have none (see addTab).
+        // Private windows have none (see newView in createWindow).
         { label: 'Developer Tools', accelerator: key('devTools'), click: inFocused((c) => { const page = c.page(); if (page && !c.isPrivate) page.toggleDevTools() }) },
         { role: 'togglefullscreen' },
       ],
