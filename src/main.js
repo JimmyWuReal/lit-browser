@@ -610,6 +610,11 @@ function setUpExtensions(profile) {
       }
       return -1
     },
+    urlOf: (tabId) => webContents.fromId(tabId)?.getURL(),
+    closeTab(tabId) {
+      const page = webContents.fromId(tabId)
+      if (page) for (const controls of windowsOf(profile)) controls.closePage(page)
+    },
     // The profile's window used last, for chrome.tabs.query's currentWindow.
     currentWindowId: () => windowsOf(profile).filter((each) => !each.isPrivate).at(-1)?.win.id,
     isActive: (tabId) => {
@@ -721,6 +726,9 @@ function guardUpdates(profile) {
   }
   const load = extensions.loadExtension.bind(extensions)
   extensions.loadExtension = async (folder, options) => {
+    // An install or update finishing as its profile is deleted loads nothing;
+    // what it wrote goes with the profile's folder (see sweep in src/profiles.js).
+    if (profile.deleted) throw new Error('The profile was deleted.')
     const last = loaded.get(path.basename(path.dirname(folder)))
     const before = last && last.path !== folder && fs.existsSync(last.path) ? last : last ? null : await beside(folder)
     if (!before) return load(folder, options)

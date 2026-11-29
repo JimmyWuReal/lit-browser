@@ -542,6 +542,9 @@ test('an installed extension runs in pages, shows its button and menu item, open
   await popup.executeJavaScript(`chrome.tabs.create({ url: '${base}/page/FromExtension' })`)
   await waitForActive(win, loaded('FromExtension'), 'the extension\'s tab')
   assert.equal((await state(win)).tabs.length, before + 1)
+  // And close it again, through Lit.
+  await popup.executeJavaScript('chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => chrome.tabs.remove(tab.id))')
+  await waitFor(async () => (await state(win)).tabs.length === before, 'the extension\'s tab to close')
   // Settings lists it, and removes it once that is confirmed.
   await lit(win, 'openSettings')
   const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')

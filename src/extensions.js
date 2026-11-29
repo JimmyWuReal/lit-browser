@@ -208,10 +208,12 @@ function reachesCookie(granted, { domain = '', path, secure } = {}) {
 // library keeps one active tab across all windows. `currentWindowId()` is
 // the window chrome.tabs.query's currentWindow and lastFocusedWindow mean,
 // which the library ignores. A window's tabs are its tabs now, not the
-// library's copy from when it opened. `extensionOf(id)` is the loaded
-// extension. Throws if the library no longer
+// library's copy from when it opened. `urlOf(tabId)` is the address its page
+// is on now, and `closeTab(tabId)` closes it as Lit does (the page may ask
+// to stay; the library hears it went once it has). `extensionOf(id)` is the
+// loaded extension. Throws if the library no longer
 // has a handler it guards, so an update to it can't drop a check unseen.
-function guard(router, { extensionOf, indexOf, isActive = () => undefined, currentWindowId = () => undefined }) {
+function guard(router, { extensionOf, indexOf, isActive = () => undefined, currentWindowId = () => undefined, urlOf = () => undefined, closeTab = () => {} }) {
   const permissionsOf = router.handlers.get('permissions.getAll')?.callback
   const granted = (extension) => {
     const own = extension && permissionsOf?.({ extension })
@@ -280,11 +282,16 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
     const cookies = await run(details)
     return Array.isArray(cookies) ? cookies.filter((cookie) => reachesCookie(rights, cookie)) : cookies
   })
-  const getTab = handlerOf('tabs.get').callback
   const queryTabs = handlerOf('tabs.query').callback
   const byPlace = (a, b) => a.windowId - b.windowId || a.index - b.index
-  // CSS can read a page (by its selectors), so only on sites it reaches.
-  wrap('tabs.insertCSS', async (rights, run, [tabId, details], event) => (reaches(rights, (await getTab(event, tabId))?.url) ? run(tabId, details) : refuse('tabs.insertCSS')))
+  // CSS can read a page (by its selectors), so only on sites it reaches: the
+  // page as it is now, not as the library last heard, inserted right away.
+  wrap('tabs.insertCSS', (rights, run, [tabId, details]) => (reaches(rights, urlOf(tabId)) ? run(tabId, details) : refuse('tabs.insertCSS')))
+  // The library forgets a tab as it is asked to close, though its page may
+  // ask to stay; Lit closes it, and the library hears it went once it has.
+  wrap('tabs.remove', (rights, run, [ids]) => {
+    for (const id of [ids].flat()) if (Number.isInteger(id)) closeTab(id)
+  })
   for (const name of ['tabs.get', 'tabs.getCurrent', 'tabs.create', 'tabs.update']) {
     wrap(name, async (rights, run, args) => shownTab(rights, await run(...args)))
   }

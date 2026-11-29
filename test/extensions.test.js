@@ -102,6 +102,7 @@ function fakeRouter() {
   handle('cookies.getAll', (_event, { name } = {}) => cookies.filter((cookie) => name === undefined || cookie.name === name))
   handle('tabs.get', (_event, id) => tabs.find((tab) => tab.id === id))
   handle('tabs.insertCSS', () => 'inserted')
+  handle('tabs.remove', () => { throw new Error('the library\'s remove') })
   for (const name of ['tabs.getCurrent', 'tabs.create', 'tabs.update']) handle(name, () => tabs[0])
   // The library's query, by window only.
   for (const name of ['tabs.query', 'tabs.getAllInWindow']) handle(name, (_event, asked = {}) => tabs.filter((tab) => asked.windowId === undefined || tab.windowId === asked.windowId))
@@ -117,9 +118,15 @@ function fakeRouter() {
     listeners: new Map([['tabs.onUpdated', [{ extensionId: 'none' }, { extensionId: 'tabs' }]], ['cookies.onChanged', [{ extensionId: 'none' }, { extensionId: 'site' }]]]),
     sendEvent: (target, name, ...args) => sent.push({ target, name, args }),
   }
-  guard(router, { extensionOf: (id) => extensions[id], indexOf: (id) => (id === 2 ? 1 : -1), isActive: (id) => id === 2 || id === 3, currentWindowId: () => 1 })
+  const closed = []
+  guard(router, {
+    extensionOf: (id) => extensions[id], indexOf: (id) => (id === 2 ? 1 : -1), isActive: (id) => id === 2 || id === 3, currentWindowId: () => 1,
+    // Tab 1 has moved on to b.com since the library last heard.
+    urlOf: (id) => (id === 1 ? 'https://b.com/' : tabs.find((tab) => tab.id === id)?.url),
+    closeTab: (id) => closed.push(id),
+  })
   const call = (who, name, ...args) => Promise.resolve().then(() => handlers.get(name).callback({ extension: extensions[who] }, ...args))
-  return { router, sent, call }
+  return { router, sent, call, closed }
 }
 
 test('guard lets only extensions with the cookies permission and the site reach cookies', async () => {
@@ -173,8 +180,12 @@ test('guard hides tabs\' addresses and titles from extensions without tabs or th
   assert.deepEqual((await call('none', 'windows.getAll', { populate: true })).map((win) => win.tabs.map((tab) => [tab.id, tab.url])), [[[1, undefined], [2, undefined]]])
   assert.deepEqual((await call('tabs', 'windows.get', 1, { populate: true })).tabs.map((tab) => tab.url), ['https://a.com/', 'https://b.com/'])
   assert.deepEqual((await call('tabs', 'windows.create', {})).tabs.length, 2)
-  await assert.rejects(call('none', 'tabs.insertCSS', 1, { code: 'a{}' }), /permission/)
-  assert.equal(await call('site', 'tabs.insertCSS', 1, { code: 'a{}' }), 'inserted')
+  await assert.rejects(call('none', 'tabs.insertCSS', 3, { code: 'a{}' }), /permission/)
+  assert.equal(await call('tabs', 'tabs.insertCSS', 3, { code: 'a{}' }).catch(() => 'refused'), 'refused')
+  // Checked against the page as it is now: tab 1 left a.com.
+  await assert.rejects(call('site', 'tabs.insertCSS', 1, { code: 'a{}' }), /permission/)
+  await call('site', 'permissions.request', { origins: ['https://c.com/*'] })
+  assert.equal(await call('site', 'tabs.insertCSS', 3, { code: 'a{}' }), 'inserted')
   await assert.rejects(call('none', 'webNavigation.getAllFrames', { tabId: 1 }), /permission/)
   assert.equal(await call('site', 'webNavigation.getAllFrames', { tabId: 1 }), 'frames')
 })
@@ -223,7 +234,7 @@ test('addedWarnings asks about a site none before reached, even when the wording
 test('guard counts an https grant for cookies that aren\'t Secure, and an activeTab click shows the tab', () => {
   const sent = []
   const handlers = new Map()
-  for (const name of ['permissions.getAll', 'permissions.request', 'permissions.remove', 'cookies.get', 'cookies.set', 'cookies.remove', 'cookies.getAll', 'tabs.get', 'tabs.insertCSS', 'tabs.getCurrent', 'tabs.create', 'tabs.update', 'tabs.query', 'tabs.getAllInWindow',
+  for (const name of ['permissions.getAll', 'permissions.request', 'permissions.remove', 'cookies.get', 'cookies.set', 'cookies.remove', 'cookies.getAll', 'tabs.get', 'tabs.insertCSS', 'tabs.remove', 'tabs.getCurrent', 'tabs.create', 'tabs.update', 'tabs.query', 'tabs.getAllInWindow',
     'windows.get', 'windows.getCurrent', 'windows.getLastFocused', 'windows.create', 'windows.update', 'windows.getAll', 'webNavigation.getFrame', 'webNavigation.getAllFrames']) handlers.set(name, { callback: () => undefined })
   const extensions = {
     https: { id: 'https', manifest: { permissions: ['cookies'], host_permissions: ['https://a.com/*'] } },
@@ -239,4 +250,11 @@ test('guard counts an https grant for cookies that aren\'t Secure, and an active
   router.sendEvent('plain', 'browserAction.onClicked', tab)
   router.sendEvent('plain', 'contextMenus.onClicked', { menuItemId: 'm' }, tab)
   assert.deepEqual(sent.slice(1).map(({ args }) => args.at(-1).url ?? null), ['https://x.com/', null, null])
+})
+
+test('guard closes tabs through Lit, not the library', async () => {
+  const { call, closed } = fakeRouter()
+  await call('none', 'tabs.remove', [1, 2])
+  await call('none', 'tabs.remove', 3)
+  assert.deepEqual(closed, [1, 2, 3])
 })
