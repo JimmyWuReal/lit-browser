@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadMatches } = require('../src/extension-host')
+const { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadMatches, senderExtension } = require('../src/extension-host')
 
 test('suggested keys read as Chrome reads them on a Mac', () => {
   assert.equal(acceleratorOf('Ctrl+Shift+Y'), 'Shift+CmdOrCtrl+Y')
@@ -89,4 +89,11 @@ test('downloads read as Chrome\'s DownloadItems and match its queries', () => {
   assert.equal(downloadMatches(done, { query: ['a.zip', '-b.example'] }), true)
   assert.equal(downloadMatches(failed, { query: ['a.zip'] }), false)
   assert.equal(downloadMatches(done, { id: 5 }), false)
+})
+
+test('a message comes from the extension whose page or worker sent it', () => {
+  assert.equal(senderExtension({ type: 'frame', senderFrame: { url: 'chrome-extension://abc/popup.html' } }), 'abc')
+  assert.equal(senderExtension({ type: 'service-worker', serviceWorker: { scope: 'chrome-extension://xyz/' } }), 'xyz')
+  assert.equal(senderExtension({ type: 'frame', senderFrame: { url: 'https://abc.example/' } }), null)
+  assert.equal(senderExtension({ type: 'frame' }), null)
 })

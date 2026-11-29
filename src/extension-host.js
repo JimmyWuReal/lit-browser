@@ -7,7 +7,6 @@
 // are src/extension-requests.js's.
 const shortcuts = require('./shortcuts')
 const bookmarkStore = require('./bookmarks')
-const { matches } = require('./extensions')
 
 // Keyboard shortcuts (chrome.commands). A manifest's suggested key, in
 // Chrome's words ("Ctrl+Shift+Y", "Command+Shift+X", "MacCtrl+Comma"), as a
@@ -176,10 +175,50 @@ function downloadMatches(item, query = {}) {
   return true
 }
 
+// The extension a message to the router came from: the id of the
+// chrome-extension:// page or service worker that sent it, or null.
+function senderExtension(event) {
+  try {
+    const parsed = new URL(event.type === 'service-worker' ? event.serviceWorker?.scope : event.senderFrame?.url)
+    return parsed.protocol === 'chrome-extension:' ? parsed.host : null
+  } catch {
+    return null
+  }
+}
+// electron-chrome-extensions takes the extension id a message names on
+// trust, and its pages' bridge to main stays where any of their code can
+// reach it, so one extension could call or listen as another. Every
+// message (crx-msg) and listener (crx-add-listener and -remove-listener)
+// must come from the extension it names. Its routing is shared by every
+// session, so this is done once, before any extension loads.
+let checkingSenders = false
+function checkSenders(router) {
+  if (checkingSenders) return
+  checkingSenders = true
+  const { ipcMain } = require('electron')
+  const delegate = router.delegate
+  const own = (event, extensionId) => Boolean(extensionId) && senderExtension(event) === extensionId
+  const original = { message: delegate.onRouterMessage, add: delegate.onAddListener, remove: delegate.onRemoveListener }
+  delegate.onRouterMessage = (event, extensionId, ...rest) => {
+    if (!own(event, extensionId)) throw new Error('An extension can only call as itself.')
+    return original.message(event, extensionId, ...rest)
+  }
+  delegate.onAddListener = (event, extensionId, ...rest) => (own(event, extensionId) ? original.add(event, extensionId, ...rest) : undefined)
+  delegate.onRemoveListener = (event, extensionId, ...rest) => (own(event, extensionId) ? original.remove(event, extensionId, ...rest) : undefined)
+  // Workers get the delegate's handlers as they start; pages' were set at once.
+  ipcMain.removeHandler('crx-msg')
+  ipcMain.handle('crx-msg', delegate.onRouterMessage)
+  ipcMain.removeListener('crx-add-listener', original.add)
+  ipcMain.on('crx-add-listener', delegate.onAddListener)
+  ipcMain.removeListener('crx-remove-listener', original.remove)
+  ipcMain.on('crx-remove-listener', delegate.onRemoveListener)
+}
+
 // Registers the handlers for a profile's extensions. `router` is the
 // library's, `api` its APIs (browserAction, contextMenus), and `lit` what
 // main lends (see setUpExtensions there).
 function setUpHost({ router, api, ses, lit }) {
+  checkSenders(router)
   const { browserAction, contextMenus } = api
   const handle = (name, callback, opts) => router.handle(name, callback, opts)
   // What the extension was granted: what it asked for when added, and the
@@ -265,9 +304,9 @@ function setUpHost({ router, api, ses, lit }) {
     if (windowId && typeof windowId === 'object') [windowId, options] = [undefined, windowId]
     const tab = lit.activeTab(Number.isInteger(windowId) ? windowId : undefined)
     if (!tab) throw new Error('No window to capture.')
-    const url = tab.page.getURL()
-    const origins = lit.rights(extension).origins
-    if (!has(extension, 'activeTab') && !origins.includes('<all_urls>') && !origins.some((pattern) => matches(pattern, url))) {
+    // As in Chrome: every site, or this tab given by the person (activeTab).
+    const given = has(extension, 'activeTab') && lit.hasActiveTab(extension.id, tab.page.id)
+    if (!given && !lit.rights(extension).origins.includes('<all_urls>')) {
       throw new Error('Either the \'<all_urls>\' or \'activeTab\' permission is required.')
     }
     const image = await tab.page.capturePage()
@@ -516,4 +555,4 @@ function setUpHost({ router, api, ses, lit }) {
 }
 
 // Bookmark events to send for a change of the profile's list, by name.
-module.exports = { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadMatches, setUpHost }
+module.exports = { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadMatches, senderExtension, setUpHost }

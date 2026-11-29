@@ -18,15 +18,20 @@ if (process.type === 'service-worker' || location.href.startsWith('chrome-extens
   // What the page's own world may ask of main, handed over once and taken
   // back (see the main world script's first lines).
   const listening = new Set()
+  // The bridge speaks only for this extension, whatever its world passes
+  // (main checks that too; see checkSenders in src/extension-host.js).
+  // Read from the extension's own world (a service worker's preload has no
+  // location of its own), before any of its code runs.
+  const ownId = contextBridge.executeInMainWorld({ func: () => globalThis.location.host })
   const bridge = {
-    invoke: (extensionId, name, ...args) => ipcRenderer.invoke('crx-msg', extensionId, name, ...args).catch((error) => {
+    invoke: (_extensionId, name, ...args) => ipcRenderer.invoke('crx-msg', ownId, name, ...args).catch((error) => {
       throw new Error(String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
     }),
     // Main's events for `name`, which the router sends once something listens.
-    listen: (extensionId, name, listener) => {
+    listen: (_extensionId, name, listener) => {
       if (listening.has(name)) return
       listening.add(name)
-      ipcRenderer.send('crx-add-listener', extensionId, name)
+      ipcRenderer.send('crx-add-listener', ownId, name)
       ipcRenderer.on(`crx-${name}`, (_event, ...args) => listener(...args))
     },
     onRequest: (listener) => ipcRenderer.on('lit-webRequest', (_event, ...args) => listener(...args)),

@@ -724,6 +724,7 @@ function setUpExtensions(profile) {
         if (failure) throw new Error(failure)
       },
       grantActiveTab: (id, tabId) => profile.extensionRequests.grantActiveTab(id, tabId),
+      hasActiveTab: (id, tabId) => profile.extensionRequests.hasActiveTab(id, tabId),
       showDownload: (download) => (download ? download.path && shell.showItemInFolder(download.path) : shell.openPath(app.getPath('downloads'))),
       removeDownloadFile: async (download) => {
         if (download.state !== 'completed') throw new Error('Download must be complete.')

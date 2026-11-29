@@ -293,12 +293,15 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
 
   // The modifyHeaders rules for a request's headers of `which` kind, in the
   // order they apply, each extension's own counted where it changed one.
-  function changeHeaders(details, which, headers) {
+  // `late` holds what rules decided once response headers came in, by
+  // extension state, over what they decided before.
+  function changeHeaders(details, which, headers, late = new Map()) {
     const known = seen.get(details.id)
     if (!known) return undefined
     const rules = []
     const owners = new Map()
-    for (const { state, result } of known.results) {
+    for (const { state, result: early } of known.results) {
+      const result = late.get(state) || early
       if (!loaded.has(state.extension.id) || !mayAct(state, known.request, true)) continue
       for (const rule of result.headers) {
         if (!rule.action[which]) continue
@@ -321,17 +324,21 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
   function headersReceived(details) {
     const known = seen.get(details.id)
     if (!known) return undefined
-    // Rules that wait for the response's headers decide now.
-    for (const state of order()) {
-      if (!loaded.has(state.extension.id) || !rulesetsOf(state).some((set) => set.late) || !mayAct(state, known.request, false)) continue
-      const { rule } = dnr.evaluate(rulesetsOf(state), { ...known.request, responseHeaders: details.responseHeaders || {} })
-      if (rule?.type === 'block' && mayAct(state, known.request, needsSite(state, 'block'))) {
-        record(state, rule, known.request)
+    // Rules that wait for the response's headers decide now: whether it is
+    // blocked, and which header changes apply (an allow now can stop them).
+    const late = new Map()
+    for (const { state } of known.results) {
+      if (!loaded.has(state.extension.id) || !rulesetsOf(state).some((set) => set.late)) continue
+      const siteAllowed = mayAct(state, known.request, true)
+      const result = dnr.evaluate(rulesetsOf(state), { ...known.request, responseHeaders: details.responseHeaders || {} }, siteAllowed ? undefined : (each) => !needsSite(state, each.type))
+      late.set(state, result)
+      if (result.rule?.type === 'block') {
+        record(state, result.rule, known.request)
         count(state, known.request.tabId)
         return { cancel: true }
       }
     }
-    const responseHeaders = changeHeaders(details, 'responseHeaders', details.responseHeaders || {})
+    const responseHeaders = changeHeaders(details, 'responseHeaders', details.responseHeaders || {}, late)
     return responseHeaders ? { responseHeaders } : undefined
   }
 
@@ -569,6 +576,7 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
       }
     },
     // The person used an extension on a tab (activeTab).
+    hasActiveTab: (extensionId, tabId) => Boolean(activeTabs.get(extensionId)?.has(tabId)),
     grantActiveTab(extensionId, tabId) {
       if (!Number.isInteger(tabId) || tabId < 0) return
       if (!activeTabs.has(extensionId)) activeTabs.set(extensionId, new Set())
