@@ -199,6 +199,21 @@ function bookmarkMenu({ kind, count = 0, key } = {}) {
   return joinGroups([create, bar])
 }
 
+// A new tab shortcut's menu. Hide Shortcuts turns them off (Settings ›
+// General brings them back).
+function tileMenu() {
+  return joinGroups([
+    [
+      { label: 'Open in New Tab', command: 'openInNewTab' },
+      { label: 'Open in New Window', command: 'openInNewWindow' },
+      { label: 'Open in Private Window', command: 'openInPrivateWindow' },
+    ],
+    [{ label: 'Copy Address', command: 'copyAddress' }],
+    [{ label: 'Edit Shortcut…', command: 'edit' }, { label: 'Remove', command: 'delete' }],
+    [{ label: 'Hide Shortcuts', command: 'hide' }],
+  ])
+}
+
 // The menu of the toolbar's ad blocking button, for the site `label`
 // (example.com) of the page shown, by what blocking does there (`ads`):
 //   'block'  blocking, as everywhere
@@ -222,4 +237,4 @@ function adsMenu({ ads, label }) {
   ])
 }
 
-module.exports = { pageMenu, tabMenu, navigationMenu, bookmarkMenu, adsMenu }
+module.exports = { pageMenu, tabMenu, navigationMenu, bookmarkMenu, tileMenu, adsMenu }

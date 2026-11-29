@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { pageMenu, tabMenu, navigationMenu, bookmarkMenu, adsMenu } = require('../src/menus')
+const { pageMenu, tabMenu, navigationMenu, bookmarkMenu, tileMenu, adsMenu } = require('../src/menus')
 
 const labels = (items) => items.map((item) => item.label || '—')
 const commands = (items) => items.filter((item) => item.command).map((item) => item.command)
@@ -141,6 +141,10 @@ test('the bookmark menu fits what was clicked', () => {
   assert.equal(commands({ kind: 'folder', count: 2 }), 'openAll - edit delete - addPage addFolder - hideBar')
   assert.equal(bookmarkMenu({ kind: 'folder' })[0].enabled, false)
   assert.equal(commands(), 'addPage addFolder - hideBar')
+})
+
+test('a new tab shortcut can be opened elsewhere, copied, edited, removed, or all hidden', () => {
+  assert.equal(tileMenu().map((item) => item.command || '-').join(' '), 'openInNewTab openInNewWindow openInPrivateWindow - copyAddress - edit delete - hide')
 })
 
 test('the back and forward menus list the pages that way, nearest first', () => {

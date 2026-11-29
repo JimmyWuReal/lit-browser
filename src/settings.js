@@ -68,6 +68,13 @@ const SECTIONS = [
         default: '',
       },
       {
+        key: 'newTabShortcuts',
+        label: 'Show shortcuts on new tabs',
+        description: 'Sites you save, under the search box. Not in private windows.',
+        type: 'toggle',
+        default: true,
+      },
+      {
         key: 'defaultZoom',
         label: 'Page zoom',
         description: 'For sites you have not zoomed yourself.',
