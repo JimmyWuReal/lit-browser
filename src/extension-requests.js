@@ -442,6 +442,8 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     const extension = event.extension
     if (!extension.manifest.permissions?.includes('webRequest')) throw new Error('You do not have permission to use webRequest.')
     if (!EVENTS.includes(name)) throw new Error(`No webRequest event ${name}.`)
+    // Requests go to a page's top frame (see tell), so only it may listen.
+    if (event.type === 'frame' && event.senderFrame !== event.sender.mainFrame) throw new Error('Only an extension page\'s top frame can listen to webRequest.')
     if (!filter || !Array.isArray(filter.urls)) throw new Error('A webRequest listener needs a filter with urls.')
     const id = `${extension.id}|${name}|${key}|${targetKey(event)}`
     if (!listeners.has(id)) {
@@ -504,9 +506,10 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     && (typeof filter.windowId !== 'number' || filter.windowId === request.windowId)
   // Tells each extension listening of a request, as it may see it: only
   // with the webRequest permission and the site (and its initiator's).
-  function tell(name, details) {
+  // `request` is what was worked out for this hop, if it is newer than
+  // what is kept for the request.
+  function tell(name, details, request = seen.get(details.id)?.request || describe(details)) {
     if (!WEB_SCHEMES.test(details.url)) return
-    const request = seen.get(details.id)?.request || describe(details)
     const byTarget = new Map()
     for (const listener of listeners.values()) {
       if (listener.event !== name) continue
@@ -537,7 +540,8 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     const set = (event, handler, on) => hub.set('extensions', event, on ? handler : null, { order: 10, always: true })
     set('onBeforeRequest', async (details) => {
       // Lit's own blocking decided it already: extensions only hear of it.
-      if (details.decided) return tell('onBeforeRequest', details)
+      // Checked against where it goes now, not the hop before a redirect.
+      if (details.decided) return tell('onBeforeRequest', details, describe(details, seen.get(details.id)?.request))
       const answer = await beforeRequest(details)
       // Listeners hear of it even when a rule blocks or redirects it.
       tell('onBeforeRequest', details)
@@ -551,7 +555,8 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     }, any || heard.has('onBeforeSendHeaders'))
     set('onHeadersReceived', (details) => {
       const answer = headersReceived(details)
-      if (!answer?.cancel) tell('onHeadersReceived', answer?.responseHeaders ? { ...details, responseHeaders: answer.responseHeaders } : details)
+      // Listeners hear of the headers as they came even if a rule now blocks it.
+      tell('onHeadersReceived', answer?.responseHeaders && !answer.statusLine ? { ...details, responseHeaders: answer.responseHeaders } : details)
       return answer
     }, any || heard.has('onHeadersReceived'))
     for (const event of ['onSendHeaders', 'onResponseStarted', 'onBeforeRedirect']) set(event, (details) => tell(event, details), heard.has(event))

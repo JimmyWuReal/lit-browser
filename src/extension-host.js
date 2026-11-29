@@ -203,7 +203,10 @@ function checkSenders(router) {
     if (!own(event, extensionId)) throw new Error('An extension can only call as itself.')
     return original.message(event, extensionId, ...rest)
   }
-  delegate.onAddListener = (event, extensionId, ...rest) => (own(event, extensionId) ? original.add(event, extensionId, ...rest) : undefined)
+  // Events go to a page's top frame, so only a top frame listens: an
+  // extension's page framed in another's would have the outer one hear them.
+  const topFrame = (event) => event.type !== 'frame' || event.senderFrame === event.sender.mainFrame
+  delegate.onAddListener = (event, extensionId, ...rest) => (own(event, extensionId) && topFrame(event) ? original.add(event, extensionId, ...rest) : undefined)
   delegate.onRemoveListener = (event, extensionId, ...rest) => (own(event, extensionId) ? original.remove(event, extensionId, ...rest) : undefined)
   // Workers get the delegate's handlers as they start; pages' were set at once.
   ipcMain.removeHandler('crx-msg')
