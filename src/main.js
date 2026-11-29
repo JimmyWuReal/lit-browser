@@ -15,7 +15,7 @@
 // A private window (⇧⌘N) browses in an in-memory session of its own and
 // keeps nothing once it closes (see privateSession), except the bookmarks
 // someone adds in it. Every window belongs to one profile (see openProfile).
-const { app, BrowserWindow, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage, screen, session, shell, systemPreferences } = require('electron')
+const { app, BrowserWindow, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage, screen, session, shell, systemPreferences, webContents } = require('electron')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const fs = require('node:fs')
@@ -38,13 +38,18 @@ const shareStore = require('./share')
 const signIn = require('./signin')
 const profileStore = require('./profiles')
 const findState = require('./find')
-const { pageMenu, tabMenu, bookmarkMenu, tileMenu, adsMenu } = require('./menus')
+const { pageMenu, tabMenu, bookmarkMenu, tileMenu, adsMenu, extensionMenu } = require('./menus')
 const commandStore = require('./commands')
 const { createAdblock } = require('./adblock')
 const background = require('./background')
 const chrome = require('./chrome')
 const fullScreen = require('./fullscreen')
 const { Tab, PAGE_PREFERENCES } = require('./tab')
+// Required before Lit is ready, as it registers its crx: scheme (the toolbar's
+// extension icons) then.
+const { ElectronChromeExtensions } = require('electron-chrome-extensions')
+const webStore = require('electron-chrome-web-store')
+const extensionStore = require('./extensions')
 
 // Keep in sync with .strip and .bar heights in index.html.
 const STRIP_HEIGHT = 38
@@ -83,6 +88,8 @@ const PRELOAD = path.join(__dirname, 'preload.js')
 // What runs in web pages.
 const PAGE_PRELOAD = path.join(__dirname, 'page.js')
 const PASSKEYS_PRELOAD = path.join(__dirname, 'passkeys.js')
+// Gives extensions' `browser` the APIs electron-chrome-extensions adds.
+const EXTENSION_BROWSER_PRELOAD = path.join(__dirname, 'extension-browser.js')
 // Keep in sync with .menu padding and .row height in suggestions.html.
 const SUGGESTION_ROW = 38
 const SUGGESTIONS_PAD = 5
@@ -135,6 +142,8 @@ let currentProfile
 //   Tab (see rememberClosed).
 // - folder: where its files are, its new tab background among them; and
 //   background, that image as read last (see backgroundOf).
+// - extensions: its Chrome extensions (see setUpExtensions), and
+//   extensionsPath, the folder they are installed in.
 // `deleted` is set once it is deleted, when nothing of it is saved any more.
 // Its id never changes; its name and color follow the saved list.
 function openProfile({ id, name, color }) {
@@ -164,6 +173,7 @@ function openProfile({ id, name, color }) {
   }
   setUpSession(profile.session, profile, profile.permissionStore)
   profiles.push(profile)
+  setUpExtensions(profile)
   return profile
 }
 
@@ -255,6 +265,8 @@ async function deleteProfile(win, id) {
   if (windows.length === openWindows.size) switchProfile(profiles[0])
   const pages = windows.flatMap((controls) => controls.pages())
   for (const controls of windows) controls.win.destroy()
+  // Its extensions stop now; their files go with its folder.
+  for (const extension of profile.session.extensions.getAllExtensions()) profile.session.extensions.removeExtension(extension.id)
   dropDownloads(profile.session)
   profilesChanged()
   saveSession()
@@ -558,6 +570,176 @@ async function forgetSession(ses, pages) {
       console.error(`Couldn’t ${step} of a closed private window or deleted profile.`)
     }
   }
+}
+
+// Chrome extensions: each profile's own, in its session, and never in its
+// private windows (as in Chrome, where Incognito runs none until allowed).
+// electron-chrome-web-store lets the Chrome Web Store add them to the
+// profile's Extensions folder, after asking (confirmInstall), and loads them
+// at launch; Lit updates them (updateExtensions). electron-chrome-extensions
+// gives them the chrome.* APIs Electron lacks, acting on Lit's windows and
+// tabs through the callbacks here; each window tells it of its pages and
+// which is active (newView and sync in createWindow). The toolbar draws
+// their buttons, and Settings lists them.
+function setUpExtensions(profile) {
+  const ses = profile.session
+  profile.extensionsPath = path.join(profile.folder, extensionStore.FOLDER)
+  profile.extensions = new ElectronChromeExtensions({
+    session: ses,
+    createTab: (details) => extensionTab(profile, details),
+    selectTab: (page, win) => controlsOf(win)?.selectPage(page),
+    // Also called as each page closes, which needs nothing more.
+    removeTab: (page, win) => { if (!page.isDestroyed()) controlsOf(win)?.closePage(page) },
+    createWindow: (details) => extensionWindow(profile, details),
+    removeWindow: (win) => { if (!win.isDestroyed()) win.close() },
+    // Its place among its window's tabs.
+    assignTabDetails(details, page) {
+      const index = controlsOf(BrowserWindow.fromId(details.windowId))?.indexOfPage(page)
+      if (index >= 0) details.index = index
+    },
+    // chrome.permissions.request, for what the extension did not ask for
+    // when it was added.
+    requestPermissions: (extension, asked) => confirmMore(profile, extension, asked),
+  })
+  // After the library's own preload, which the constructor registered.
+  for (const type of ['frame', 'service-worker']) ses.registerPreloadScript({ id: `lit-extension-browser-${type}`, type, filePath: EXTENSION_BROWSER_PRELOAD })
+  // The toolbar, in the same session, draws the buttons' icons from crx: URLs.
+  ElectronChromeExtensions.handleCRXProtocol(ses)
+  // A button's popup opens links as tabs, as in Chrome, not windows of their own.
+  profile.extensions.on('browser-action-popup-created', (popup) => {
+    popup.browserWindow?.webContents.setWindowOpenHandler(({ url }) => {
+      if (/^(https?|chrome-extension):/i.test(url)) extensionTab(profile, { url, active: true })
+      return { action: 'deny' }
+    })
+  })
+  const changed = () => { for (const controls of windowsOf(profile)) controls.extensionsChanged() }
+  ses.extensions.on('extension-loaded', changed)
+  ses.extensions.on('extension-unloaded', changed)
+  // A Manifest V3 extension runs in a service worker, which Electron leaves
+  // until something wakes it; started as it is added, it sets itself up
+  // (its listeners and right-click items) right away, as in Chrome.
+  ses.extensions.on('extension-ready', (_event, extension) => {
+    if (extension.manifest.background?.service_worker) ses.serviceWorkers.startWorkerForScope(extension.url).catch(() => {})
+  })
+  profile.extensionsLoaded = webStore.installChromeWebStore({
+    session: ses,
+    extensionsPath: profile.extensionsPath,
+    // Lit updates each profile's itself: the library's own check skips
+    // every session but the first it was given.
+    autoUpdate: false,
+    beforeInstall: (details) => confirmInstall(details),
+  }).then(() => updateExtensions(profile), () => console.error('Couldn’t load extensions.'))
+}
+
+// Installs newer versions of the profile's extensions from the Web Store:
+// once they load, then every few hours (see app.whenReady).
+function updateExtensions(profile) {
+  if (profile.deleted) return
+  webStore.updateExtensions(profile.session).catch(() => console.error('Couldn’t update extensions.'))
+}
+
+// Asks before an extension is added, or (`adding` false) given more
+// permissions, saying what it could do (src/extensions.js). Answers whether
+// to go on. More permissions that come with no warning need no question,
+// as in Chrome.
+async function confirmExtension(win, name, lines, { icon, adding = true } = {}) {
+  if (!adding && !lines.length) return true
+  const options = {
+    type: 'question',
+    ...(icon && !icon.isEmpty() && { icon: icon.resize({ width: 64, height: 64 }) }),
+    buttons: adding ? ['Add Extension', 'Cancel'] : ['Allow', 'Deny'],
+    defaultId: 0,
+    cancelId: 1,
+    message: adding ? `Add “${name}”?` : `“${name}” wants more permissions`,
+    detail: lines.length ? `It can:\n${lines.map((line) => `• ${line}`).join('\n')}` : 'It needs no special permissions.',
+  }
+  const { response } = await (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
+  return response === 0
+}
+// The Web Store's Add to Chrome, from a page in one of Lit's windows.
+async function confirmInstall({ localizedName, manifest, icon, frame }) {
+  const page = frame && !frame.isDestroyed() ? webContents.fromFrame(frame) : null
+  const controls = page && [...openWindows].find((each) => each.hasTab(page))
+  if (!controls) return { action: 'deny' }
+  const added = await confirmExtension(controls.win, localizedName || manifest.name, extensionStore.warnings(extensionStore.asks(manifest)), { icon })
+  return { action: added ? 'allow' : 'deny' }
+}
+function confirmMore(profile, extension, { permissions = [], origins = [] } = {}) {
+  const controls = windowsOf(profile).filter((each) => !each.isPrivate).at(-1)
+  return confirmExtension(controls?.win, extensionStore.describe(extension).name, extensionStore.warnings({ permissions, origins }), { adding: false })
+}
+
+// A tab an extension opens (chrome.tabs.create, or a link in its popup): in
+// the window it names if that is one of the profile's, else the one used
+// last, or a new one. Answers [page, window], as electron-chrome-extensions
+// wants. With no `url`, a new tab's search box.
+function extensionTab(profile, { url, active = true, index, windowId } = {}) {
+  const own = windowsOf(profile).filter((each) => !each.isPrivate)
+  const controls = own.find((each) => each.win.id === windowId) || own.at(-1)
+  if (!controls) {
+    const opened = createWindow({ profile, url })
+    return [opened.activePage(), opened.win]
+  }
+  return [controls.openForExtension({ url, active: active !== false, index }), controls.win]
+}
+// A window an extension opens (chrome.windows.create), with its addresses
+// as tabs; never a private one.
+function extensionWindow(profile, { url } = {}) {
+  const urls = (Array.isArray(url) ? url : [url]).filter((each) => typeof each === 'string' && each)
+  const controls = createWindow({ profile, url: urls[0] })
+  for (const more of urls.slice(1)) controls.openForExtension({ url: more, active: false })
+  return controls.win
+}
+
+// What Settings lists of the profile's extensions, by name, each with its
+// icon as a data: URL (or null), read once per version.
+const extensionIcons = new Map()
+function extensionIcon(extension) {
+  const key = `${extension.id}@${extension.version}`
+  if (!extensionIcons.has(key)) {
+    const file = extensionStore.iconFile(extension.manifest, 48)
+    const full = file && path.resolve(extension.path, file)
+    const image = full && full.startsWith(extension.path + path.sep) ? nativeImage.createFromPath(full) : null
+    extensionIcons.set(key, image && !image.isEmpty() ? image.resize({ width: 48, height: 48, quality: 'best' }).toDataURL() : null)
+  }
+  return extensionIcons.get(key)
+}
+const extensionsOf = (profile) => profile.session.extensions.getAllExtensions()
+  .map((extension) => ({ ...extensionStore.describe(extension), icon: extensionIcon(extension) }))
+  .sort((a, b) => a.name.localeCompare(b.name))
+
+// Removes an extension, after asking, from Settings or its button's menu.
+// Answers with the Settings state.
+async function removeExtension(win, profile, id) {
+  const extension = profile.session.extensions.getExtension(id)
+  if (!extension) return settingsState(profile)
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'warning',
+    buttons: ['Remove', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    message: `Remove “${extensionStore.describe(extension).name}”?`,
+    detail: profiles.length > 1 ? `It stops running and is removed from “${profile.name}”.` : 'It stops running and is removed from Lit.',
+  })
+  if (response !== 0 || profile.deleted) return settingsState(profile)
+  try {
+    await webStore.uninstallExtension(id, { session: profile.session, extensionsPath: profile.extensionsPath })
+    return settingsState(profile)
+  } catch {
+    return settingsState(profile, 'Couldn’t remove the extension.')
+  }
+}
+
+// Opens an extension's address (its options, the Web Store) in a tab of
+// `controls`, or, from a private window, of the profile's last window used,
+// where its extensions run.
+function openForProfile(controls, url) {
+  if (!controls.isPrivate) return controls.openLink(url)
+  const normal = windowsOf(controls.profile).filter((each) => !each.isPrivate).at(-1)
+  if (!normal) return createWindow({ profile: controls.profile, url })
+  if (normal.win.isMinimized()) normal.win.restore()
+  normal.win.focus()
+  normal.openLink(url)
 }
 
 // History is saved a moment after a visit, so a burst of navigations writes
@@ -974,7 +1156,7 @@ function settingsState(profile, error) {
   }
   // Each image setting's preview (only the new tab background so far).
   const previews = { newTabBackground: backgroundOf(profile).preview }
-  return { sections: settingsStore.SECTIONS, values: settings, labels, previews, sitePermissions: permissions.list(sitePermissions), passwords: passwords.list(profile.passwords), quickSearchSites: quickSearch.list(), profileId: profile.id, profiles: profileList.profiles, profileColors: profileStore.COLORS, defaultBrowser: defaultBrowser(), ...(error && { error }) }
+  return { sections: settingsStore.SECTIONS, values: settings, labels, previews, sitePermissions: permissions.list(sitePermissions), passwords: passwords.list(profile.passwords), extensions: extensionsOf(profile), quickSearchSites: quickSearch.list(), profileId: profile.id, profiles: profileList.profiles, profileColors: profileStore.COLORS, defaultBrowser: defaultBrowser(), ...(error && { error }) }
 }
 
 // Whether Lit is the Mac's default browser: 'yes', 'no', or 'unavailable' when
@@ -1450,6 +1632,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (moved) slideSidebar(beside, slides)
     if (top !== pageTop || frame !== framed || moved || panes !== shownPanes || chosenSidebar() !== sentSidebar) { pageTop = top; framed = frame; layout() }
     else reveal()
+    // Extensions' idea of the window's active tab follows Lit's.
+    const page = !isPrivate && current?.page && !current.page.isDestroyed() ? current.page : null
+    if (page) profile.extensions.selectTab(page)
     const title = current?.signInPage()?.url || current?.title || (current?.started ? current.url : '') || 'New Tab'
     const named = profiles.length > 1 ? `${title} — ${profile.name}` : title
     win.setTitle(isPrivate ? `${named} (Private)` : named)
@@ -1461,6 +1646,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       // The split view's tabs, shown or not, so the strip can mark them.
       split: split ? splitIds(split) : null,
       tabs: tabs.map((tab) => tab.forToolbar()),
+      // The active page's WebContents id, for its extension buttons'
+      // badges and popups; -1 for none (or a private window, which has none).
+      actionTab: page ? page.id : -1,
     })
     for (const each of openWindows) each.shareTabsChanged()
     // A private window is no part of the saved session.
@@ -1946,13 +2134,13 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // them.
   function popup(items, run, at) {
     if (!items.length || win.isDestroyed()) return
-    Menu.buildFromTemplate(items.map((item) => (item.type === 'separator' ? item : {
+    Menu.buildFromTemplate(items.map((item) => (item.menuItem || (item.type === 'separator' ? item : {
       label: item.label,
       enabled: item.enabled ?? true,
       accelerator: item.accelerator || undefined,
       registerAccelerator: false,
       click: () => item.command && run(item.command, item.arg),
-    }))).popup({ window: win, ...(at && { x: Math.round(at.x), y: Math.round(at.y) }) })
+    })))).popup({ window: win, ...(at && { x: Math.round(at.x), y: Math.round(at.y) }) })
   }
 
   // The right-click menu for a page, or (isPage false) for a text field in
@@ -1967,6 +2155,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       keys: { reload: profile.settings['shortcuts.reload'], back: profile.settings['shortcuts.back'], forward: profile.settings['shortcuts.forward'], print: profile.settings['shortcuts.print'] },
       inSubframe: Boolean(params.frame && params.frame !== contents.mainFrame),
       isPrivate,
+      extensionItems: isPage && !isPrivate && tabOf(contents) ? profile.extensions.getContextMenuItems(contents, params) : [],
     })
     popup(items, (command, arg) => {
       if (contents.isDestroyed()) return
@@ -2236,6 +2425,19 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       if (command === 'resume' && tab.ads(tab.url) === 'site') permissionStore.choose(site, ['ads'], null)
       tab.reload()
       sync()
+    }, at)
+  }
+
+  // The right-click menu of an extension's toolbar button.
+  function showExtensionMenu(id, at) {
+    const extension = !isPrivate && ses.extensions.getExtension(id)
+    if (!extension) return
+    const options = extensionStore.optionsUrl(extension)
+    popup(extensionMenu({ name: extensionStore.describe(extension).name, options: Boolean(options) }), (command) => {
+      if (command === 'store') return newTab(`${extensionStore.STORE_URL}detail/${id}`)
+      if (command === 'options' && options) return newTab(options)
+      if (command === 'manage') return openPopup('settings', 'extensions')
+      if (command === 'remove') return removeExtension(win, profile, id)
     }, at)
   }
 
@@ -2652,9 +2854,14 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       win.webContents.focus()
       win.webContents.send(message)
     },
-    newView: (webContents) => new WebContentsView(webContents
-      ? { webContents, webPreferences: PAGE_PREFERENCES }
-      : { webPreferences: { ...PAGE_PREFERENCES, session: ses, devTools: !isPrivate } }),
+    newView(webContents) {
+      const view = new WebContentsView(webContents
+        ? { webContents, webPreferences: PAGE_PREFERENCES }
+        : { webPreferences: { ...PAGE_PREFERENCES, session: ses, devTools: !isPrivate } })
+      // Extensions see each page as a tab (chrome.tabs), until it closes.
+      if (!isPrivate) profile.extensions.addTab(view.webContents, win)
+      return view
+    },
     addView(view) {
       view.setVisible(false)
       win.contentView.addChildView(view)
@@ -2816,6 +3023,28 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     profileChanged() { sendProfile(); sync() },
     showProfileMenu,
     showAdsMenu,
+    showExtensionMenu,
+    // For electron-chrome-extensions (see setUpExtensions): the tab showing
+    // `page` made active or closed by an extension, its place among the
+    // tabs, and a tab it opens, answering its page.
+    selectPage(page) {
+      const tab = tabOf(page)
+      if (tab && tab.id !== activeId) activate(tab.id)
+    },
+    closePage(page) {
+      const tab = tabOf(page)
+      if (tab) closeTab(tab.id)
+    },
+    indexOfPage: (page) => tabs.findIndex((tab) => tab.page === page),
+    openForExtension({ url, active = true, index }) {
+      if (active) closePopup()
+      return addTab({ url, background: !active, index: Number.isInteger(index) && index >= 0 && index <= tabs.length ? index : tabs.length }).page
+    },
+    activePage: () => active()?.page,
+    // An extension was added, updated or removed: Settings lists them.
+    extensionsChanged() {
+      popups.settings?.webContents.send('settings-changed', settingsState(profile))
+    },
     // Whether ad blocking leaves the page in `contents` alone, if it is one
     // of this window's tabs: at `url`, the page it shows or is opening.
     sparesAds(contents, url) {
@@ -3181,6 +3410,7 @@ function buildMenu() {
         ...numbers,
         { type: 'separator' },
         { label: 'Downloads', accelerator: key('downloads'), click: togglePopup('downloads') },
+        { label: 'Extensions', accelerator: key('extensions'), click: (_item, win) => (controlsOf(win) || createWindow()).openPopup('settings', 'extensions') },
         { type: 'separator' },
         { role: 'front' },
       ],
@@ -3211,6 +3441,7 @@ ipcMain.on('mute-tab', fromToolbar((c, id) => Number.isInteger(id) && c.toggleMu
 ipcMain.on('tab-menu', fromToolbar((c, id) => c.showTabMenu(id)))
 ipcMain.on('profile-menu', fromToolbar((c, at) => isPoint(at) && c.showProfileMenu(at)))
 ipcMain.on('ads-menu', fromToolbar((c, tabId, at) => c.isActive(tabId) && isPoint(at) && c.showAdsMenu(tabId, at)))
+ipcMain.on('extension-menu', fromToolbar((c, id, at) => typeof id === 'string' && isPoint(at) && c.showExtensionMenu(id, at)))
 // Bookmarks, from the bar or the popup's lists, which share these.
 const fromBookmarks = (handler) => (event, ...args) => {
   const popup = windowsByPopup.get(event.sender)
@@ -3372,6 +3603,20 @@ async function removeCookies(win, profile, target) {
   })
 }
 ipcMain.handle('cookies-get', fromSettings((c) => cookiesState(c.profile)))
+// Extensions: removing one (after asking) answers with the state; its
+// options and the Web Store open in a tab, closing Settings.
+ipcMain.handle('extensions-remove', fromSettings((c, id) => (typeof id === 'string' ? removeExtension(c.win, c.profile, id) : settingsState(c.profile))))
+ipcMain.on('extensions-options', fromSettings((c, id) => {
+  const extension = typeof id === 'string' && c.profile.session.extensions.getExtension(id)
+  const url = extension && extensionStore.optionsUrl(extension)
+  if (!url) return
+  c.closePopup()
+  openForProfile(c, url)
+}))
+ipcMain.on('extensions-store', fromSettings((c) => {
+  c.closePopup()
+  openForProfile(c, extensionStore.STORE_URL)
+}))
 ipcMain.handle('cookies-remove', fromSettings((c, target) => removeCookies(c.win, c.profile, target ?? null)))
 
 // From src/page.js, in web pages. The site is the sending frame's, as
@@ -3483,6 +3728,7 @@ function sleepIdleTabs() {
 
 app.whenReady().then(async () => {
   setInterval(sleepIdleTabs, 60_000)
+  setInterval(() => profiles.forEach(updateExtensions), extensionStore.UPDATE_EVERY)
   const root = app.getPath('userData')
   profilesFile = path.join(root, 'profiles.json')
   profileList = profileStore.load(profilesFile)

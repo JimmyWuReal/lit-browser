@@ -3,6 +3,8 @@
 // a native menu:
 //   { label, command, arg?, enabled?, accelerator? }  runs `command` in main
 //   { type: 'separator' }
+//   { menuItem }  an extension's item (chrome.contextMenus), an Electron
+//                 MenuItem that runs itself, passed through as it is
 // Separators only go between groups, never first, last or twice in a row.
 
 // Long selections are cut short in the "Search for" label.
@@ -46,8 +48,10 @@ const quote = (text) => cut(text, SEARCH_LABEL_LENGTH)
 //   isPrivate      a private window: no Add to Dictionary, whose words
 //                  would outlast it, and no Inspect Element, as DevTools
 //                  saves its state to disk
+//   extensionItems the items extensions add for what was clicked, which go
+//                  above Inspect Element, as in Chrome
 function pageMenu(params, context = {}) {
-  const { isPage = true, canGoBack = false, canGoForward = false, engineName = 'Google', askWhereToSave = true, keys = {}, inSubframe = false, isPrivate = false } = context
+  const { isPage = true, canGoBack = false, canGoForward = false, engineName = 'Google', askWhereToSave = true, keys = {}, inSubframe = false, isPrivate = false, extensionItems = [] } = context
   const flags = params.editFlags || {}
   const selection = (params.selectionText || '').trim()
   const groups = []
@@ -122,6 +126,7 @@ function pageMenu(params, context = {}) {
     ])
   }
 
+  if (isPage) groups.push(extensionItems.map((menuItem) => ({ menuItem })))
   if (isPage && !isPrivate) groups.push([{ label: 'Inspect Element', command: 'inspect' }])
   return joinGroups(groups)
 }
@@ -237,4 +242,17 @@ function adsMenu({ ads, label }) {
   ])
 }
 
-module.exports = { pageMenu, tabMenu, navigationMenu, bookmarkMenu, tileMenu, adsMenu }
+// The menu for a right-click on an extension's toolbar button: its page in
+// the Chrome Web Store, its options (if it has them), Settings, and removing it.
+function extensionMenu({ name, options }) {
+  return joinGroups([
+    [{ label: name, command: 'store' }],
+    [
+      { label: 'Options', command: 'options', enabled: options },
+      { label: 'Manage Extensions…', command: 'manage' },
+    ],
+    [{ label: 'Remove from Lit…', command: 'remove' }],
+  ])
+}
+
+module.exports = { pageMenu, tabMenu, navigationMenu, bookmarkMenu, tileMenu, adsMenu, extensionMenu }

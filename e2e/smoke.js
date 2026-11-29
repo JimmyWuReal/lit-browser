@@ -7,8 +7,9 @@
 //
 // Each test opens a window of its own and closes it when done. Nothing here
 // needs the network, the Keychain or a window on screen.
-const { app, BrowserWindow, Menu, webContents } = require('electron')
+const { app, BrowserWindow, Menu, dialog, session, webContents } = require('electron')
 const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
@@ -18,6 +19,40 @@ const path = require('node:path')
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-e2e-'))
 app.setPath('userData', userData)
 fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ blockAds: false }))
+
+// A Chrome extension, as the Web Store would have installed it into the
+// default profile's Extensions folder (<id>/<version>_0, its manifest
+// holding the store's public key, from which Chromium takes its id). It
+// marks the pages it runs in, has a toolbar button with a badge and a
+// popup, an options page, and a right-click item.
+const extensionKey = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'der' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } }).publicKey
+const extensionId = [...crypto.createHash('sha256').update(extensionKey).digest('hex').slice(0, 32)]
+  .map((digit) => String.fromCharCode(97 + parseInt(digit, 16))).join('')
+const extensionFolder = path.join(userData, 'Extensions', extensionId, '1.0.0_0')
+fs.mkdirSync(extensionFolder, { recursive: true })
+for (const [name, content] of Object.entries({
+  'manifest.json': JSON.stringify({
+    manifest_version: 3,
+    name: 'Lit Test',
+    version: '1.0.0',
+    description: 'Marks pages for the smoke tests.',
+    key: extensionKey.toString('base64'),
+    icons: { 16: 'icon.png' },
+    action: { default_title: 'Lit Test', default_popup: 'popup.html' },
+    options_ui: { page: 'options.html' },
+    background: { service_worker: 'background.js', type: 'module' },
+    permissions: ['contextMenus'],
+    content_scripts: [{ matches: ['http://127.0.0.1/*'], js: ['content.js'] }],
+  }),
+  // A module, through \`browser\`, as uBlock Origin Lite's is.
+  'background.js': `browser.contextMenus.removeAll(() => browser.contextMenus.create({ id: 'lit-test', title: 'Lit Test Item', contexts: ['page'] }))
+browser.commands.onCommand.addListener(() => {})
+browser.action.setBadgeText({ text: '7' })`,
+  'content.js': "document.documentElement.dataset.litTest = 'on'",
+  'popup.html': '<!doctype html><title>Lit Test Popup</title><p>Hello</p>',
+  'options.html': '<!doctype html><title>Lit Test Options</title>',
+})) fs.writeFileSync(path.join(extensionFolder, name), content)
+fs.writeFileSync(path.join(extensionFolder, 'icon.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64'))
 
 // Time can be moved ahead, for tabs to fall asleep, and the timer that puts
 // them to sleep (the only one every minute) is kept, to run it at once.
@@ -453,6 +488,46 @@ test('a private window\'s pages stay out of History', async () => {
   } finally {
     await closeWindow(normal)
   }
+})
+
+test('an installed extension runs in pages, shows its button and menu item, opens tabs, and can be removed', async (win) => {
+  const tab = await visit(win, 'Marked')
+  const page = await pageAt(tab.url)
+  await waitFor(() => page.executeJavaScript("document.documentElement.dataset.litTest === 'on'"), 'the content script')
+  // Its button, with its icon and the badge its service worker set.
+  const button = () => inToolbar(win, `(() => {
+    const button = document.querySelector('.extension-action')
+    return button && { title: button.title, badge: button.querySelector('.extension-badge').textContent, icon: !button.classList.contains('no-icon') }
+  })()`)
+  assert.deepEqual(await waitFor(async () => { const now = await button(); return now?.icon && now.badge && now }, 'the extension\'s button'),
+    { title: 'Lit Test', badge: '7', icon: true })
+  // Its right-click item, for the page.
+  const { ElectronChromeExtensions } = require('electron-chrome-extensions')
+  const items = ElectronChromeExtensions.fromSession(session.defaultSession).getContextMenuItems(page, { pageURL: tab.url, mediaType: 'none', editFlags: {} })
+  assert.deepEqual(items.map((item) => item.label), ['Lit Test Item'])
+  // Clicking the button opens its popup, from which it can open a tab.
+  await inToolbar(win, "document.querySelector('.extension-action').click()")
+  const popup = await pageAt(`chrome-extension://${extensionId}/popup.html`)
+  const before = (await state(win)).tabs.length
+  await popup.executeJavaScript(`chrome.tabs.create({ url: '${base}/page/FromExtension' })`)
+  await waitForActive(win, loaded('FromExtension'), 'the extension\'s tab')
+  assert.equal((await state(win)).tabs.length, before + 1)
+  // Settings lists it, and removes it once that is confirmed.
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  const listed = (await settings.executeJavaScript('window.lit.settings.get()')).extensions
+  assert.deepEqual(listed.map(({ id, name, version, options }) => ({ id, name, version, options })), [{ id: extensionId, name: 'Lit Test', version: '1.0.0', options: true }])
+  assert.match(listed[0].icon, /^data:image\/png;base64,/)
+  const ask = dialog.showMessageBox
+  dialog.showMessageBox = async () => ({ response: 0 })
+  try {
+    const after = await settings.executeJavaScript(`window.lit.settings.removeExtension('${extensionId}')`)
+    assert.deepEqual(after.extensions, [])
+  } finally {
+    dialog.showMessageBox = ask
+  }
+  await waitFor(async () => !(await button()), 'the button to go')
+  assert.ok(!fs.existsSync(path.join(userData, 'Extensions', extensionId)))
 })
 
 // The runner: each test in a new window, with a time limit, then Lit quits
