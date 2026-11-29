@@ -2342,8 +2342,10 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     const tab = tabs.find((each) => each.page === contents)
     if (!tab) return false
     const asked = promptQueue.ask(tab.prompts, { id: nextPromptId++, site, kinds }, callback)
-    tab.prompts = asked.prompts
     for (const refused of asked.refused) refused(false)
+    // Refused outright: nothing new to show.
+    if (asked.prompts === tab.prompts) return true
+    tab.prompts = asked.prompts
     // The question is in the toolbar.
     leaveFullScreen(tab)
     sync()
