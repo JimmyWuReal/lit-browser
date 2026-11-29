@@ -771,17 +771,21 @@ async function fetchIcon(url, ses, size = 32) {
   }
 }
 
-// Gives `url`'s bookmarks without an icon theirs, from a page showing it,
-// and the shortcuts to its site without one.
+// Gives `url`'s bookmarks without an icon theirs, from a page showing it.
 async function addIcon(profile, url, favicon, ses) {
   const missing = () => bookmarkStore.pages(profile.bookmarks).filter((item) => item.url === url && !item.icon)
-  const missingTiles = () => profile.tiles.filter((item) => !item.icon && tileStore.sameSite(item.url, url))
-  if (!favicon) return
-  const icon = missing().length && await fetchIcon(favicon, ses)
-  if (icon && missing().length) setBookmarks(profile, missing().reduce((list, item) => bookmarkStore.update(list, item.id, { icon }), profile.bookmarks))
-  // Bigger for a shortcut, so fetched again at its own size.
-  const tileIcon = missingTiles().length && await fetchIcon(favicon, ses, TILE_ICON_SIZE)
-  if (tileIcon && missingTiles().length) setTiles(profile, missingTiles().reduce((list, item) => bookmarkStore.update(list, item.id, { icon: tileIcon }), profile.tiles))
+  if (!favicon || !missing().length) return
+  const icon = await fetchIcon(favicon, ses)
+  if (icon) setBookmarks(profile, missing().reduce((list, item) => bookmarkStore.update(list, item.id, { icon }), profile.bookmarks))
+}
+
+// The same for the shortcuts to `url`'s site, at their own size. Never from
+// a private window, so browsing there changes nothing saved.
+async function addTileIcon(profile, url, favicon, ses) {
+  const missing = () => profile.tiles.filter((item) => !item.icon && tileStore.sameSite(item.url, url))
+  if (!favicon || !missing().length) return
+  const icon = await fetchIcon(favicon, ses, TILE_ICON_SIZE)
+  if (icon && missing().length) setTiles(profile, missing().reduce((list, item) => bookmarkStore.update(list, item.id, { icon }), profile.tiles))
 }
 
 // A shortcut's icon shows at 24px, so it is kept sharp at twice that.
@@ -809,8 +813,9 @@ async function fetchPageHead(url, ses) {
 }
 
 // A new shortcut's icon, before its site is visited: from a tab showing
-// the site, or else the first of the icons its page names (or
-// /favicon.ico) that can be had. Kept only while the shortcut still has
+// the site, or else the first of the icons the site's home page names (or
+// /favicon.ico) that can be had; never the saved address itself, which
+// may hold more than the site. Kept only while the shortcut still has
 // that address and no icon.
 async function findTileIcon(profile, id, ses, tabs) {
   const tile = () => profile.tiles.find((item) => item.id === id)
@@ -819,8 +824,9 @@ async function findTileIcon(profile, id, ses, tabs) {
   const tab = tabs.find((each) => each.favicon && tileStore.sameSite(url, each.url))
   let icon = tab ? await fetchIcon(tab.favicon, ses, TILE_ICON_SIZE) : ''
   if (!icon && /^https?:/.test(url)) {
-    const page = await fetchPageHead(url, ses)
-    for (const address of tileStore.iconAddresses(page?.html ?? '', page?.url ?? url).slice(0, 4)) {
+    const home = `${new URL(url).origin}/`
+    const page = await fetchPageHead(home, ses)
+    for (const address of tileStore.iconAddresses(page?.html ?? '', page?.url ?? home).slice(0, 4)) {
       icon = await fetchIcon(address, ses, TILE_ICON_SIZE)
       if (icon) break
     }
@@ -1925,11 +1931,15 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       else if (tab.visit && profile.settings.saveHistory) setVisited(profile, historyStore.retitle(profile.visited, tab.visit.url, title))
       sync()
     })
-    // A bookmark added by hand gets its icon the first time its page shows.
+    // A bookmark added by hand gets its icon the first time its page shows,
+    // and a shortcut without one the first time its site does.
     // Not in a private window, so browsing there changes nothing saved.
     page.on('page-favicon-updated', (_event, favicons) => {
       tab.favicon = favicons[0] || null
-      if (!isPrivate) addIcon(profile, tab.url, tab.favicon, ses)
+      if (!isPrivate) {
+        addIcon(profile, tab.url, tab.favicon, ses)
+        addTileIcon(profile, tab.url, tab.favicon, ses)
+      }
       sync()
     })
     // A short silence (between songs) doesn't count as stopping, so the
@@ -3476,13 +3486,14 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // without its folder, which opens at `at`.
   const getTile = (id) => profile.tiles.find((item) => item.id === id)
 
+  // Private windows don't show them, so they don't change them either.
   function addTile(at) {
-    if (profile.tiles.length >= tileStore.MAX) return
+    if (isPrivate || profile.tiles.length >= tileStore.MAX) return
     openBookmarks({ kind: 'form', tile: true, at, id: null, folder: false, heading: 'Add shortcut', values: { title: '', url: '' } })
   }
 
   function editTile(id, at) {
-    const item = getTile(id)
+    const item = !isPrivate && getTile(id)
     if (item) openBookmarks({ kind: 'form', tile: true, at, id, folder: false, heading: 'Edit shortcut', values: { title: item.title, url: item.url } })
   }
 

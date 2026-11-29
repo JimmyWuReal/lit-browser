@@ -81,7 +81,7 @@ Bookmarks are saved to `bookmarks.json` in the app's data folder, each with a co
 
 A new tab shows your shortcuts under its search box: a row of the sites you save, each a round icon with its name. Click Add shortcut to save one (a name, which can be left empty for the site's, and its address); there is room for 20, and one site gets one. Click a shortcut to open it here, or ⌘-click or middle-click for a new tab. When they don't fit in a row of up to seven, the row's last place is Show more, which shows them all. Drag one to put it somewhere else. Right-click a shortcut, or use the ⋯ that shows on it, to open it in a new tab, window or private window, copy its address, edit or remove it, or hide them all (Settings › General brings them back).
 
-A shortcut's icon comes from its site's `/favicon.ico` when you add it, and otherwise from the first page of that site you visit; until then it shows the first letter of its name. Shortcuts are saved to `tiles.json` in the app's data folder, a list for each profile, kept as `tiles.json.bad` if Lit can't read it. Private windows don't show them.
+A shortcut's icon comes from its site when you add it (an icon its home page names, or its `/favicon.ico`), and otherwise from the first page of that site you visit outside a private window; until then it shows the first letter of its name. Shortcuts are saved to `tiles.json` in the app's data folder, a list for each profile, kept as `tiles.json.bad` if Lit can't read it. Private windows don't show them.
 
 ## Quick search
 
