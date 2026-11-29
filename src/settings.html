@@ -448,6 +448,13 @@
     .extension-text { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
     .extension-name { overflow: hidden; font-size: 12.5px; font-weight: 500; letter-spacing: -.01em; white-space: nowrap; text-overflow: ellipsis; user-select: text; }
     .extension-version { margin-left: 6px; font-weight: 400; color: var(--dim); }
+    /* An extension with keyboard shortcuts lists them under its box: what
+       each does, and its keys to click and record anew. */
+    .extension-item { border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); }
+    .extension-item > .extension { box-shadow: none; }
+    .extension-shortcuts { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 12px 48px; }
+    .extension-shortcut { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+    .extension-shortcut > span { overflow: hidden; font-size: 11.5px; color: var(--sub); white-space: nowrap; text-overflow: ellipsis; }
     .extension-description {
       display: -webkit-box;
       overflow: hidden;
@@ -1210,7 +1217,55 @@
       const body = el('div', 'sites')
       element.append(row, heading, body)
       let shown = null
-      function extensionBox({ id, name, version, description, options, icon }) {
+      // A command's shortcut: click to record, then press it; Escape cancels
+      // and Delete removes it, as for Lit's own (see controls.shortcut).
+      function commandRow(id, name, { name: command, label, keys: shownKeys }) {
+        const row = el('div', 'extension-shortcut')
+        const keys = el('button', 'keys')
+        keys.type = 'button'
+        let recording = false
+        const draw = () => {
+          keys.textContent = recording ? 'Press keys' : shownKeys || 'None'
+          keys.classList.toggle('is-recording', recording)
+          keys.classList.toggle('is-none', !recording && !shownKeys)
+          keys.setAttribute('aria-label', recording
+            ? `${name}, ${label}: press the new shortcut, Escape to cancel, Delete to remove`
+            : `${name}, ${label} shortcut: ${shownKeys || 'none'}`)
+        }
+        const stop = () => {
+          if (!recording) return
+          recording = false
+          recorder = null
+          settings.record(false)
+          draw()
+        }
+        keys.addEventListener('click', () => {
+          if (recording) return stop()
+          recorder?.stop()
+          recording = true
+          recorder = {
+            stop,
+            pressed: (accelerator) => {
+              stop()
+              const ask = ++saves
+              settings.setExtensionShortcut(id, command, accelerator).then((next) => {
+                if (ask !== saves || !next) return
+                state = next
+                redraw({ extensions: next.error || '' })
+              })
+            },
+          }
+          settings.record(true, layout)
+          draw()
+        })
+        keys.addEventListener('blur', stop)
+        draw()
+        const words = el('span', '', label)
+        words.title = label
+        row.append(words, keys)
+        return row
+      }
+      function extensionBox({ id, name, version, description, options, icon, commands = [] }) {
         const box = el('div', 'extension')
         let picture
         if (icon) {
@@ -1249,7 +1304,13 @@
           })
         })
         box.append(remove)
-        return box
+        if (!commands.length) return box
+        const item = el('div', 'extension-item')
+        const list = el('div', 'extension-shortcuts')
+        list.setAttribute('aria-label', `${name} keyboard shortcuts`)
+        list.append(...commands.map((command) => commandRow(id, name, command)))
+        item.append(box, list)
+        return item
       }
       function build() {
         const hadFocus = body.contains(document.activeElement)

@@ -91,6 +91,7 @@ function fakeRouter() {
     tabs: { id: 'tabs', manifest: { permissions: ['tabs'] } },
     site: { id: 'site', manifest: { permissions: ['cookies', 'webNavigation'], host_permissions: ['https://*.a.com/*'], optional_host_permissions: ['https://c.com/*'] } },
     sub: { id: 'sub', manifest: { permissions: ['cookies'], host_permissions: ['https://mail.a.com/*'] } },
+    active: { id: 'active', manifest: { permissions: ['activeTab'] } },
   }
   // What each was granted, as the library keeps it, changed in place.
   const granted = new Map(Object.values(extensions).map(({ id, manifest }) => [id, { permissions: [...(manifest.permissions || [])], origins: [...(manifest.host_permissions || [])] }]))
@@ -123,6 +124,8 @@ function fakeRouter() {
   }
   const closed = []
   guard(router, {
+    // `active` was given tab 3 with a click.
+    hasActiveTab: (id, tabId) => id === 'active' && tabId === 3,
     extensionOf: (id) => extensions[id], indexOf: (id) => (id === 2 ? 1 : -1), isActive: (id) => id === 2 || id === 3, currentWindowId: () => 1,
     // Tab 1 has moved on to b.com since the library last heard.
     urlOf: (id) => (id === 1 ? 'https://b.com/' : tabs.find((tab) => tab.id === id)?.url),
@@ -158,6 +161,30 @@ test('guard grants only declared optional sites, and takes back the ones given u
   await assert.rejects(call('site', 'permissions.remove', { permissions: ['cookies'] }), /Required/)
   assert.equal(await call('site', 'permissions.remove', { origins: ['https://c.com/*'] }), true)
   await assert.rejects(call('site', 'cookies.set', { url: 'https://c.com/' }), /permission/)
+})
+
+test('guard shows a tab the person gave an extension (activeTab), and only that one', async () => {
+  const { call } = fakeRouter()
+  assert.equal((await call('active', 'tabs.get', 3)).url, 'https://c.com/')
+  assert.equal((await call('active', 'tabs.get', 2)).url, undefined)
+  assert.equal(await call('active', 'tabs.insertCSS', 3, { code: 'a{}' }), 'inserted')
+  await assert.rejects(call('active', 'tabs.insertCSS', 2, { code: 'a{}' }), /permission/)
+})
+
+test('guard asks nothing for what an extension already has', async () => {
+  const { call } = fakeRouter()
+  // The fake library would add the site again if asked; it isn't.
+  assert.equal(await call('site', 'permissions.request', { origins: ['https://mail.a.com/*'], permissions: ['cookies'] }), true)
+  assert.deepEqual((await call('site', 'permissions.getAll')).origins, ['https://*.a.com/*'])
+  await call('site', 'permissions.request', { origins: ['https://c.com/*'] })
+  assert.deepEqual((await call('site', 'permissions.getAll')).origins, ['https://*.a.com/*', 'https://c.com/*'])
+})
+
+test('guard matches tabs by address as Chrome does: any port, *. sites', async () => {
+  const { call } = fakeRouter()
+  assert.deepEqual((await call('tabs', 'tabs.query', { url: 'https://*.com/*' })).map((tab) => tab.id), [1, 2, 3])
+  assert.deepEqual((await call('tabs', 'tabs.query', { url: ['https://a.com/*', 'https://c.com/*'] })).map((tab) => tab.id), [1, 3])
+  assert.deepEqual((await call('tabs', 'tabs.query', { url: 'http://a.com/*' })).map((tab) => tab.id), [])
 })
 
 test('guard answers which tabs are active by each window, not the library\'s one active tab', async () => {
@@ -213,6 +240,11 @@ test('guard sends each extension events as it may see them', () => {
   router.sendEvent(undefined, 'cookies.onChanged', { cookie: { domain: '.a.com', path: '/', secure: true } })
   router.sendEvent(undefined, 'cookies.onChanged', { cookie: { domain: 'b.com', path: '/' } })
   assert.deepEqual(sent.map(({ target }) => target), ['site'])
+  sent.length = 0
+  // Bookmarks, history and downloads go only to those with the permission.
+  for (const name of ['bookmarks.onCreated', 'history.onVisited', 'downloads.onCreated', 'commands.onCommand']) router.listeners.set(name, [{ extensionId: 'none' }])
+  for (const name of ['bookmarks.onCreated', 'history.onVisited', 'downloads.onCreated', 'commands.onCommand']) router.sendEvent(undefined, name, {})
+  assert.deepEqual(sent.map(({ name }) => name), ['commands.onCommand'])
 })
 
 test('guard fails loudly when the library lacks a handler it guards', () => {

@@ -55,7 +55,7 @@ const SECTIONS = [
       {
         key: 'newTabPage',
         label: 'New tabs open',
-        description: 'An address or search. Leave empty for the search box.',
+        description: 'An address or search. Leave empty for the search box, or an extension’s new tab page if one has one.',
         type: 'text',
         placeholder: 'Search box',
         default: '',
