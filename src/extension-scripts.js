@@ -289,13 +289,14 @@ function createUserScripts({ ses, router, folder, tabOf, tabDetails }) {
     if (!extension) throw new Error('This script can’t message its extension.')
     if (!hasListener(extensionId, 'runtime.onUserScriptMessage')) throw new Error('Could not establish connection. Receiving end does not exist.')
     const request = ++requests
-    const answer = new Promise((resolve, reject) => answers.set(request, { resolve, reject }))
+    const answer = new Promise((resolve, reject) => answers.set(request, { resolve, reject, extensionId }))
     router.sendEvent(extensionId, 'runtime.onUserScriptMessage', request, sent, await senderOf(extension, event, number))
     return answer
   }
-  router.handle('userScripts.respond', (_event, request, response, none) => {
+  router.handle('userScripts.respond', (event, request, response, none) => {
     const waiting = answers.get(request)
-    if (!waiting) return
+    // Only the extension asked answers.
+    if (!waiting || waiting.extensionId !== event.extension.id) return
     answers.delete(request)
     if (none) waiting.reject(new Error('The message port closed before a response was received.'))
     else waiting.resolve(response)

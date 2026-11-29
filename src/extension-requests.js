@@ -180,6 +180,9 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     const initiator = request.initiator
     if (initiator?.startsWith('chrome-extension://') && initiator !== `chrome-extension://${state.extension.id}`) return false
     if (!needsSite) return true
+    // Where a request came from must be known to show it to one that may
+    // only see some sites: one the person started has none.
+    if (request.initiatorKnown === false) return false
     const rights = rightsFor(state.extension)
     const reaches = (url) => rights.origins.some((pattern) => matches(pattern, url))
     return reaches(request.url) && (!initiator || initiator.startsWith('chrome-extension://') || reaches(`${initiator}/`))
@@ -189,7 +192,24 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
   const needsSite = (state, type) => ['redirect', 'modifyHeaders'].includes(type) || !state.extension.manifest.permissions?.includes('declarativeNetRequest')
 
   // A request as src/dnr.js takes it, from Electron's details.
-  function describe(details) {
+  // Each tab's page load as it starts: its address and the origin of the
+  // frame that started it (null for one the person started), so a page's
+  // own load knows where it came from, which its referrer may not say.
+  const navigations = new WeakMap()
+  require('electron').app.on('web-contents-created', (_event, contents) => {
+    if (contents.session !== ses) return
+    contents.on('did-start-navigation', (navigation) => {
+      if (!navigation.isMainFrame || navigation.isSameDocument) return
+      let initiator = null
+      try {
+        initiator = navigation.initiator ? frameOrigin(navigation.initiator) ?? null : null
+      } catch {}
+      navigations.set(contents, { url: navigation.url, initiator })
+    })
+  })
+
+  // `before` is what was worked out for the request before a redirect.
+  function describe(details, before) {
     const type = dnr.TYPE_OF[details.resourceType] || 'other'
     let frame = null
     try {
@@ -199,13 +219,22 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     const tab = contents ? tabOf(contents) : null
     const frames = []
     let initiator
+    let initiatorKnown = true
     let frameId = -1
     let parentFrameId = -1
     // A frame can go as its request is looked at; then it has none.
     try {
       // A frame's own load is made from its parent; anything else from its frame.
       const from = type === 'main_frame' ? null : type === 'sub_frame' ? frame?.parent : frame
-      initiator = type === 'main_frame' || (!from && !contents) ? originOf(details.referrer) : from ? frameOrigin(from) : undefined
+      const navigation = type === 'main_frame' && contents ? navigations.get(contents) : null
+      if (before) ({ initiator, initiatorKnown } = before)
+      else if (navigation?.url === details.url) initiator = navigation.initiator ?? undefined
+      else if (from) initiator = frameOrigin(from)
+      else {
+        // Nothing else says: the referrer, if it has one.
+        initiator = originOf(details.referrer)
+        initiatorKnown = Boolean(initiator)
+      }
       for (let each = from; each; each = each.parent) {
         frames.push({ url: each.url, type: each.parent ? 'sub_frame' : 'main_frame', initiator: each.parent ? frameOrigin(each.parent) : undefined })
       }
@@ -223,14 +252,25 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
       tabId: tab ? tab.tabId : -1,
       windowId: tab ? tab.windowId : -1,
       initiator,
+      initiatorKnown,
       frames,
       frameId,
       parentFrameId,
     }
   }
 
-  // Tabs each extension was given with activeTab, by extension id.
+  // Tabs each extension was given with activeTab, by extension id: tab id ->
+  // the origin its page had then. The grant holds while the tab stays on that
+  // origin, whatever else is watching its requests.
   const activeTabs = new Map()
+  const tabOrigin = (tabId) => {
+    const page = require('electron').webContents.fromId(tabId)
+    return page && !page.isDestroyed() && page.session === ses ? originOf(page.getURL()) : undefined
+  }
+  const hasActiveTab = (extensionId, tabId) => {
+    const origin = activeTabs.get(extensionId)?.get(tabId)
+    return Boolean(origin) && origin === tabOrigin(tabId)
+  }
 
   // What extensions' rules made of each request, by its id, until it ends.
   const seen = new Map()
@@ -263,7 +303,7 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
 
   async function beforeRequest(details) {
     if (!WEB_SCHEMES.test(details.url)) return undefined
-    const request = describe(details)
+    const request = describe(details, seen.get(details.id)?.request)
     if (request.type === 'main_frame' && request.tabId >= 0) newPage(request.tabId)
     const before = seen.get(details.id)
     const results = []
@@ -443,7 +483,8 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     const set = (event, handler, on) => hub.set('extensions', event, on ? handler : null, { order: 10 })
     set('onBeforeRequest', async (details) => {
       const answer = await beforeRequest(details)
-      if (!answer) tell('onBeforeRequest', details)
+      // Listeners hear of it even when a rule blocks or redirects it.
+      tell('onBeforeRequest', details)
       return answer
     }, any)
     set('onBeforeSendHeaders', (details) => {
@@ -557,7 +598,7 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
   // opens another page or closes.
   handle('getMatchedRules', (state, filter = {}) => {
     const permissions = rightsFor(state.extension).permissions
-    const given = permissions.includes('activeTab') && Number.isInteger(filter.tabId) && activeTabs.get(state.extension.id)?.has(filter.tabId)
+    const given = permissions.includes('activeTab') && Number.isInteger(filter.tabId) && hasActiveTab(state.extension.id, filter.tabId)
     if (!permissions.includes('declarativeNetRequestFeedback') && !given) throw new Error('getMatchedRules needs the declarativeNetRequestFeedback permission, or activeTab for the tab.')
     const now = Date.now()
     state.matched = state.matched.filter((each) => each.tabId >= 0 || now - each.timeStamp < MATCH_MEMORY)
@@ -598,11 +639,12 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
       }
     },
     // The person used an extension on a tab (activeTab).
-    hasActiveTab: (extensionId, tabId) => Boolean(activeTabs.get(extensionId)?.has(tabId)),
+    hasActiveTab,
     grantActiveTab(extensionId, tabId) {
-      if (!Number.isInteger(tabId) || tabId < 0) return
-      if (!activeTabs.has(extensionId)) activeTabs.set(extensionId, new Set())
-      activeTabs.get(extensionId).add(tabId)
+      const origin = Number.isInteger(tabId) && tabId >= 0 ? tabOrigin(tabId) : undefined
+      if (!origin) return
+      if (!activeTabs.has(extensionId)) activeTabs.set(extensionId, new Map())
+      activeTabs.get(extensionId).set(tabId, origin)
     },
     // An extension was removed for good: its saved rules go too.
     forget(id) {
