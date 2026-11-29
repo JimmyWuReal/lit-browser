@@ -4,6 +4,9 @@
 set -e
 cd "$(dirname "$0")/.."
 
+# Bring node_modules up to date first: the build packs whatever is installed,
+# so a dependency added since the last install would be missing at startup.
+npm install
 npx electron-builder
 
 # electron-builder names the folder by architecture (mac-arm64 or mac).
