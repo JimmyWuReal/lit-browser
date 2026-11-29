@@ -99,7 +99,7 @@ function fakeRouter() {
   handle('permissions.remove', () => true)
   for (const name of ['cookies.set', 'cookies.remove']) handle(name, (_event, details) => ({ name, details }))
   handle('cookies.get', (_event, { name }) => ({ name, domain: '.a.com', path: '/', secure: true }))
-  handle('cookies.getAll', () => cookies)
+  handle('cookies.getAll', (_event, { name } = {}) => cookies.filter((cookie) => name === undefined || cookie.name === name))
   handle('tabs.get', (_event, id) => tabs.find((tab) => tab.id === id))
   handle('tabs.insertCSS', () => 'inserted')
   for (const name of ['tabs.getCurrent', 'tabs.create', 'tabs.update']) handle(name, () => tabs[0])
@@ -127,7 +127,9 @@ test('guard lets only extensions with the cookies permission and the site reach 
   await assert.rejects(call('none', 'cookies.get', { url: 'https://a.com/' }), /permission/)
   await assert.rejects(call('tabs', 'cookies.getAll', {}), /permission/)
   await assert.rejects(call('site', 'cookies.set', { url: 'https://b.com/' }), /permission/)
-  assert.equal((await call('site', 'cookies.remove', { url: 'https://www.a.com/' })).name, 'cookies.remove')
+  assert.equal((await call('site', 'cookies.remove', { url: 'https://www.a.com/', name: 'a' })).name, 'cookies.remove')
+  // Removing a cookie of the whole domain needs the whole domain.
+  await assert.rejects(call('sub', 'cookies.remove', { url: 'https://mail.a.com/', name: 'a' }), /permission/)
   assert.deepEqual((await call('site', 'cookies.getAll', {})).map((cookie) => cookie.name), ['a'])
   // A cookie for the whole domain needs the whole domain, to read or set.
   assert.equal(await call('sub', 'cookies.get', { url: 'https://mail.a.com/', name: 'shared' }), null)
@@ -212,6 +214,8 @@ test('addedWarnings asks about a site none before reached, even when the wording
   // not as a script where a host permission was.
   assert.deepEqual(addedWarnings({ content_scripts: [{ matches: ['https://a.com/*'] }] }, { content_scripts: [{ matches: ['https://a.com/*'] }], host_permissions: ['https://a.com/*'] }), ['Read and change your data on a.com'])
   assert.deepEqual(addedWarnings({ host_permissions: ['https://a.com/*'] }, { host_permissions: ['https://a.com/*'], content_scripts: [{ matches: ['https://a.com/*'] }] }), [])
+  // Cookies, which Chrome doesn't word, ask too.
+  assert.deepEqual(addedWarnings({ host_permissions: ['https://a.com/*'] }, { host_permissions: ['https://a.com/*'], permissions: ['cookies'] }), ['Read and change your cookies on the sites it can reach'])
   // A permission worded as one already had asks nothing.
   assert.deepEqual(addedWarnings({ permissions: ['tabs'] }, { permissions: ['tabs', 'webNavigation'] }), [])
 })

@@ -56,8 +56,11 @@ function hostOf(pattern) {
   return match[1].replace(/^\*\./, '').replace(/:\d+$/, '')
 }
 
-// Chrome's wording for the permissions that get one, in its order.
+// Chrome's wording for the permissions that get one, in its order. Lit also
+// words `cookies`, which Chrome doesn't: with a site, it reads the site's
+// sign-ins, so adding it (or an update adding it) should say so.
 const PERMISSIONS = [
+  [['cookies'], 'Read and change your cookies on the sites it can reach'],
   [['history'], 'Read and change your browsing history'],
   [['tabs', 'webNavigation'], 'Read your browsing history'],
   [['bookmarks'], 'Read and change your bookmarks'],
@@ -253,6 +256,16 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
       if (name === 'cookies.set' && details.domain && !reachesCookie(rights, { domain: details.domain, path: details.path, secure: details.secure })) refuse(name)
       return run(details)
     })
+  }
+  // Removing takes every cookie of that name the page gets, some maybe its
+  // whole domain's, which the extension must reach too.
+  const findCookies = handlerOf('cookies.getAll').callback
+  const remove = handlerOf('cookies.remove')
+  const checkedRemove = remove.callback
+  remove.callback = async (event, details, ...rest) => {
+    const named = await findCookies(event, { url: details?.url, name: details?.name })
+    if (Array.isArray(named) && named.some((cookie) => !reachesCookie(granted(event.extension), cookie))) refuse('cookies.remove')
+    return checkedRemove(event, details, ...rest)
   }
   // The cookie found for a page may be its whole domain's (a sign-in shared
   // with other sites), which the extension must reach too, as in getAll.
