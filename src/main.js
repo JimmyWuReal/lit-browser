@@ -2381,8 +2381,10 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
 
   // A new tab at `index`, made the active one unless it opens in the
   // `background`; the rest is what it opens with (see open in src/tab.js).
-  function addTab({ url, webContents, history, referrer, background = false, index = tabs.length } = {}) {
+  // `newTabPage`: the tab opens on what new tabs open (see newTabUrl).
+  function addTab({ url, webContents, history, referrer, background = false, index = tabs.length, newTabPage = false } = {}) {
     const tab = new Tab(host, { started: Boolean(url || webContents || history) })
+    tab.newTabPage = newTabPage
     tabs.splice(index, 0, tab)
     tab.open({ url, webContents, history, referrer })
     if (background) sync()
@@ -2408,10 +2410,11 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
 
   // A new tab from ⌘T or the + button, filled as Settings says. ⌘T places it
   // as Settings says too; the + button (`atEnd`) always adds it last.
-  function newTab(url = newTabUrl(), atEnd = false) {
+  function newTab(url, atEnd = false) {
     const current = active()
     addTab({
-      url,
+      url: url || newTabUrl(),
+      newTabPage: !url && Boolean(newTabUrl()),
       index: !atEnd && profile.settings.newTabPosition === 'next' && current ? tabs.indexOf(current) + 1 : tabs.length,
     })
   }
@@ -3667,7 +3670,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     refreshSidePanel,
     openForExtension({ url, active = true, index }) {
       if (active) closePopup()
-      return addTab({ url: url || newTabUrl(), background: !active, index: Number.isInteger(index) && index >= 0 && index <= tabs.length ? index : tabs.length }).page
+      return addTab({ url: url || newTabUrl(), newTabPage: !url && Boolean(newTabUrl()), background: !active, index: Number.isInteger(index) && index >= 0 && index <= tabs.length ? index : tabs.length }).page
     },
     activePage: () => active()?.page,
     // An extension was added, updated or removed: Settings lists them.
@@ -3762,10 +3765,13 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     // Records the pages still loading, as Lit quits.
     settleAll: () => { for (const tab of tabs) tab.settle() },
     sleepIdle,
-    // Whether a tab is on a page rather than a new tab (the search box, the
-    // New tabs open address or an extension's new tab page, with nothing
-    // visited from it), so the window is worth reopening.
-    hasPages: () => !isPrivate && tabs.some((tab) => tab.sessionHistory()?.entries.some(({ url }) => url !== newTabUrl() && !isNewTabPage(url))),
+    // Whether a tab is on a page rather than a new tab, so the window is
+    // worth reopening. A new tab is on the search box, or still on the one
+    // page it opened on (the New tabs open address or an extension's new
+    // tab page, wherever that led), its whole back/forward list counted even
+    // while Save history is off.
+    hasPages: () => !isPrivate && tabs.some((tab) => tab.sessionHistory()
+      && !(tab.newTabPage && (tab.liveHistory() || tab.history || tab.pendingHistory())?.entries.length === 1)),
     // What reopening this window at the next launch needs (see src/session.js).
     snapshot: () => (tabs.length && !isPrivate ? closedWindow(tabs.map((tab) => tab.sessionHistory()), Math.max(tabs.indexOf(active()), 0)) : null),
     historyChanged() {

@@ -501,13 +501,33 @@ test('a closed window reopens with its tabs, and the session is saved', async (w
 })
 
 test('a session of only new tabs isn\'t kept to reopen', async (win) => {
+  const sessionFile = path.join(userData, 'session.json')
+  const saved = (url) => waitFor(() => fs.existsSync(sessionFile) && fs.readFileSync(sessionFile, 'utf8').includes(url), `the session to be saved with ${url}`)
+  const forgotten = () => waitFor(() => !fs.existsSync(sessionFile), 'the session to be forgotten')
   await lit(win, 'newTab')
   await visit(win, 'Alpha')
-  const sessionFile = path.join(userData, 'session.json')
-  await waitFor(() => fs.existsSync(sessionFile) && fs.readFileSync(sessionFile, 'utf8').includes(`${base}/page/Alpha`), 'the session to be saved')
+  await saved(`${base}/page/Alpha`)
   // Left with its blank tab, the window isn't worth reopening.
   await lit(win, 'closeTab', (await activeTab(win)).id)
-  await waitFor(() => !fs.existsSync(sessionFile), 'the session to be forgotten')
+  await forgotten()
+  // A tab on the New tabs open address is a new tab too, though Chromium
+  // writes the address its own way (with a slash), until it goes elsewhere.
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  await settings.executeJavaScript(`window.lit.settings.set('newTabPage', ${JSON.stringify(base)})`)
+  try {
+    await visit(win, 'Alpha')
+    await saved(`${base}/page/Alpha`)
+    const page = await activeTab(win)
+    await lit(win, 'newTab')
+    await waitForActive(win, (tab) => tab.id !== page.id && tab.url === `${base}/` && !tab.loading, 'the new tab page')
+    await lit(win, 'closeTab', page.id)
+    await forgotten()
+    await visit(win, 'Beta')
+    await saved(`${base}/page/Beta`)
+  } finally {
+    await settings.executeJavaScript("window.lit.settings.set('newTabPage', '')")
+  }
 })
 
 test('Keep the last window open keeps only the last window', async (win) => {
