@@ -6,8 +6,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
 const chrome = require('../src/chrome')
-const bookmarkStore = require('../src/bookmarks')
-const historyStore = require('../src/history')
+const share = require('../src/import')
 
 const EPOCH = 11644473600000
 const toChrome = (ms) => (ms + EPOCH) * 1000
@@ -73,6 +72,27 @@ test('profiles: none without Chrome, folder names without Local State', () => {
   assert.deepEqual(chrome.profiles(root), [{ id: 'Default', name: 'Default' }])
 })
 
+test('profiles: Chromium’s name for a profile no one named is its folder', () => {
+  const root = fakeChrome()
+  for (const id of ['Default', 'Profile 1']) {
+    fs.mkdirSync(path.join(root, id))
+    fs.writeFileSync(path.join(root, id, 'History'), '')
+  }
+  fs.writeFileSync(path.join(root, 'Local State'), JSON.stringify({ profile: { info_cache: { Default: { name: 'Your Chromium' }, 'Profile 1': { name: 'Person 1' } } } }))
+  assert.deepEqual(chrome.profiles(root).map((profile) => profile.name), ['Default', 'Profile 1'])
+})
+
+test('profiles: older Opera’s profile in the root itself, unless a Default folder has data', () => {
+  const root = fakeChrome()
+  fs.writeFileSync(path.join(root, 'History'), '')
+  fs.mkdirSync(path.join(root, 'Profile 2'))
+  fs.writeFileSync(path.join(root, 'Profile 2', 'Bookmarks'), '{}')
+  assert.deepEqual(chrome.profiles(root), [{ id: '', name: 'Default' }, { id: 'Profile 2', name: 'Profile 2' }])
+  fs.mkdirSync(path.join(root, 'Default'))
+  fs.writeFileSync(path.join(root, 'Default', 'History'), '')
+  assert.deepEqual(chrome.profiles(root).map((profile) => profile.id), ['Default', 'Profile 2'])
+})
+
 test('isProfileId refuses anything but Chrome’s profile folders', () => {
   for (const id of ['Default', 'Profile 1', 'Profile 23']) assert.ok(chrome.isProfileId(id), id)
   for (const id of ['../Default', 'Profile 1/..', 'Guest Profile', '', null]) assert.ok(!chrome.isProfileId(id), String(id))
@@ -99,7 +119,7 @@ test('readBookmarks flattens folders into Lit’s one level', () => {
     { title: 'Work', items: [{ title: 'B', url: 'https://b.com/' }, { title: 'C', url: 'https://c.com/x' }] },
     { title: 'Other bookmarks', items: [{ title: 'D', url: 'https://d.com/' }] },
   ])
-  assert.equal(chrome.countBookmarks(chrome.readBookmarks(folder)), 4)
+  assert.equal(share.countBookmarks(chrome.readBookmarks(folder)), 4)
 })
 
 test('readBookmarks reads the Google account’s bookmarks first, and counts each once', () => {
@@ -109,7 +129,7 @@ test('readBookmarks reads the Google account’s bookmarks first, and counts eac
   fs.writeFileSync(path.join(folder, 'Bookmarks'), roots([{ type: 'url', name: 'Both', url: 'https://both.com/' }], [{ type: 'url', name: 'Local', url: 'https://local.com/' }]))
   const items = chrome.readBookmarks(folder)
   assert.deepEqual(items.map((item) => item.url || item.title), ['https://account.com/', 'https://both.com/', 'https://both.com/', 'Other bookmarks'])
-  assert.equal(chrome.countBookmarks(items), 3)
+  assert.equal(share.countBookmarks(items), 3)
 })
 
 test('readBookmarks: none without a file, throws on a broken one', () => {
@@ -117,30 +137,6 @@ test('readBookmarks: none without a file, throws on a broken one', () => {
   assert.deepEqual(chrome.readBookmarks(folder), [])
   fs.writeFileSync(path.join(folder, 'Bookmarks'), '{ not json')
   assert.throws(() => chrome.readBookmarks(folder))
-})
-
-test('mergeBookmarks adds to the bar and to folders by name, skipping what is there', () => {
-  let list = [bookmarkStore.page({ title: 'A', url: 'https://a.com/' }), bookmarkStore.folder('Work')]
-  list = bookmarkStore.add(list, bookmarkStore.page({ title: 'B', url: 'https://b.com/' }), list[1].id)
-  const imported = [
-    { title: 'A again', url: 'https://a.com/' },
-    { title: 'E', url: 'https://e.com/' },
-    { title: 'Work', items: [{ title: 'B', url: 'https://b.com/' }, { title: 'A', url: 'https://a.com/' }] },
-    { title: 'Other bookmarks', items: [{ title: 'D', url: 'https://d.com/' }] },
-  ]
-  const { list: merged, added } = chrome.mergeBookmarks(list, imported)
-  assert.equal(added, 3)
-  const shape = (items) => items.map((item) => (item.items ? { title: item.title, items: shape(item.items) } : item.url))
-  assert.deepEqual(shape(merged), [
-    'https://a.com/',
-    { title: 'Work', items: ['https://b.com/', 'https://a.com/'] },
-    'https://e.com/',
-    { title: 'Other bookmarks', items: ['https://d.com/'] },
-  ])
-  // Again, nothing new.
-  const again = chrome.mergeBookmarks(merged, imported)
-  assert.equal(again.added, 0)
-  assert.equal(again.list, merged)
 })
 
 test('readHistory reads pages since a time, newest first, from a copy', () => {
@@ -153,14 +149,14 @@ test('readHistory reads pages since a time, newest first, from a copy', () => {
     { url: 'chrome://history/', time: NOW - DAY },
     { url: 'about:blank', time: NOW - DAY },
   ])
-  assert.deepEqual(chrome.readHistory(folder, chrome.since('month', NOW)), [
+  assert.deepEqual(chrome.readHistory(folder, share.since('month', NOW)), [
     { url: 'https://new.com/', title: 'New', time: NOW - DAY },
     { url: 'https://mid.com/', title: '', time: NOW - 10 * DAY },
   ])
   assert.equal(chrome.readHistory(folder).length, 3)
   assert.deepEqual(chrome.countHistory(folder, NOW), { week: 1, month: 2, quarter: 3, all: 3 })
   // Nothing left behind.
-  assert.ok(!fs.readdirSync(os.tmpdir()).some((name) => name.startsWith('lit-chrome-') && fs.existsSync(path.join(os.tmpdir(), name, 'db'))))
+  assert.ok(!fs.readdirSync(os.tmpdir()).some((name) => name.startsWith('lit-import-') && fs.existsSync(path.join(os.tmpdir(), name, 'db'))))
 })
 
 test('readHistory reads a copy while Chrome holds the file locked', () => {
@@ -181,54 +177,6 @@ test('readHistory and countHistory: nothing without a History file', () => {
   const folder = fakeChrome()
   assert.deepEqual(chrome.readHistory(folder), [])
   assert.deepEqual(chrome.countHistory(folder, NOW), { week: 0, month: 0, quarter: 0, all: 0 })
-})
-
-test('since: a range’s oldest time, 0 for all', () => {
-  assert.equal(chrome.since('week', NOW), NOW - 7 * DAY)
-  assert.equal(chrome.since('quarter', NOW), NOW - 90 * DAY)
-  assert.equal(chrome.since('all', NOW), 0)
-})
-
-test('mergeHistory keeps the later visit and a title, within the limit', () => {
-  const entries = [
-    { url: 'https://both.com/', title: 'Lit title', time: 50 },
-    { url: 'https://lit.com/', title: 'Lit', time: 40 },
-    { url: 'https://untitled.com/', title: '', time: 10 },
-  ]
-  const imported = [
-    { url: 'https://chrome.com/', title: 'Chrome', time: 60 },
-    { url: 'https://both.com/', title: 'Chrome title', time: 20 },
-    { url: 'https://untitled.com/', title: 'Found', time: 5 },
-    { url: 'javascript:void(0)', title: '', time: 70 },
-  ]
-  const { entries: merged, added } = chrome.mergeHistory(entries, imported)
-  assert.equal(added, 1)
-  assert.deepEqual(merged, [
-    { url: 'https://chrome.com/', title: 'Chrome', time: 60 },
-    { url: 'https://both.com/', title: 'Lit title', time: 50 },
-    { url: 'https://lit.com/', title: 'Lit', time: 40 },
-    { url: 'https://untitled.com/', title: 'Found', time: 10 },
-  ])
-  // A later visit in Chrome moves Lit's entry up.
-  assert.deepEqual(chrome.mergeHistory(entries, [{ url: 'https://lit.com/', title: '', time: 99 }]).entries[0], { url: 'https://lit.com/', title: 'Lit', time: 99 })
-})
-
-test('mergeHistory never pushes out Lit’s own pages: new ones fill only the room left', () => {
-  const full = Array.from({ length: historyStore.LIMIT }, (_, i) => ({ url: `https://lit.com/${i}`, title: '', time: 1000 + i }))
-  const imported = [{ url: 'https://new.com/', title: '', time: 99999 }, { url: 'https://lit.com/0', title: 'Zero', time: 99998 }]
-  const { entries: merged, added } = chrome.mergeHistory(full, imported)
-  assert.equal(added, 0)
-  assert.equal(merged.length, historyStore.LIMIT)
-  // A page in both still takes Chrome's later visit.
-  assert.deepEqual(merged[0], { url: 'https://lit.com/0', title: 'Zero', time: 99998 })
-  // Room for two: the newest two new pages come.
-  const most = full.slice(2)
-  const newer = [1, 2, 3].map((i) => ({ url: `https://new.com/${i}`, title: '', time: 100 * i }))
-  const next = chrome.mergeHistory(most, newer)
-  assert.equal(next.added, 2)
-  assert.equal(next.entries.length, historyStore.LIMIT)
-  assert.deepEqual(next.entries.filter((entry) => entry.url.startsWith('https://new.com/')).map((entry) => entry.url), ['https://new.com/3', 'https://new.com/2'])
-  assert.ok(most.every((entry) => next.entries.some((each) => each.url === entry.url)))
 })
 
 test('decrypt reads Chrome’s v10 passwords with its key', () => {
@@ -258,7 +206,7 @@ test('readLogins reads both stores, the account’s first, without duplicates', 
     ['http://b.com:8080', 'b', 'b'],
   ])
   assert.deepEqual(never, ['https://never.com'])
-  assert.deepEqual(chrome.countLogins(folder), { logins: 3, never: 1 })
+  assert.deepEqual(share.countLogins(chrome.readLogins(folder)), { logins: 3, never: 1 })
   assert.deepEqual(chrome.readLogins(fakeChrome()), { logins: [], never: [] })
 })
 
@@ -274,7 +222,7 @@ test('mergeLogins re-encrypts new logins from a copy that reads, and keeps Lit�
     ],
     never: ['https://never.com'],
   }
-  const result = chrome.mergeLogins(store, imported, KEY, hide)
+  const result = share.mergeLogins(store, imported, (copy) => chrome.decrypt(copy, KEY), hide)
   assert.equal(result.added, 2)
   assert.equal(result.unreadable, 1)
   assert.deepEqual(result.store.logins.map(({ site, username, secret }) => [site, username, secret]), [
@@ -284,7 +232,98 @@ test('mergeLogins re-encrypts new logins from a copy that reads, and keeps Lit�
   ])
   assert.deepEqual(result.store.never, ['https://never.com'])
   // Only new logins need the key; never-save sites import without one.
-  assert.deepEqual(chrome.newLogins(store, imported.logins).map(({ site, username }) => `${username}@${site}`), ['other@https://a.com', 'b@https://b.com', '@https://c.com'])
-  assert.deepEqual(chrome.mergeLogins(store, { logins: [], never: imported.never }, null, hide), { store: { ...store, never: ['https://never.com'] }, added: 0, unreadable: 0 })
-  assert.deepEqual(chrome.mergeLogins(store, imported, KEY, () => null), { error: 'Couldn’t encrypt passwords with the Keychain.' })
+  assert.deepEqual(share.newLogins(store, imported.logins).map(({ site, username }) => `${username}@${site}`), ['other@https://a.com', 'b@https://b.com', '@https://c.com'])
+  assert.deepEqual(share.mergeLogins(store, { logins: [], never: imported.never }, null, hide), { store: { ...store, never: ['https://never.com'] }, added: 0, unreadable: 0 })
+  assert.deepEqual(share.mergeLogins(store, imported, (copy) => chrome.decrypt(copy, KEY), () => null), { error: 'Couldn’t encrypt passwords with the Keychain.' })
+})
+
+// Arc's sidebar: [id, item…] lists, spaces and favorites owned by a profile.
+function arcSidebar(items, spaces, favorites) {
+  const file = path.join(fakeChrome(), 'StorableSidebar.json')
+  fs.writeFileSync(file, JSON.stringify({
+    sidebar: {
+      containers: [{ global: {} }, {
+        items: items.flatMap((item) => [item.id, item]),
+        spaces: spaces.flatMap((space) => [space.id, space]),
+        topAppsContainerIDs: favorites.flatMap(([owner, id]) => [owner, id]),
+      }],
+    },
+  }))
+  return file
+}
+const mine = { custom: { _0: { directoryBasename: 'Profile 3', machineID: 'M' } } }
+// A pinned tab: its own title if it was renamed, else the page's (`saved`).
+const tab = (id, title, url, saved = 'Page title') => ({ id, title, childrenIds: [], data: { tab: { savedURL: url, savedTitle: saved } } })
+const list = (id, title, children, data = { list: {} }) => ({ id, title, childrenIds: children, data })
+
+test('arcBookmarks: a profile’s favorites go on the bar, each of its spaces’ pinned tabs into a folder', () => {
+  const file = arcSidebar([
+    list('favs', null, ['f1', 'f2'], { itemContainer: { containerType: { topApps: { _0: mine } } } }),
+    tab('f1', 'Mail', 'https://mail.com/'),
+    tab('f2', null, 'https://cal.com/', 'Calendar'),
+    list('pinned', null, ['t1', 'folder', 'loop'], { itemContainer: { containerType: { spaceItems: { _0: 'space' } } } }),
+    tab('t1', 'Docs', 'https://docs.com/'),
+    list('folder', 'Reading', ['t2', 'inner']),
+    tab('t2', 'Blog', 'https://blog.com/'),
+    list('inner', 'Deeper', ['t3']),
+    tab('t3', 'Deep', 'https://deep.com/'),
+    // A list that holds itself is read once.
+    list('loop', 'Loop', ['loop', 't1']),
+    list('unpinned', null, ['t4']),
+    tab('t4', 'Open tab', 'https://open.com/'),
+    list('otherFavs', null, ['o1']),
+    tab('o1', 'Theirs', 'https://theirs.com/'),
+    list('otherPinned', null, ['o2']),
+    tab('o2', 'Other', 'https://other.com/'),
+  ], [
+    { id: 'space', title: 'Work', containerIDs: ['pinned', 'pinned', 'unpinned', 'unpinned'], profile: mine },
+    { id: 'blank', title: '  ', containerIDs: ['unpinned', 'unpinned'], profile: mine },
+    // Newer Arc names the containers with objects, in any order.
+    { id: 'theirs', title: 'Home', newContainerIDs: [{ unpinned: { _0: { shared: {} } } }, 'x', { pinned: {} }, 'otherPinned'], profile: { default: true } },
+  ], [[{ default: {} }, 'otherFavs'], [mine, 'favs']])
+  assert.deepEqual(chrome.arcBookmarks(file, 'Profile 3'), [
+    { title: 'Mail', url: 'https://mail.com/' },
+    { title: 'Calendar', url: 'https://cal.com/' },
+    { title: 'Work', items: [{ title: 'Docs', url: 'https://docs.com/' }, { title: 'Blog', url: 'https://blog.com/' }, { title: 'Deep', url: 'https://deep.com/' }] },
+  ])
+  assert.deepEqual(chrome.arcBookmarks(file, 'Default'), [
+    { title: 'Theirs', url: 'https://theirs.com/' },
+    { title: 'Home', items: [{ title: 'Other', url: 'https://other.com/' }] },
+  ])
+  assert.deepEqual(chrome.arcBookmarks(file, 'Profile 9'), [])
+})
+
+test('arcBookmarks: none without the file, throws on a broken one', () => {
+  const file = path.join(fakeChrome(), 'StorableSidebar.json')
+  assert.deepEqual(chrome.arcBookmarks(file, 'Default'), [])
+  fs.writeFileSync(file, '{ nope')
+  assert.throws(() => chrome.arcBookmarks(file, 'Default'))
+  fs.writeFileSync(file, JSON.stringify({ sidebar: { containers: 'odd' } }))
+  assert.deepEqual(chrome.arcBookmarks(file, 'Default'), [])
+})
+
+test('BROWSERS: each built on Chromium, with its own Keychain item', () => {
+  assert.deepEqual(chrome.BROWSERS.map((browser) => browser.id), ['chrome', 'arc', 'brave', 'edge', 'opera', 'vivaldi', 'chromium'])
+  for (const browser of chrome.BROWSERS) assert.equal(browser.keychain, true, browser.id)
+  assert.deepEqual(Object.fromEntries(chrome.BROWSERS.map((browser) => [browser.id, browser.services])), {
+    chrome: ['Chrome Safe Storage'],
+    arc: ['Arc Safe Storage'],
+    brave: ['Brave Safe Storage', 'Brave Browser Safe Storage'],
+    edge: ['Microsoft Edge Safe Storage'],
+    opera: ['Opera Safe Storage'],
+    vivaldi: ['Vivaldi Safe Storage'],
+    chromium: ['Chromium Safe Storage'],
+  })
+})
+
+test('firstKey takes the first Keychain item that gives a key', async () => {
+  const tried = []
+  const read = async (service) => {
+    tried.push(service)
+    if (service === 'B') return 'key'
+    throw new Error(`No ${service}.`)
+  }
+  assert.equal(await chrome.firstKey(['A', 'B', 'C'], read), 'key')
+  assert.deepEqual(tried, ['A', 'B'])
+  await assert.rejects(chrome.firstKey(['A', 'C'], read), /No C/)
 })
