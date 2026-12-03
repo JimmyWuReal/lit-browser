@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const permissions = require('../src/permissions')
 const { Tab } = require('../src/tab')
+const { HTMLVideoElement, FakeDocument, fakeFrame } = require('./fake-dom')
 
 // Stand-ins for Electron's WebContents and the tab's window: just what a tab
 // uses, with a back/forward list that pages commit to as Chromium's would.
@@ -37,7 +38,8 @@ class FakePage extends EventEmitter {
     this.loads = []
     this.finds = []
     this.closed = null
-    this.mainFrame = { frames: [] }
+    // Its frames, the top one first (see fakeFrame in fake-dom.js).
+    this.mainFrame = { frames: [], framesInSubtree: [] }
     // What a script run in the page answers, by its code.
     this.answer = () => undefined
   }
@@ -120,6 +122,7 @@ function fakeHost({ settings = {}, isPrivate = false } = {}) {
     has: (tab) => host.tabs.includes(tab),
     isActive: (tab) => host.active === tab,
     isShown: (tab) => host.active === tab,
+    inSight: (tab) => host.active === tab,
     indexOf: (tab) => host.tabs.indexOf(tab),
     addTab: (options) => ({ ...options, page: new FakePage() }),
     removeTab: (tab) => { host.tabs.splice(host.tabs.indexOf(tab), 1); host.removed.push(tab) },
@@ -322,14 +325,14 @@ test('with Save history off, a tab is reopened next launch only on its page', ()
   assert.deepEqual(tab.sessionHistory(), { entries: [{ url: 'https://b.test/', title: 'B' }], index: 0 })
 })
 
-test('a tab falls asleep with its history and muting, and wakes on the same page', () => {
+test('a tab falls asleep with its history and muting, and wakes on the same page', async () => {
   const host = fakeHost()
   const tab = openTab(host, { url: 'https://a.test/' })
   const [page] = host.pages
   page.visit('https://a.test/', 'A')
   page.visit('https://b.test/', 'B')
   page.muted = true
-  tab.sleep()
+  await tab.sleep()
   assert.deepEqual(page.closed, { waitForBeforeUnload: true })
   page.destroy()
   assert.deepEqual(host.removed, [])
@@ -349,18 +352,126 @@ test('a tab falls asleep with its history and muting, and wakes on the same page
   assert.equal(host.visits.length, 2)
 })
 
-test('a page that objects to being left stays awake, without asking', () => {
+test('a page that objects to being left stays awake, without asking', async () => {
   const host = fakeHost()
   const tab = openTab(host, { url: 'https://a.test/' })
   const [page] = host.pages
   page.visit('https://a.test/', 'A')
   host.confirmLeave = () => assert.fail('asked')
-  tab.sleep()
+  await tab.sleep()
   let prevented = false
   page.emit('will-prevent-unload', { preventDefault: () => { prevented = true } })
   assert.equal(prevented, false)
   assert.equal(tab.sleeping, null)
   assert.equal(tab.keepAwake, true)
+})
+
+// A page whose frames show `documents`, one per frame, sharing `screen`'s
+// picture in picture window.
+function withVideos(page, screen, ...elementsOfFrames) {
+  page.mainFrame.framesInSubtree = elementsOfFrames.map((elements) => fakeFrame(new FakeDocument(screen, elements)))
+  return page.mainFrame.framesInSubtree
+}
+
+test('a page with a video in picture in picture stays awake', async () => {
+  const host = fakeHost()
+  const tab = openTab(host, { url: 'https://a.test/' })
+  const [page] = host.pages
+  page.visit('https://a.test/', 'A')
+  const screen = {}
+  withVideos(page, screen, [new HTMLVideoElement({ playing: true })])
+  assert.equal(await tab.togglePictureInPicture(), true)
+  await tab.sleep()
+  assert.equal(page.closed, null)
+  assert.equal(tab.sleeping, undefined)
+  screen.pip = null
+  await tab.sleep()
+  assert.deepEqual(page.closed, { waitForBeforeUnload: true })
+})
+
+test('Picture in Picture takes the best video of any frame in, with a click, and back out', async () => {
+  const host = fakeHost()
+  const tab = openTab(host, { url: 'https://a.test/' })
+  const [page] = host.pages
+  page.visit('https://a.test/', 'A')
+  const screen = {}
+  const playing = new HTMLVideoElement({ playing: true, width: 320, height: 180 })
+  const [top, frame] = withVideos(page, screen, [new HTMLVideoElement({ width: 1280, height: 720 })], [playing])
+  assert.equal(await tab.togglePictureInPicture(), true)
+  assert.equal(screen.pip, playing)
+  // Only entering counts as a click on the page.
+  assert.deepEqual(frame.gestures, [false, false, true])
+  assert.deepEqual(top.gestures, [false, false])
+  assert.equal(await tab.togglePictureInPicture(), true)
+  assert.equal(screen.pip, null)
+  // A page with no video does nothing.
+  withVideos(page, screen, [])
+  assert.equal(await tab.togglePictureInPicture(), false)
+})
+
+// A tab playing a video in `host`, then left for another.
+async function leaveVideo(host, video = new HTMLVideoElement({ playing: true })) {
+  const tab = openTab(host, { url: 'https://a.test/' })
+  const page = host.pages.at(-1)
+  page.visit('https://a.test/', 'A')
+  const screen = {}
+  withVideos(page, screen, [video])
+  page.emit('audio-state-changed', { audible: true })
+  host.active = openTab(host, { url: 'https://b.test/' })
+  await tab.leftSight()
+  return { tab, page, screen, video }
+}
+
+test('a video playing with sound goes into picture in picture as its tab is left, and back on return', async () => {
+  const host = fakeHost({ settings: { autoPictureInPicture: true } })
+  const { tab, screen, video } = await leaveVideo(host)
+  assert.equal(screen.pip, video)
+  host.active = tab
+  tab.cameIntoSight()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(screen.pip, null)
+})
+
+test('a tab shown again while its video goes in takes it back out', async () => {
+  const host = fakeHost({ settings: { autoPictureInPicture: true } })
+  const tab = openTab(host, { url: 'https://a.test/' })
+  const [page] = host.pages
+  page.visit('https://a.test/', 'A')
+  const screen = {}
+  withVideos(page, screen, [new HTMLVideoElement({ playing: true })])
+  page.emit('audio-state-changed', { audible: true })
+  host.active = openTab(host, { url: 'https://b.test/' })
+  const leaving = tab.leftSight()
+  host.active = tab
+  tab.cameIntoSight()
+  await leaving
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(screen.pip, null)
+})
+
+test('leaving a tab leaves its video alone unless Settings says, it plays with sound, and is not in already', async () => {
+  const off = await leaveVideo(fakeHost({ settings: { autoPictureInPicture: false } }))
+  assert.equal(off.screen.pip, undefined)
+  const muted = await leaveVideo(fakeHost({ settings: { autoPictureInPicture: true } }), new HTMLVideoElement({ playing: true, muted: true }))
+  assert.equal(muted.screen.pip, undefined)
+  const paused = await leaveVideo(fakeHost({ settings: { autoPictureInPicture: true } }), new HTMLVideoElement())
+  assert.equal(paused.screen.pip, undefined)
+
+  // Put in by hand, it stays when the tab is shown again.
+  const host = fakeHost({ settings: { autoPictureInPicture: true } })
+  const tab = openTab(host, { url: 'https://a.test/' })
+  const [page] = host.pages
+  page.visit('https://a.test/', 'A')
+  const screen = {}
+  const [video] = withVideos(page, screen, [new HTMLVideoElement({ playing: true })])[0].document.elements
+  page.emit('audio-state-changed', { audible: true })
+  await tab.togglePictureInPicture()
+  host.active = openTab(host, { url: 'https://b.test/' })
+  await tab.leftSight()
+  host.active = tab
+  tab.cameIntoSight()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(screen.pip, video)
 })
 
 test('staying on a page that objects to closing cancels the close and the quit', () => {

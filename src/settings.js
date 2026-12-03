@@ -151,6 +151,13 @@ const SECTIONS = [
         default: true,
       },
       {
+        key: 'autoPictureInPicture',
+        label: 'Picture in picture when you leave a tab',
+        description: 'A video playing with sound keeps playing in a small window over the others when you switch to another tab, and goes back into its page when you come back.',
+        type: 'toggle',
+        default: true,
+      },
+      {
         key: 'verticalTabs',
         label: 'Vertical tabs',
         description: 'Tabs in a sidebar down the left of the window, with their full titles, instead of across the top.',
@@ -177,7 +184,7 @@ const SECTIONS = [
       {
         key: 'sleepTabsAfter',
         label: 'Sleep tabs',
-        description: 'Tabs you haven’t looked at for this long close their page to save memory, keeping their title, icon and back and forward history, and load again when you click them. Never a tab playing sound, using your camera, microphone or screen, or on a site allowed to show notifications.',
+        description: 'Tabs you haven’t looked at for this long close their page to save memory, keeping their title, icon and back and forward history, and load again when you click them. Never a tab playing sound or a video in picture in picture, using your camera, microphone or screen, or on a site allowed to show notifications.',
         type: 'choice',
         options: [
           { value: 0, label: 'Never' },
@@ -419,6 +426,7 @@ const SECTIONS = [
         shortcut('zoomIn', 'Zoom In', 'CmdOrCtrl+='),
         shortcut('zoomOut', 'Zoom Out', 'CmdOrCtrl+-'),
         shortcut('resetZoom', 'Reset Zoom', 'CmdOrCtrl+0'),
+        shortcut('pictureInPicture', 'Picture in Picture', 'Alt+CmdOrCtrl+P'),
         shortcut('devTools', 'Developer Tools', 'Alt+CmdOrCtrl+I'),
       ]),
       ...group('Find', [

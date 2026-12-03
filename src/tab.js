@@ -32,7 +32,9 @@
 //   popup(items, run, at) (a menu from src/menus.js), loginsKey(key)
 //   (whether the list under a login field took a key) and hideLoginsOf(tab).
 //   pageEnteredFullScreen(tab) and pageLeftFullScreen(tab), for the window's
-//   own full screen (see src/fullscreen.js).
+//   own full screen (see src/fullscreen.js);
+//   inSight(tab), whether it is the active tab or one of its split view,
+//   even while another page of it is full screen, for picture in picture.
 //   closePopup(focus) and asksToShare(tab) (whether the screen sharing
 //   picker is open for the tab).
 //   Zoom, per site: zoomOf(url), ownZoom(url) (whether the site has a zoom
@@ -65,6 +67,7 @@ const historyStore = require('./history')
 const passwords = require('./passwords')
 const pdf = require('./pdf')
 const permissions = require('./permissions')
+const pip = require('./pip')
 const promptQueue = require('./prompts')
 const signIn = require('./signin')
 const zoom = require('./zoom')
@@ -590,7 +593,12 @@ class Tab {
     return sleepy({ ...this, shown, url: this.started && this.url && this.pageUrl(), asking, inUse }, now, minutes)
   }
 
-  sleep() {
+  // Sleeping would close a video in picture in picture, so a page with one
+  // stays awake. Shown while that is asked, it wakes once asleep (see
+  // fellAsleep).
+  async sleep() {
+    if (await this.inPictureInPicture()) return
+    if (this.sleeping || this.asleep || this.page.isDestroyed()) return
     const history = this.liveHistory()
     if (!history) return
     this.sleeping = { history, muted: this.page.isAudioMuted() }
@@ -746,6 +754,73 @@ class Tab {
       ? this.page.mainFrame.executeJavaScript(EXIT_FULL_SCREEN)
       : this.page.executeJavaScriptInIsolatedWorld(CHECK_WORLD, [{ code: EXIT_FULL_SCREEN }])
     left.catch(() => {})
+  }
+
+  // Picture in picture (src/pip.js): a video of the page in a window of its
+  // own, floating over the rest. Any of the page's frames can have it, so
+  // each is asked; one gone meanwhile answers null. Only one video in all of
+  // Lit can be in picture in picture at a time: Chromium closes the last one.
+  // `autoPip` is set while the tab's video is in it because the tab was
+  // left (see leftSight).
+  askFrames(action, options) {
+    const frames = this.page.isDestroyed() ? [] : this.page.mainFrame.framesInSubtree
+    return Promise.all(frames.map((frame) => this.askFrame(frame, action, options)))
+  }
+
+  // `gesture` counts it as a click on the page, which entering needs.
+  askFrame(frame, action, options, gesture = false) {
+    return Promise.resolve().then(() => frame.executeJavaScript(pip.script(action, options), gesture)).catch(() => null)
+  }
+
+  // Whether a video of the page is in picture in picture.
+  async inPictureInPicture() {
+    return (await this.askFrames('showing')).some((showing) => showing === true)
+  }
+
+  // The page's best video into picture in picture (see choose in
+  // src/pip.js), or with `auto` only one playing with sound, and not when
+  // one of its videos is in it already. `frame` and `at` ({ x, y }) take the
+  // video at that point in that frame instead (a right-click on it), or its
+  // best. Answers whether one went in.
+  async enterPictureInPicture({ auto = false, frame = null, at = null } = {}) {
+    if (frame) return (await this.askFrame(frame, 'enter', { at }, true)) === true
+    const frames = this.page.isDestroyed() ? [] : this.page.mainFrame.framesInSubtree
+    const scans = await Promise.all(frames.map((each) => this.askFrame(each, 'scan', { auto })))
+    if (auto && scans.some((scan) => scan?.showing)) return false
+    const ranked = scans.flatMap((scan, i) => (scan?.rank ? [{ ...scan.rank, frame: frames[i] }] : []))
+    const best = pip.choose(ranked, false)
+    return Boolean(best) && (await this.askFrame(best.frame, 'enter', { auto }, true)) === true
+  }
+
+  // Takes the page's video out of picture in picture, back into the page.
+  // Answers whether it had one there.
+  async leavePictureInPicture() {
+    this.autoPip = false
+    return (await this.askFrames('leave')).some((left) => left === true)
+  }
+
+  // The Picture in Picture command: the page's video out of picture in
+  // picture if one is in it, else its best one in. Answers whether a video
+  // went in or out.
+  async togglePictureInPicture() {
+    if (this.asleep || this.sleeping) return false
+    return (await this.leavePictureInPicture()) || this.enterPictureInPicture()
+  }
+
+  // The tab was left for another (see reveal in main): a video playing with
+  // sound goes on in picture in picture, as the Picture in picture setting
+  // says, and comes back into the page when the tab is shown again.
+  async leftSight() {
+    const { page, host } = this
+    if (!host.profile.settings.autoPictureInPicture || !this.audible || this.asleep || this.sleeping || page.isDestroyed() || page.isAudioMuted()) return
+    if (!(await this.enterPictureInPicture({ auto: true }))) return
+    this.autoPip = true
+    // Shown again while it went in.
+    if (host.inSight(this)) this.cameIntoSight()
+  }
+
+  cameIntoSight() {
+    if (this.autoPip) this.leavePictureInPicture()
   }
 
   // Zoom is per site, so changing it goes through the window's changeZoom,
