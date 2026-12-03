@@ -232,6 +232,10 @@
     /* The kit's control row: label and note on the left, control on the right. */
     .control-row { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
     .control-text { display: flex; flex-direction: column; gap: 5px; flex: 1 1 160px; min-width: 0; }
+    /* A segmented control too wide to leave its note 260px (Page zoom,
+       Sleep tabs) wraps under the note instead of squeezing it into a
+       narrow column. */
+    .control-row:has(> .segmented) > .control-text { flex-basis: 260px; }
     .control-text strong { font-size: 13px; font-weight: 500; letter-spacing: -.01em; }
     .control-text span { font-size: 11.5px; line-height: 1.5; color: var(--sub); }
     .control-text .error { color: #ff8a80; }

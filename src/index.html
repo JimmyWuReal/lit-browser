@@ -125,7 +125,16 @@
     .tab::before { left: 0; }
     .tab::after { right: 0; }
     .tab.drop-before::before, .tab.drop-after::after { opacity: 1; }
-    .tab-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    /* A title too long for its tab fades out at the end rather than ending
+       in an ellipsis, which in a narrow tab left only a few letters. It
+       spans the room left, so a title that fits ends before the fade. */
+    .tab-title {
+      flex: 1 1 0;
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
+    }
     /* The title makes room for the close button only while that shows. */
     .tab:where(.is-active, :hover, :has(.tab-close:focus-visible)) .tab-select { padding-right: 28px; }
 
