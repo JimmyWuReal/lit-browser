@@ -55,7 +55,8 @@
 // `closeFocus` and `closeSnapshot` while it closes (see close); `submitted`,
 // `loginName` and `offer` for saving a password; `adsOnce`, the site ad
 // blocking is stopped on until the tab leaves it; `pageId`, which names each
-// page it loads, for the sharing picker; and the page's own state: `touched`,
+// page it loads, for the sharing picker; `newTabPage` while it is still on
+// the page a new tab opened on (see committed); and the page's own state: `touched`,
 // `edited`, `leaving`, `startedByPage`, `startedByFrame`, `response`,
 // `position` and `lastFindText`.
 const errors = require('./errors')
@@ -107,7 +108,7 @@ let nextPageId = 1
 class Tab {
   // `started` is whether it opens on something to load, rather than on the
   // search box. Its page comes with open.
-  constructor(host, { started = false } = {}) {
+  constructor(host, { started = false, newTabPage = false } = {}) {
     this.host = host
     this.id = nextTabId++
     this.view = null
@@ -117,6 +118,7 @@ class Tab {
     this.favicon = null
     this.loading = false
     this.started = started
+    this.newTabPage = newTabPage
     // The back/forward list kept to reopen it (see saveHistory).
     this.history = null
     this.find = null
@@ -679,6 +681,9 @@ class Tab {
     // A same-document move that adds or replaces an entry is always the
     // page's own (Electron names no initiator for pushState).
     const unprompted = (this.startedByPage || sameDocument) && !this.touched
+    // A new tab's page left after the person used it, even if the page
+    // replaced its entry; its own redirects as it loads keep the mark.
+    if (this.touched && left && left !== url) this.newTabPage = false
     this.position = position
     this.url = url
     this.startedByPage = false

@@ -173,7 +173,7 @@ function fakeHost({ settings = {}, isPrivate = false } = {}) {
 
 // A tab in `host`, opened as addTab would, the active one if it is the first.
 function openTab(host, options = {}) {
-  const tab = new Tab(host, { started: Boolean(options.url || options.webContents || options.history) })
+  const tab = new Tab(host, { started: Boolean(options.url || options.webContents || options.history), newTabPage: options.newTabPage })
   host.tabs.push(tab)
   host.active ??= tab
   tab.open(options)
@@ -193,6 +193,22 @@ test('a page that commits and loads is a visit, with its title', () => {
   assert.equal(tab.title, 'Example')
   assert.deepEqual(host.visits.map(({ url, title }) => ({ url, title })), [{ url: 'https://example.com/', title: 'Example' }])
   assert.equal(tab.visit, host.visits[0])
+})
+
+test('a new tab stays one through its page\'s own redirects, until the person leaves its page', () => {
+  const host = fakeHost()
+  const tab = openTab(host, { url: 'https://start.test', newTabPage: true })
+  const [page] = host.pages
+  // Replacing its entry, as location.replace() does.
+  const replace = (url) => { page.navigationHistory.index--; page.commit(url) }
+  page.visit('https://start.test/', 'Start')
+  replace('https://start.test/home')
+  assert.equal(tab.newTabPage, true)
+  // A click, then a page that replaces it: the person went somewhere.
+  page.emit('input-event', {}, { type: 'mouseDown' })
+  replace('https://example.com/')
+  assert.equal(tab.newTabPage, false)
+  assert.equal(page.navigationHistory.length(), 1)
 })
 
 test('a private window records no visits', () => {

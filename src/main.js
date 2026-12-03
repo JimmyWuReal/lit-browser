@@ -2384,8 +2384,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // `newTabPage`: the tab opens on what new tabs open (see newTabUrl), until
   // something else is loaded in it on purpose (see hasPages).
   function addTab({ url, webContents, history, referrer, background = false, index = tabs.length, newTabPage = false } = {}) {
-    const tab = new Tab(host, { started: Boolean(url || webContents || history) })
-    tab.newTabPage = newTabPage
+    const tab = new Tab(host, { started: Boolean(url || webContents || history), newTabPage })
     tabs.splice(index, 0, tab)
     tab.open({ url, webContents, history, referrer })
     if (background) sync()
