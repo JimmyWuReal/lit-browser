@@ -33,6 +33,8 @@ test('a ||filter starts at the host or a label in it, past a user name and passw
 test('a urlFilter with many wildcards is still quick over a long address', () => {
   const started = Date.now()
   assert.equal(decides([rule(1, 'block', { urlFilter: 'a*a*a*a*a*a*a*a*a*b' })], request(`https://x.example/${'a'.repeat(20000)}`)), null)
+  // A host of many labels, each a place a ||filter could start.
+  assert.equal(decides([rule(1, 'block', { urlFilter: '||a.*b' })], request(`https://${'a.'.repeat(100000)}example/${'a'.repeat(100000)}`)), null)
   assert.ok(Date.now() - started < 1000)
 })
 

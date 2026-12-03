@@ -92,13 +92,35 @@ function filterMatcher(filter, caseSensitive) {
   const body = filter.slice(start, endAnchored ? -1 : undefined)
   // Unanchored, it can start or end anywhere.
   const pattern = `${start ? '' : '*'}${caseSensitive ? body : body.toLowerCase()}${endAnchored ? '' : '*'}`
+  // A ||filter tries each start in the host, but only the part before its
+  // first * depends on which: past that, the earliest start that fits is
+  // enough, as the * can take whatever a later one skips. So the address is
+  // gone through once however many labels its host has.
+  const star = pattern.indexOf('*')
+  const head = star === -1 ? pattern : pattern.slice(0, star)
   return {
     test(url) {
       const text = caseSensitive ? url : url.toLowerCase()
-      const starts = hostAnchored ? hostStarts(text) : [0]
-      return starts.some((at) => wildcardMatches(pattern, text, at, separatorOrSame, isSeparator))
+      if (!hostAnchored) return wildcardMatches(pattern, text, 0, separatorOrSame, isSeparator)
+      let earliest = -1
+      for (const start of hostStarts(text)) {
+        const end = headEnd(head, text, start)
+        // Without a *, the filter must end where the address does.
+        if (end !== -1 && (star !== -1 || end === text.length) && (earliest === -1 || end < earliest)) earliest = end
+      }
+      if (earliest === -1) return false
+      return star === -1 || wildcardMatches(pattern.slice(star), text, earliest, separatorOrSame, isSeparator)
     },
   }
+}
+// Where in `text` a filter's part without * ends when it matches at `start`,
+// or -1 if it doesn't. A separator can match the end of the address.
+function headEnd(head, text, start) {
+  for (let i = 0; i < head.length; i++) {
+    if (start + i >= text.length) return [...head.slice(i)].every(isSeparator) ? text.length : -1
+    if (!separatorOrSame(head[i], text[start + i])) return -1
+  }
+  return start + head.length
 }
 // Where a ||filter can start in an address: at the start of its host, or of
 // any label in it, after the scheme and any user name and password. As in
