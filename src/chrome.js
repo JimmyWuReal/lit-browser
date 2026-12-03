@@ -37,6 +37,8 @@ const UNNAMED = new Set(['Your Chromium', 'Person 1'])
 // first, then in the order they were made. Names come from the browser's Local
 // State; a profile it doesn't name is called by its folder, and one whose name
 // another has too gets its folder after it, so the two can be told apart.
+// Opera before version 102 kept its one profile in `root` itself: that is
+// the profile '' (named Default) while there is no Default folder with data.
 function profiles(root) {
   let names = {}
   try {
@@ -57,6 +59,7 @@ function profiles(root) {
     .filter((id) => hasData(path.join(root, id)))
     .sort((a, b) => order(a) - order(b))
     .map((id) => ({ id, name: nameOf(id) }))
+  if (!found.some((each) => each.id === 'Default') && hasData(root)) found.unshift({ id: '', name: 'Default' })
   const shared = (name) => found.filter((each) => each.name === name).length > 1
   return found.map(({ id, name }) => ({ id, name: shared(name) ? `${name} (${id})` : name }))
 }

@@ -82,6 +82,17 @@ test('profiles: Chromium’s name for a profile no one named is its folder', () 
   assert.deepEqual(chrome.profiles(root).map((profile) => profile.name), ['Default', 'Profile 1'])
 })
 
+test('profiles: older Opera’s profile in the root itself, unless a Default folder has data', () => {
+  const root = fakeChrome()
+  fs.writeFileSync(path.join(root, 'History'), '')
+  fs.mkdirSync(path.join(root, 'Profile 2'))
+  fs.writeFileSync(path.join(root, 'Profile 2', 'Bookmarks'), '{}')
+  assert.deepEqual(chrome.profiles(root), [{ id: '', name: 'Default' }, { id: 'Profile 2', name: 'Profile 2' }])
+  fs.mkdirSync(path.join(root, 'Default'))
+  fs.writeFileSync(path.join(root, 'Default', 'History'), '')
+  assert.deepEqual(chrome.profiles(root).map((profile) => profile.id), ['Default', 'Profile 2'])
+})
+
 test('isProfileId refuses anything but Chrome’s profile folders', () => {
   for (const id of ['Default', 'Profile 1', 'Profile 23']) assert.ok(chrome.isProfileId(id), id)
   for (const id of ['../Default', 'Profile 1/..', 'Guest Profile', '', null]) assert.ok(!chrome.isProfileId(id), String(id))

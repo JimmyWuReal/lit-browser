@@ -1760,13 +1760,16 @@
           const { browser, keychain } = source()
           if (count === false) return `${browser} keeps its passwords in the Passwords app, where Lit can’t read them.`
           if (count === null) return 'Couldn’t read them.'
-          const { logins, never, locked } = count
+          const { logins, never, locked, unreadable } = count
           const neverText = never ? plural(never, 'site', 'sites') + ' never to save on' : ''
-          // Firefox's Primary Password keeps them from Lit.
+          // Firefox's Primary Password keeps them from Lit, and a missing key
+          // leaves them unreadable.
           const lockedText = locked ? `${plural(locked, 'password is', 'passwords are')} locked with ${browser}’s Primary Password, which Lit can’t use` : ''
-          if (!logins) return [lockedText || 'No passwords', neverText].filter(Boolean).join('; ') + '.'
+          const unreadableText = unreadable ? `${plural(unreadable, 'password', 'passwords')} can’t be read` : ''
+          if (!logins) return [lockedText || unreadableText || 'No passwords', lockedText && unreadableText, neverText].filter(Boolean).join('; ') + '.'
           const asks = keychain ? ` macOS asks first whether Lit may use ${browser}’s key in the Keychain.` : ''
-          return `${plural(logins, 'password', 'passwords')}${never ? `, and ${neverText}` : ''}.${asks} Passwords you have saved in Lit stay as they are.`
+          const skipped = unreadableText ? ` ${unreadableText[0].toUpperCase()}${unreadableText.slice(1)}.` : ''
+          return `${plural(logins, 'password', 'passwords')}${never ? `, and ${neverText}` : ''}.${skipped}${asks} Passwords you have saved in Lit stay as they are.`
         })
         const actions = el('div', 'import-actions')
         const cancel = el('button', 'outline-button', 'Cancel')

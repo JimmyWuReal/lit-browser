@@ -1701,7 +1701,8 @@ const BROWSERS = [...CHROMIUM, firefox, safari]
 
 // Import from other browsers, for Settings' Import section. What there is:
 // { sources: [{ id, browser, name, denied, keychain, bookmarks, history:
-// { week, month, quarter, all }, passwords: { logins, never, locked } }],
+// { week, month, quarter, all }, passwords: { logins, never, locked,
+// unreadable } }],
 // picked, ranges, limit, room }: each of the browsers' profiles that has
 // anything, its id being "<browser>/<profile>", `denied` when macOS keeps Lit
 // out (Safari without Full Disk Access), `keychain` whether macOS asks before
@@ -1731,7 +1732,7 @@ function importSources(profile) {
       const { browser, id, name, denied = false } = source
       const passwords = !browser.logins ? false : count(() => {
         const read = browser.logins(id)
-        return { ...importStore.countLogins(read), locked: read.locked || 0 }
+        return { ...importStore.countLogins(read), locked: read.locked || 0, unreadable: read.unreadable || 0 }
       })
       return {
         id: sourceId(source),

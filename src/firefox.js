@@ -245,11 +245,12 @@ function readNever(folder) {
 }
 
 // Saved passwords: { logins: [{ site, username, copies }], never: [site],
-// locked }. Firefox's key needs no asking, so usernames are read here, and
-// each copy is the password still encrypted (logins.json's text). Without the
-// Primary Password nothing can be read: `locked` is then how many logins
-// there are, and `logins` is empty. Only logins for web forms, not for a
-// server's own sign-in (httpRealm).
+// locked, unreadable }. Firefox's key needs no asking, so usernames are read
+// here, and each copy is the password still encrypted (logins.json's text).
+// Without the Primary Password nothing can be read: `locked` is then how
+// many logins there are, and `logins` is empty. `unreadable` counts those
+// whose username won't decrypt (key4.db missing or not theirs). Only logins
+// for web forms, not for a server's own sign-in (httpRealm).
 function readLogins(folder) {
   let saved = []
   try {
@@ -263,16 +264,17 @@ function readLogins(folder) {
   try {
     keys = forms.length ? readKeys(folder) : new Map()
   } catch (error) {
-    if (error.code === 'LOCKED') return { logins: [], never, locked: forms.length }
+    if (error.code === 'LOCKED') return { logins: [], never, locked: forms.length, unreadable: 0 }
     throw error
   }
   const logins = []
+  let unreadable = 0
   for (const login of forms) {
     const username = typeof login.encryptedUsername === 'string' ? decryptValue(login.encryptedUsername, keys) : ''
-    if (username === null) continue
-    share.addLogin(logins, login.hostname, username, login.encryptedPassword)
+    if (username === null) unreadable++
+    else share.addLogin(logins, login.hostname, username, login.encryptedPassword)
   }
-  return { logins, never, locked: 0 }
+  return { logins, never, locked: 0, unreadable }
 }
 
 // Firefox as src/import.js uses it. Its key needs no asking, so unlocking

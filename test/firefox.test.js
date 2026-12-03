@@ -245,6 +245,7 @@ for (const [label, scheme] of [['PBKDF2 and AES', pbes2], ['older Triple DES', s
     ])
     assert.deepEqual(read.never, ['https://never.com'])
     assert.equal(read.locked, 0)
+    assert.equal(read.unreadable, 0)
     const keys = firefox.readKeys(folder)
     assert.deepEqual(read.logins.map(({ copies }) => copies.map((copy) => firefox.decryptValue(copy, keys))), [['hunter2 ✓', 'again'], ['nameless']])
     assert.equal(firefox.decryptValue('not der', keys), null)
@@ -256,12 +257,18 @@ test('readLogins: a Primary Password locks the logins, but not the sites never t
   const folder = fakeFolder()
   makeKeys(folder, { password: 'primary' })
   makeLogins(folder, [{ url: 'https://a.com', username: 'me', password: 'p' }], ['https://never.com'])
-  assert.deepEqual(firefox.readLogins(folder), { logins: [], never: ['https://never.com'], locked: 1 })
+  assert.deepEqual(firefox.readLogins(folder), { logins: [], never: ['https://never.com'], locked: 1, unreadable: 0 })
   assert.throws(() => firefox.readKeys(folder), { code: 'LOCKED' })
 })
 
+test('readLogins counts the logins it can’t read, as without key4.db', () => {
+  const folder = fakeFolder()
+  makeLogins(folder, [{ url: 'https://a.com', username: 'me', password: 'p' }, { url: 'https://b.com', username: 'you', password: 'q' }], ['https://never.com'])
+  assert.deepEqual(firefox.readLogins(folder), { logins: [], never: ['https://never.com'], locked: 0, unreadable: 2 })
+})
+
 test('readLogins: nothing without logins.json, and no key needed for none', () => {
-  assert.deepEqual(firefox.readLogins(fakeFolder()), { logins: [], never: [], locked: 0 })
+  assert.deepEqual(firefox.readLogins(fakeFolder()), { logins: [], never: [], locked: 0, unreadable: 0 })
 })
 
 test('parseIni reads sections, skipping comments', () => {
