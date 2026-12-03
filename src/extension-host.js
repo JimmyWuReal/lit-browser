@@ -8,7 +8,7 @@
 const shortcuts = require('./shortcuts')
 const bookmarkStore = require('./bookmarks')
 const { matches } = require('./extensions')
-const { regexOf, free } = require('./patterns')
+const { globMatches, regexOf, free } = require('./patterns')
 
 // Keyboard shortcuts (chrome.commands). A manifest's suggested key, in
 // Chrome's words ("Ctrl+Shift+Y", "Command+Shift+X", "MacCtrl+Comma"), as a
@@ -198,6 +198,15 @@ function downloadMatches(item, query, regexes) {
   return true
 }
 
+// Whether an extension's right-click item (chrome.contextMenus) shows for
+// the page and what was clicked (Electron's context-menu `params`), by its
+// address patterns, as electron-chrome-extensions matches them: each a
+// whole-address glob with *, or <all_urls>.
+function menuShowsAt(props, params) {
+  const fits = (patterns, url) => !Array.isArray(patterns) || !patterns.length || !url || patterns.some((pattern) => pattern === '<all_urls>' || globMatches(pattern, url))
+  return fits(props.targetUrlPatterns, params.srcURL || params.linkURL) && fits(props.documentUrlPatterns, params.frameURL || params.pageURL)
+}
+
 // The extension a message to the router came from: the id of the
 // chrome-extension:// page or service worker that sent it, or null.
 function senderExtension(event) {
@@ -276,6 +285,21 @@ function setUpHost({ router, api, ses, lit }) {
     const { id: _id, onclick: _onclick, ...rest } = changes || {}
     Object.assign(item, rest)
   })
+  // An item's documentUrlPatterns and targetUrlPatterns are matched here,
+  // without backtracking (see menuShowsAt), and the library's own matching,
+  // a regular expression per pattern, gets the items without them.
+  const buildForPage = contextMenus.buildMenuItemsForParams.bind(contextMenus)
+  contextMenus.buildMenuItemsForParams = (page, params) => {
+    const all = contextMenus.menus
+    contextMenus.menus = new Map([...all].map(([id, items]) => [id, new Map([...items]
+      .filter(([, props]) => menuShowsAt(props, params))
+      .map(([key, { documentUrlPatterns, targetUrlPatterns, ...props }]) => [key, props]))]))
+    try {
+      return buildForPage(page, params)
+    } finally {
+      contextMenus.menus = all
+    }
+  }
 
   // The toolbar button, off or on (action.enable and disable), and its badge's
   // text color: what the library keeps of the button holds them too, and the
@@ -627,4 +651,4 @@ function setUpHost({ router, api, ses, lit }) {
 }
 
 // Bookmark events to send for a change of the profile's list, by name.
-module.exports = { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadsMatching, senderExtension, setUpHost }
+module.exports = { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadsMatching, menuShowsAt, senderExtension, setUpHost }
