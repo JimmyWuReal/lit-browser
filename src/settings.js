@@ -22,7 +22,7 @@ const background = require('./background')
 // any profile is open) is marked `shared: true` and says so.
 // A section can also name a `list` the popup draws after its settings, from
 // state main sends with them (sitePermissions, passwords, extensions, quickSearchSites, profiles, defaultBrowser)
-// or, for cookies and importing from Chrome, asked for on their own,
+// or, for cookies and importing from other browsers, asked for on their own,
 // with `listWords`, the words that find it in Settings' search.
 // Each setting: { key, label, description?, group?, type, default, ...type
 // fields }. Settings next to each other with the same `group` get it as a
@@ -475,9 +475,10 @@ const SECTIONS = [
   {
     id: 'import',
     title: 'Import',
-    // Only importing from Chrome (src/chrome.js), into the window's profile.
-    list: 'importChrome',
-    listWords: 'Import from Chrome Google bookmarks history passwords browser',
+    // Only importing from other browsers (src/import.js), into the window's
+    // profile.
+    list: 'importBrowsers',
+    listWords: 'Import from another browser Chrome Google Arc Brave Microsoft Edge Opera Vivaldi Chromium Firefox Safari bookmarks favorites reading list history passwords',
     settings: [],
   },
 ]

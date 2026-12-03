@@ -44,7 +44,10 @@ const commandStore = require('./commands')
 const { createAdblock } = require('./adblock')
 const { requests } = require('./requests')
 const background = require('./background')
-const chrome = require('./chrome')
+const importStore = require('./import')
+const { BROWSERS: CHROMIUM } = require('./chrome')
+const { firefox } = require('./firefox')
+const { safari } = require('./safari')
 const fullScreen = require('./fullscreen')
 const { Tab, PAGE_PREFERENCES } = require('./tab')
 // Required before Lit is ready, as it registers its crx: scheme (the toolbar's
@@ -1693,15 +1696,24 @@ function makeDefaultBrowser() {
   }, 1000)
 }
 
-// Import from Chrome (src/chrome.js), for Settings' Import section. What
-// there is: { profiles: [{ id, name, bookmarks, history: { week, month,
-// quarter, all }, passwords: { logins, never } }], ranges, limit, room },
-// each count null when it can't be read, `ranges` the history choices,
-// `limit` how many pages Lit keeps and `room` how many more `profile`'s
-// history can take; or { error }.
-function chromeSources(profile) {
-  const found = chrome.profiles()
-  if (!found.length) return { error: 'Chrome isn’t on this Mac, or has nothing to import.' }
+// The browsers Settings' Import section imports from (src/import.js).
+const BROWSERS = [...CHROMIUM, firefox, safari]
+
+// Import from other browsers, for Settings' Import section. What there is:
+// { sources: [{ id, browser, name, denied, keychain, bookmarks, history:
+// { week, month, quarter, all }, passwords: { logins, never, locked } }],
+// picked, ranges, limit, room }: each of the browsers' profiles that has
+// anything, its id being "<browser>/<profile>", `denied` when macOS keeps Lit
+// out (Safari without Full Disk Access), `keychain` whether macOS asks before
+// Lit reads its passwords, each count null when it can't be read and
+// `passwords` false for a browser whose passwords Lit can't read; `picked`
+// is the source used last, `ranges` the history choices, `limit` how many
+// pages Lit keeps and `room` how many more `profile`'s history can take. Or
+// { error }.
+const sourceId = (source) => `${source.browser.id}/${source.id}`
+function importSources(profile) {
+  const found = importStore.listSources(BROWSERS)
+  if (!found.length) return { error: 'No other browser on this Mac has anything to import.' }
   const count = (read) => {
     try {
       return read()
@@ -1709,91 +1721,109 @@ function chromeSources(profile) {
       return null
     }
   }
+  const recent = found.reduce((best, source, i) => (source.used > found[best].used ? i : best), 0)
   return {
-    ranges: chrome.RANGES.map(({ value, label }) => ({ value, label })),
+    ranges: importStore.RANGES.map(({ value, label }) => ({ value, label })),
     limit: historyStore.LIMIT,
     room: Math.max(0, historyStore.LIMIT - profile.visited.length),
-    profiles: found.map(({ id, name }) => {
-      const folder = path.join(chrome.ROOT, id)
+    picked: recent,
+    sources: found.map((source) => {
+      const { browser, id, name, denied = false } = source
+      const passwords = !browser.logins ? false : count(() => {
+        const read = browser.logins(id)
+        return { ...importStore.countLogins(read), locked: read.locked || 0 }
+      })
       return {
-        id,
+        id: sourceId(source),
+        browser: browser.name,
         name,
-        bookmarks: count(() => chrome.countBookmarks(chrome.readBookmarks(folder))),
-        history: count(() => chrome.countHistory(folder)),
-        passwords: count(() => chrome.countLogins(folder)),
+        denied,
+        keychain: browser.keychain,
+        bookmarks: denied ? null : count(() => importStore.countBookmarks(browser.bookmarks(id))),
+        history: denied ? null : count(() => browser.countHistory(id)),
+        passwords,
       }
     }),
   }
 }
 
-// Imports what `choice` asks for, { profile, bookmarks, history, passwords }
-// (a Chrome profile's id, true for bookmarks and passwords, a RANGES value or
-// null for history), into `profile`. Passwords go first, as the Keychain asks
-// about them. Answers with the Settings state, plus `imported`: { bookmarks,
-// history, passwords }, how many of each were added, for those asked for and
-// imported. Each kind that fails says why in `error`; the rest still import.
-let importingChrome = false
-async function importFromChrome(profile, choice) {
-  const id = choice?.profile
-  const range = chrome.RANGES.some((item) => item.value === choice?.history) ? choice.history : null
-  if (!chrome.profiles().some((each) => each.id === id)) return settingsState(profile, 'That Chrome profile is gone.')
-  if (importingChrome) return settingsState(profile, 'Already importing.')
-  importingChrome = true
+// Imports what `choice` asks for, { source, bookmarks, history, passwords }
+// (a source's id from importSources, true for bookmarks and passwords, a
+// RANGES value or null for history), into `profile`. Passwords go first, as
+// the Keychain may ask about them. Answers with the Settings state, plus
+// `imported`: { bookmarks, history, passwords }, how many of each were added,
+// for those asked for and imported. Each kind that fails says why in `error`;
+// the rest still import.
+let importing = false
+async function importFrom(profile, choice) {
+  const range = importStore.RANGES.some((item) => item.value === choice?.history) ? choice.history : null
+  const source = importStore.listSources(BROWSERS).find((each) => sourceId(each) === choice?.source)
+  if (!source || source.denied) return settingsState(profile, 'That browser’s profile is gone.')
+  if (importing) return settingsState(profile, 'Already importing.')
+  importing = true
+  const { browser, id } = source
+  const name = `${browser.name}’s`
   try {
-    const folder = path.join(chrome.ROOT, id)
     const imported = {}
     const errors = []
-    if (choice.passwords === true) {
+    if (choice.passwords === true && browser.logins) {
       try {
-        const found = chrome.readLogins(folder)
+        const found = browser.logins(id)
         // Only logins Lit doesn't have yet need the key; sites never to save
         // on don't, so they come either way.
-        const fresh = chrome.newLogins(profile.passwords, found.logins)
-        let key = null
+        const fresh = importStore.newLogins(profile.passwords, found.logins)
+        let decrypt = null
         if (fresh.length) {
           try {
-            key = await chrome.chromeKey()
+            decrypt = await browser.unlock(id)
           } catch {
-            errors.push('Passwords weren’t imported, as the Keychain didn’t give Lit Chrome’s key.')
+            errors.push(browser.keychain
+              ? `Passwords weren’t imported, as the Keychain didn’t give Lit ${name} key.`
+              : `Couldn’t read ${name} passwords.`)
           }
         }
         if (!profile.deleted) {
-          const result = chrome.mergeLogins(profile.passwords, { logins: key ? fresh : [], never: found.never }, key, encrypt)
+          const result = importStore.mergeLogins(profile.passwords, { logins: decrypt ? fresh : [], never: found.never }, decrypt, encrypt)
           if (result.error) errors.push(result.error)
           else if (!setPasswords(profile, result.store)) errors.push('Couldn’t save passwords.')
           else {
             // Not counted when the logins couldn't be.
-            if (key || !fresh.length) imported.passwords = result.added
+            if (decrypt || !fresh.length) imported.passwords = result.added
             if (result.unreadable) errors.push(`${result.unreadable === 1 ? 'One password' : `${result.unreadable} passwords`} couldn’t be read.`)
           }
         }
       } catch {
-        errors.push('Couldn’t read Chrome’s passwords.')
+        errors.push(`Couldn’t read ${name} passwords.`)
       }
     }
-    if (choice.bookmarks === true) {
+    if (choice.bookmarks === true && !profile.deleted) {
       try {
-        const { list, added } = chrome.mergeBookmarks(profile.bookmarks, chrome.readBookmarks(folder))
+        const { list, added } = importStore.mergeBookmarks(profile.bookmarks, browser.bookmarks(id))
         if (setBookmarks(profile, list)) imported.bookmarks = added
         else errors.push('Couldn’t save bookmarks.')
       } catch {
-        errors.push('Couldn’t read Chrome’s bookmarks.')
+        errors.push(`Couldn’t read ${name} bookmarks.`)
       }
     }
     // Only while history is saved, as Settings offers it.
-    if (range && profile.settings.saveHistory) {
+    if (range && profile.settings.saveHistory && !profile.deleted) {
       try {
-        const { entries, added } = chrome.mergeHistory(profile.visited, chrome.readHistory(folder, chrome.since(range, Date.now())))
+        const { entries, added } = importStore.mergeHistory(profile.visited, browser.history(id, importStore.since(range, Date.now())))
         if (setVisited(profile, entries, { now: true })) imported.history = added
         else errors.push('Couldn’t save history.')
       } catch {
-        errors.push('Couldn’t read Chrome’s history.')
+        errors.push(`Couldn’t read ${name} history.`)
       }
     }
     return { ...settingsState(profile, errors.join(' ') || undefined), imported }
   } finally {
-    importingChrome = false
+    importing = false
   }
+}
+
+// Opens where macOS grants Full Disk Access, which reading Safari takes.
+function openDiskAccess() {
+  shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles').catch(() => {})
 }
 
 // Links and files other apps open in Lit. Those that arrive before Lit is
@@ -4345,9 +4375,11 @@ ipcMain.on('run-isolated-answer', (event, id, answer) => {
 ipcMain.on('login-field-left', fromPage('left', () => true))
 ipcMain.on('logins-pick', fromPopup('logins', (c, id, generation) => c.pickLogin(id, generation)))
 ipcMain.handle('default-browser-make', fromSettings((c) => settingsState(c.profile, makeDefaultBrowser())))
-// Import from Chrome: what there is, and importing it into the window's profile.
-ipcMain.handle('chrome-sources', fromSettings((c) => chromeSources(c.profile)))
-ipcMain.handle('chrome-import', fromSettings((c, choice) => importFromChrome(c.profile, choice)))
+// Import from other browsers: what there is, and importing it into the
+// window's profile.
+ipcMain.handle('import-sources', fromSettings((c) => importSources(c.profile)))
+ipcMain.handle('import-run', fromSettings((c, choice) => importFrom(c.profile, choice)))
+ipcMain.on('import-disk-access', fromSettings(() => openDiskAccess()))
 ipcMain.on('settings-record', fromSettings((c, on, keys) => c.setRecording(on === true, keys)))
 ipcMain.on('settings-close', fromSettings((c) => c.closePopup()))
 

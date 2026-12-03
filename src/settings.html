@@ -506,16 +506,17 @@
     .swatch:hover { transform: scale(1.1); }
     .swatch.is-active { box-shadow: 0 0 0 2px #1c1c1c, 0 0 0 3.5px #fff; }
 
-    /* Import from Chrome: the row, then, once asked, a box of what to
-       import, each kind with its switch, and the buttons under a line. */
-    .import-chrome { display: flex; flex-direction: column; gap: 14px; }
-    .import-chrome .control-text .import-done { color: #ededed; }
-    .import-chrome .control-text .import-done:empty { display: none; }
+    /* Import from other browsers: the row, then, once asked, a box of what
+       to import, each kind with its switch, and the buttons under a line. */
+    .import-browsers { display: flex; flex-direction: column; gap: 14px; }
+    .import-browsers .control-text .import-done { color: #ededed; }
+    .import-browsers .control-text .import-done:empty { display: none; }
     .import-box { display: flex; flex-direction: column; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); animation: panel-enter 260ms var(--settle); }
     .import-box[hidden] { display: none; }
     .import-lines { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; }
     .import-line { display: flex; align-items: center; gap: 16px; padding: 8px 14px; }
     .import-line .control-text { flex: 1; }
+    .import-line[hidden] { display: none; }
     .import-profile { font-size: 12.5px; color: var(--sub); }
     .import-range { padding: 0 14px 8px; }
     .import-range[hidden] { display: none; }
@@ -1600,13 +1601,14 @@
       }
     }
 
-    // Import from Chrome, into the window's profile. Import… asks main what
-    // Chrome has, then shows a box to pick a Chrome profile, what to import
-    // (each kind with how much there is) and how far back to go in history.
-    // Main answers the import with the state and the counts added, which
-    // replace the box.
-    lists.importChrome = () => {
-      const element = el('div', 'import-chrome')
+    // Import from other browsers, into the window's profile. Import… asks
+    // main what they have, then shows a box to pick a browser's profile, what
+    // to import (each kind with how much there is) and how far back to go in
+    // history. Main answers the import with the state and the counts added,
+    // which replace the box. Safari needs Full Disk Access first, which its
+    // line offers to open in System Settings instead.
+    lists.importBrowsers = () => {
+      const element = el('div', 'import-browsers')
       const head = el('div', 'control-row')
       const text = el('div', 'control-text')
       const note = el('span')
@@ -1614,10 +1616,10 @@
       done.setAttribute('role', 'status')
       const error = el('span', 'error')
       error.setAttribute('role', 'alert')
-      text.append(el('strong', '', 'Import from Chrome'), note, done, error)
+      text.append(el('strong', '', 'Import from another browser'), note, done, error)
       const start = el('button', 'outline-button', 'Import…')
       start.type = 'button'
-      start.setAttribute('aria-label', 'Import from Chrome')
+      start.setAttribute('aria-label', 'Import from another browser')
       head.append(text, start)
       const box = el('div', 'import-box')
       box.hidden = true
@@ -1625,20 +1627,24 @@
 
       const number = (count) => count.toLocaleString()
       const plural = (count, one, many) => `${number(count)} ${count === 1 ? one : many}`
-      // { profiles, limit } from main while the box is open, else null.
+      // { sources, picked, ranges, limit, room } from main while the box is
+      // open, else null.
       let sources = null
       let busy = false
-      // What is chosen: the Chrome profile's index, each kind on or off, and
-      // the history range.
+      // What is chosen: the source's index, each kind on or off, and the
+      // history range.
       let picked = 0
       let chosen = {}
       let range = 'all'
       let parts = []
 
-      const source = () => sources.profiles[picked]
+      const source = () => sources.sources[picked]
+      // Which browser a source is from: its id's first part.
+      const browserOf = (each) => each.id.split('/')[0]
       const historyOn = () => state.values.saveHistory
       // Each kind can be chosen only when there is some of it to import.
       const available = (kind) => {
+        if (source().denied) return false
         const count = source()[kind]
         if (kind === 'history') return Boolean(count?.all) && historyOn()
         if (kind === 'passwords') return Boolean(count?.logins || count?.never)
@@ -1675,12 +1681,13 @@
         return {
           element: line,
           draw() {
+            line.hidden = source().denied
             const can = available(kind)
             if (!can) chosen[kind] = false
             toggle.disabled = !can || busy
             toggle.classList.toggle('is-on', chosen[kind])
             toggle.setAttribute('aria-checked', String(chosen[kind]))
-            detail.textContent = describe(source()[kind])
+            if (!line.hidden) detail.textContent = describe(source()[kind])
           },
         }
       }
@@ -1693,11 +1700,13 @@
         const fromWords = el('div', 'control-text')
         fromWords.append(el('strong', '', 'From'))
         from.append(fromWords)
-        if (sources.profiles.length > 1) {
+        // A browser with one profile goes by its name, one with more by both.
+        const label = (each) => (sources.sources.filter((other) => other.browser === each.browser).length === 1 ? each.browser : `${each.browser} · ${each.name}`)
+        if (sources.sources.length > 1) {
           const select = el('select', 'select')
-          select.setAttribute('aria-label', 'Chrome profile to import from')
-          select.append(...sources.profiles.map(({ name }, i) => {
-            const option = el('option', '', name)
+          select.setAttribute('aria-label', 'Browser to import from')
+          select.append(...sources.sources.map((each, i) => {
+            const option = el('option', '', label(each))
             option.value = String(i)
             return option
           }))
@@ -1705,11 +1714,31 @@
           from.append(select)
           parts.push({ draw() { select.value = String(picked); select.disabled = busy } })
         } else {
-          from.append(el('span', 'import-profile', sources.profiles[0].name))
+          from.append(el('span', 'import-profile', label(sources.sources[0])))
         }
+        // Safari without Full Disk Access: a button to where macOS grants it.
+        const access = el('div', 'import-line')
+        const accessWords = el('div', 'control-text')
+        const accessNote = el('span')
+        accessWords.append(el('strong', '', 'Full Disk Access'), accessNote)
+        const grant = el('button', 'outline-button', 'Open System Settings')
+        grant.type = 'button'
+        grant.addEventListener('click', () => settings.openDiskAccess())
+        access.append(accessWords, grant)
+        parts.push({
+          draw() {
+            access.hidden = !source().denied
+            accessNote.textContent = `macOS lets Lit read ${source().browser}’s bookmarks and history only with Full Disk Access. Turn on Lit there, then reopen Lit.`
+          },
+        })
+        // Where they go: Arc's are its sidebar, and Safari calls its bar Favorites.
+        const placing = () => ({
+          arc: 'Favorites go on your bookmark bar, and each space’s pinned tabs into a folder with its name.',
+          safari: 'Favorites go on your bookmark bar, and each folder, the Bookmarks Menu and the Reading List into one with its name.',
+        })[browserOf(source())] || 'The bookmark bar’s go on yours, and each folder into one with its name.'
         const bookmarks = kindLine('bookmarks', 'Bookmarks', (count) => count === null
           ? 'Couldn’t read them.'
-          : count ? `${plural(count, 'bookmark', 'bookmarks')}. The bookmark bar’s go on yours, and each folder into one with its name.` : 'None.')
+          : count ? `${plural(count, 'bookmark', 'bookmarks')}. ${placing()}` : 'None.')
         const history = kindLine('history', 'History', (counts) => {
           if (counts === null) return 'Couldn’t read it.'
           if (!historyOn()) return 'Turn on Save history in Privacy to import it.'
@@ -1728,11 +1757,16 @@
         const rangeLine = el('div', 'import-range')
         rangeLine.append(ranges.element)
         const passwordLine = kindLine('passwords', 'Passwords', (count) => {
+          const { browser, keychain } = source()
+          if (count === false) return `${browser} keeps its passwords in the Passwords app, where Lit can’t read them.`
           if (count === null) return 'Couldn’t read them.'
-          const { logins, never } = count
+          const { logins, never, locked } = count
           const neverText = never ? plural(never, 'site', 'sites') + ' never to save on' : ''
-          if (!logins) return never ? `No passwords; ${neverText}.` : 'None.'
-          return `${plural(logins, 'password', 'passwords')}${never ? `, and ${neverText}` : ''}. macOS asks first whether Lit may use Chrome’s key in the Keychain. Passwords you have saved in Lit stay as they are.`
+          // Firefox's Primary Password keeps them from Lit.
+          const lockedText = locked ? `${plural(locked, 'password is', 'passwords are')} locked with ${browser}’s Primary Password, which Lit can’t use` : ''
+          if (!logins) return [lockedText || 'No passwords', neverText].filter(Boolean).join('; ') + '.'
+          const asks = keychain ? ` macOS asks first whether Lit may use ${browser}’s key in the Keychain.` : ''
+          return `${plural(logins, 'password', 'passwords')}${never ? `, and ${neverText}` : ''}.${asks} Passwords you have saved in Lit stay as they are.`
         })
         const actions = el('div', 'import-actions')
         const cancel = el('button', 'outline-button', 'Cancel')
@@ -1742,18 +1776,18 @@
         go.type = 'button'
         go.addEventListener('click', run)
         actions.append(cancel, go)
-        lines.append(from, bookmarks.element, history.element, rangeLine, passwordLine.element)
+        lines.append(from, access, bookmarks.element, history.element, rangeLine, passwordLine.element)
         box.replaceChildren(lines, actions)
         box.hidden = false
         parts.push(bookmarks, history, passwordLine, ranges, {
           draw() {
-            rangeLine.hidden = !chosen.history
+            rangeLine.hidden = !chosen.history || source().denied
             cancel.disabled = busy
             go.disabled = busy || !Object.values(chosen).some(Boolean)
             go.textContent = busy ? 'Importing…' : 'Import'
           },
         })
-        pick(0)
+        pick(sources.picked)
         box.querySelector('select, button:not(:disabled)')?.focus()
       }
 
@@ -1767,7 +1801,7 @@
         done.textContent = ''
         busy = true
         start.disabled = true
-        const answer = await settings.chromeSources()
+        const answer = await settings.importSources()
         busy = false
         start.disabled = false
         if (!element.isConnected) return
@@ -1776,12 +1810,12 @@
       })
 
       async function run() {
-        const choice = { profile: source().id, bookmarks: chosen.bookmarks, history: chosen.history ? range : null, passwords: chosen.passwords }
+        const choice = { source: source().id, bookmarks: chosen.bookmarks, history: chosen.history ? range : null, passwords: chosen.passwords }
         busy = true
         error.textContent = ''
         draw()
         const id = ++saves
-        const next = await settings.importChrome(choice)
+        const next = await settings.importFrom(choice)
         busy = false
         if (id === saves) state = next
         if (!element.isConnected) return
@@ -1798,19 +1832,19 @@
         } else {
           draw()
         }
-        redraw({ importChrome: next.error || '' })
+        redraw({ importBrowsers: next.error || '' })
       }
 
       return {
-        key: 'importChrome',
+        key: 'importBrowsers',
         error,
         element,
         stop: () => parts.forEach((part) => part.stop?.()),
-        // Settings closing or opening again: Chrome may have changed meanwhile.
+        // Settings closing or opening again: the browsers may have changed meanwhile.
         hide() { if (!busy) close() },
         draw() {
           const name = state.profiles.length > 1 ? state.profiles.find((profile) => profile.id === state.profileId)?.name : ''
-          note.textContent = `Bookmarks, history and saved passwords from one of Chrome’s profiles, into ${name ? `the ${name} profile` : 'Lit'}. Importing again adds only what is new.`
+          note.textContent = `Bookmarks, history and saved passwords from Chrome, Arc, Brave, Edge, Firefox, Opera, Safari or Vivaldi, into ${name ? `the ${name} profile` : 'Lit'}. Importing again adds only what is new.`
           draw()
         },
       }
