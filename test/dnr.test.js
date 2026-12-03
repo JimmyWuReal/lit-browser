@@ -21,6 +21,21 @@ test('urlFilter anchors, wildcards and separators match as in Chrome', () => {
   assert.equal(decides([rule(1, 'block', { urlFilter: 'ad.js^' })], request('https://a.example/ad.jsx')), null)
 })
 
+test('a ||filter starts at the host or a label in it, past a user name and password', () => {
+  const rules = [rule(1, 'block', { urlFilter: '||ads.example/*.js|' })]
+  assert.equal(decides(rules, request('https://me:pw@cdn.ads.example/a/b.js')), 1)
+  assert.equal(decides(rules, request('https://ads.example/a.js?x')), null)
+  assert.equal(decides(rules, request('https://a.example/ads.example/a.js')), null)
+  assert.equal(decides([rule(1, 'block', { urlFilter: '||example^' })], request('https://example:8080/')), 1)
+  assert.equal(decides([rule(1, 'block', { urlFilter: '||ads' })], request('not an address ads')), null)
+})
+
+test('a urlFilter with many wildcards is still quick over a long address', () => {
+  const started = Date.now()
+  assert.equal(decides([rule(1, 'block', { urlFilter: 'a*a*a*a*a*a*a*a*a*b' })], request(`https://x.example/${'a'.repeat(20000)}`)), null)
+  assert.ok(Date.now() - started < 1000)
+})
+
 test('filterTokens keeps only words an address the filter matches has whole', () => {
   assert.deepEqual(filterTokens('||ads.example^'), ['ads', 'example'])
   assert.deepEqual(filterTokens('||ads.example'), ['ads'])

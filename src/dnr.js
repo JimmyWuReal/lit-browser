@@ -12,7 +12,7 @@
 // started), frames (the frames it is made from, nearest first, each { url,
 // type, initiator }), responseHeaders (once they are in, { name: [values] }) }.
 const { getDomain } = require('tldts-experimental')
-const { globMatches, regexOf, free } = require('./patterns')
+const { wildcardMatches, globMatches, regexOf, free } = require('./patterns')
 
 const RESOURCE_TYPES = ['main_frame', 'sub_frame', 'stylesheet', 'script', 'image', 'font', 'object', 'xmlhttprequest', 'ping', 'csp_report', 'media', 'websocket', 'webtransport', 'webbundle', 'other']
 // Electron's names for a request's resource type, as DNR names them.
@@ -77,30 +77,46 @@ function release(set) {
   }
 }
 
-// A urlFilter (||ads.example^, |https://*/track, banner) as a regular
-// expression over a whole address.
-function filterRegex(filter, caseSensitive) {
-  let start = 0
-  let source = ''
-  if (filter.startsWith('||')) {
-    // The start of the host or of any label in it.
-    source = '^[a-z][a-z0-9+.-]*:(?://)?(?:[^/?#@]*@)?(?:[^/?#:]*\\.)?'
-    start = 2
-  } else if (filter.startsWith('|')) {
-    source = '^'
-    start = 1
+// A urlFilter (||ads.example^, |https://*/track, banner) as a matcher over a
+// whole address: { test(url) }. Matched without regular expressions (see
+// src/patterns.js), as every request is matched against an extension's
+// filters, and a page can make its addresses long. `*` is any run of
+// characters, and `^` a separator: anything but a letter, digit, _ - . or %,
+// or the end of the address.
+const separatorOrSame = (wanted, char) => (wanted === '^' ? !/[\w.%-]/.test(char) : wanted === char)
+const isSeparator = (wanted) => wanted === '^'
+function filterMatcher(filter, caseSensitive) {
+  const hostAnchored = filter.startsWith('||')
+  const start = hostAnchored ? 2 : filter.startsWith('|') ? 1 : 0
+  const endAnchored = filter.length > start && filter.endsWith('|')
+  const body = filter.slice(start, endAnchored ? -1 : undefined)
+  // Unanchored, it can start or end anywhere.
+  const pattern = `${start ? '' : '*'}${caseSensitive ? body : body.toLowerCase()}${endAnchored ? '' : '*'}`
+  return {
+    test(url) {
+      const text = caseSensitive ? url : url.toLowerCase()
+      const starts = hostAnchored ? hostStarts(text) : [0]
+      return starts.some((at) => wildcardMatches(pattern, text, at, separatorOrSame, isSeparator))
+    },
   }
-  const anchoredEnd = filter.length > start && filter.endsWith('|')
-  const end = anchoredEnd ? filter.length - 1 : filter.length
-  for (let i = start; i < end; i++) {
-    const char = filter[i]
-    if (char === '*') source += '.*'
-    // A separator: anything but a letter, digit, _ - . or %, or the end.
-    else if (char === '^') source += '(?:[^a-zA-Z0-9_.%-]|$)'
-    else source += char.replace(/[\\^$+?.()|[\]{}/]/g, '\\$&')
+}
+// Where a ||filter can start in an address: at the start of its host, or of
+// any label in it, after the scheme and any user name and password. As in
+// the address's own terms, scheme://user:password@host.
+function hostStarts(url) {
+  const scheme = /^[a-z][a-z0-9+.-]*:/.exec(url)
+  if (!scheme) return []
+  const afterScheme = scheme[0].length
+  const bases = url.startsWith('//', afterScheme) ? [afterScheme, afterScheme + 2] : [afterScheme]
+  const starts = new Set()
+  for (const base of bases) {
+    const user = /^[^/?#@]*@/.exec(url.slice(base))
+    for (const host of user ? [base, base + user[0].length] : [base]) {
+      starts.add(host)
+      for (let at = host; at < url.length && !'/?#:'.includes(url[at]); at++) if (url[at] === '.') starts.add(at + 1)
+    }
   }
-  if (anchoredEnd) source += '$'
-  return new RegExp(source, caseSensitive ? '' : 'i')
+  return [...starts]
 }
 
 // The words of a urlFilter that any address it matches has whole (bounded
@@ -332,7 +348,7 @@ function holds(rule, request, facts) {
     if ((rule.domainType === 'thirdParty') !== third) return false
   }
   if (rule.urlFilter !== null) {
-    rule.matcher ||= filterRegex(rule.urlFilter, rule.caseSensitive)
+    rule.matcher ||= filterMatcher(rule.urlFilter, rule.caseSensitive)
     if (!rule.matcher.test(request.url)) return false
   }
   if (rule.released || (rule.regex && !rule.regex.test(request.url))) return false
