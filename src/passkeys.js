@@ -2,7 +2,7 @@
 // for passkeys and security keys (WebAuthn). Lit can't use passkeys: macOS
 // shows its passkey sheet only for browsers Apple has approved and signed so.
 // Left alone, Chromium also has nothing to show, and a site's request waits
-// forever. So unless the Security Keys setting is on, main hides and fails
+// forever. So unless the securityKeys setting is on, main hides and fails
 // them (see turnAwayPasskeys), except in frames from another site than their
 // page's; here they are refused in any. With the setting on, only requests no
 // security key could answer are. Sandboxed, so it can require nothing but

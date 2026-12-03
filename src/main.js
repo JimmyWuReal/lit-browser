@@ -1861,7 +1861,7 @@ function applyDoNotTrack(ses, profile) {
 // A profile's session, and those of its private windows.
 const sessionsOf = (profile) => [profile.session, ...[...privateSessions].filter(([, owner]) => owner === profile).map(([ses]) => ses)]
 
-// Unless Security Keys is on, Lit has no passkeys (src/passkeys.js). Called
+// Unless the securityKeys setting is on, Lit has no passkeys (src/passkeys.js). Called
 // once, before any page: their processes take this as they start, and tabs and
 // profiles share them.
 function turnAwayPasskeys() {

@@ -213,7 +213,7 @@ function bookmarkMenu({ kind, count = 0, key } = {}) {
 }
 
 // A new tab shortcut's menu. Hide Shortcuts turns them off (Settings ›
-// Browsing brings them back).
+// New Tab Page brings them back).
 function tileMenu() {
   return joinGroups([
     [
