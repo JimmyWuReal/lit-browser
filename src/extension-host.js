@@ -8,6 +8,7 @@
 const shortcuts = require('./shortcuts')
 const bookmarkStore = require('./bookmarks')
 const { matches } = require('./extensions')
+const { regexOf, free } = require('./patterns')
 
 // Keyboard shortcuts (chrome.commands). A manifest's suggested key, in
 // Chrome's words ("Ctrl+Shift+Y", "Command+Shift+X", "MacCtrl+Comma"), as a
@@ -157,13 +158,34 @@ function downloadItem(download, exists = true) {
     byExtensionId: download.extensionId,
   }
 }
-// Whether a DownloadItem passes a downloads.search query.
-function downloadMatches(item, query = {}) {
+// The DownloadItems that pass a downloads.search query. Its regular
+// expressions match with RE2, as in Chrome (see src/patterns.js), so no query
+// can stall Lit; one RE2 refuses is an error. Each is compiled once, and let
+// go after.
+function downloadsMatching(items, query = {}) {
+  const compiled = []
+  const compile = (key) => {
+    if (!query[key]) return null
+    try {
+      compiled.push(regexOf(String(query[key])))
+    } catch {
+      throw new Error(`Invalid ${key}.`)
+    }
+    return compiled.at(-1)
+  }
+  try {
+    const regexes = { filename: compile('filenameRegex'), url: compile('urlRegex') }
+    return items.filter((item) => downloadMatches(item, query, regexes))
+  } finally {
+    compiled.forEach(free)
+  }
+}
+function downloadMatches(item, query, regexes) {
   for (const key of ['id', 'url', 'finalUrl', 'filename', 'state', 'danger', 'mime', 'paused', 'exists', 'error', 'bytesReceived', 'totalBytes', 'fileSize']) {
     if (query[key] !== undefined && item[key] !== query[key]) return false
   }
-  if (query.filenameRegex && !new RegExp(query.filenameRegex).test(item.filename)) return false
-  if (query.urlRegex && !new RegExp(query.urlRegex).test(item.url)) return false
+  if (regexes.filename && !regexes.filename.test(item.filename)) return false
+  if (regexes.url && !regexes.url.test(item.url)) return false
   if (query.startedAfter && item.startTime <= new Date(query.startedAfter).toISOString()) return false
   if (query.startedBefore && item.startTime >= new Date(query.startedBefore).toISOString()) return false
   const terms = Array.isArray(query.query) ? query.query : []
@@ -511,7 +533,7 @@ function setUpHost({ router, api, ses, lit }) {
     return lit.download(extension, options)
   })
   downloads('search', (_extension, query = {}) => {
-    let items = lit.downloads().map((download) => downloadItem(download, lit.fileExists(download.path))).filter((item) => downloadMatches(item, query))
+    let items = downloadsMatching(lit.downloads().map((download) => downloadItem(download, lit.fileExists(download.path))), query)
     const order = Array.isArray(query.orderBy) ? query.orderBy : ['-startTime']
     for (const key of [...order].reverse()) {
       const field = key.replace(/^-/, '')
@@ -524,7 +546,7 @@ function setUpHost({ router, api, ses, lit }) {
   downloads('resume', (_extension, id) => downloadOf(id).item?.resume())
   downloads('cancel', (_extension, id) => downloadOf(id).item?.cancel())
   downloads('erase', (_extension, query = {}) => {
-    const erased = lit.downloads().filter((download) => downloadMatches(downloadItem(download, lit.fileExists(download.path)), query)).map((download) => download.id)
+    const erased = downloadsMatching(lit.downloads().map((download) => downloadItem(download, lit.fileExists(download.path))), query).map((item) => item.id)
     lit.eraseDownloads(erased)
     return erased
   })
@@ -605,4 +627,4 @@ function setUpHost({ router, api, ses, lit }) {
 }
 
 // Bookmark events to send for a change of the profile's list, by name.
-module.exports = { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadMatches, senderExtension, setUpHost }
+module.exports = { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadsMatching, senderExtension, setUpHost }

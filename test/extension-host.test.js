@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadMatches, senderExtension } = require('../src/extension-host')
+const { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadsMatching, senderExtension } = require('../src/extension-host')
 
 test('suggested keys read as Chrome reads them on a Mac', () => {
   assert.equal(acceleratorOf('Ctrl+Shift+Y'), 'Shift+CmdOrCtrl+Y')
@@ -85,10 +85,22 @@ test('downloads read as Chrome\'s DownloadItems and match its queries', () => {
   const failed = downloadItem({ id: 5, path: '/x', state: 'failed', received: 3, total: 10, url: 'https://b.example/x' })
   assert.equal(failed.state, 'interrupted')
   assert.equal(failed.error, 'NETWORK_FAILED')
-  assert.equal(downloadMatches(done, { state: 'complete', filenameRegex: 'zip$' }), true)
-  assert.equal(downloadMatches(done, { query: ['a.zip', '-b.example'] }), true)
-  assert.equal(downloadMatches(failed, { query: ['a.zip'] }), false)
-  assert.equal(downloadMatches(done, { id: 5 }), false)
+  const ids = (query) => downloadsMatching([done, failed], query).map(({ id }) => id)
+  assert.deepEqual(ids({ state: 'complete', filenameRegex: 'zip$' }), [4])
+  assert.deepEqual(ids({ urlRegex: '^https://[ab]\\.example/' }), [4, 5])
+  assert.deepEqual(ids({ query: ['a.zip', '-b.example'] }), [4])
+  assert.deepEqual(ids({ id: 5 }), [5])
+  assert.deepEqual(ids({}), [4, 5])
+})
+
+test('downloads are searched with RE2, so no pattern stalls Lit, and one it refuses is an error', () => {
+  const long = downloadItem({ id: 1, path: `/Users/me/Downloads/${'a'.repeat(5000)}`, state: 'completed', url: 'https://a.example/' })
+  const started = Date.now()
+  assert.deepEqual(downloadsMatching([long], { filenameRegex: '(a+)+$' }), [long])
+  assert.deepEqual(downloadsMatching([long], { filenameRegex: '(a+)+b$' }), [])
+  assert.ok(Date.now() - started < 1000)
+  assert.throws(() => downloadsMatching([long], { filenameRegex: '(a)\\1' }), /Invalid filenameRegex/)
+  assert.throws(() => downloadsMatching([long], { filenameRegex: 'a', urlRegex: '(' }), /Invalid urlRegex/)
 })
 
 test('a message comes from the extension whose page or worker sent it', () => {

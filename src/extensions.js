@@ -6,6 +6,7 @@
 // session and ties them to its tabs. This is the plain part: what Settings
 // lists of each, which icon it shows, and what Lit says an extension may do
 // before it is added. Tested in test/extensions.test.js.
+const { globMatches } = require('./patterns')
 
 const STORE_URL = 'https://chromewebstore.google.com/'
 // The profile's folder holds its extensions here, one folder per extension
@@ -188,8 +189,7 @@ function matches(pattern, url) {
       if (parsed.hostname !== base && !parsed.hostname.endsWith(`.${base}`)) return false
     } else if (parsed.hostname !== name) return false
   }
-  const glob = new RegExp(`^${path.split('*').map((part) => part.replace(/[\\^$+?.()|[\]{}]/g, '\\$&')).join('.*')}$`)
-  return glob.test(parsed.pathname + parsed.search)
+  return globMatches(path, parsed.pathname + parsed.search)
 }
 
 // What an extension was granted, { permissions, origins }: whether it may

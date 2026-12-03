@@ -12,7 +12,7 @@
 // started), frames (the frames it is made from, nearest first, each { url,
 // type, initiator }), responseHeaders (once they are in, { name: [values] }) }.
 const { getDomain } = require('tldts-experimental')
-const { RE2 } = require('re2-wasm')
+const { globMatches, regexOf, free } = require('./patterns')
 
 const RESOURCE_TYPES = ['main_frame', 'sub_frame', 'stylesheet', 'script', 'image', 'font', 'object', 'xmlhttprequest', 'ping', 'csp_report', 'media', 'websocket', 'webtransport', 'webbundle', 'other']
 // Electron's names for a request's resource type, as DNR names them.
@@ -53,13 +53,8 @@ const hostOf = (url) => {
 // The part of a host its owner registered (news.example.co.uk -> example.co.uk).
 const siteOf = (host) => (host && getDomain(host, { allowPrivateDomains: true })) || host
 
-// regexFilter rules match with RE2, as in Chrome (Google's own, built for
-// WebAssembly): it takes the same patterns, refuses the same (lookaround,
-// backreferences), and never backtracks, so no rule can stall Lit on an
-// address. 'u' is required by this build; 'i' unless case matters.
-const regexOf = (source, caseSensitive) => new RE2(source, caseSensitive ? 'u' : 'iu')
-// Its memory isn't JavaScript's, so a pattern no longer used is let go.
-const free = (regex) => regex?.wrapper?.delete?.()
+// regexFilter rules match with RE2, as in Chrome (see src/patterns.js), so
+// no rule can stall Lit on an address.
 // Why RE2 refuses a regular expression, as isRegexSupported says it, or
 // null if it takes it.
 function regexProblem(source) {
@@ -306,12 +301,12 @@ function headersMatch(rule, headers) {
     const key = name.toLowerCase()
     named.set(key, [...(named.get(key) || []), ...[values].flat().map(String)])
   }
-  const glob = (pattern) => new RegExp(`^${pattern.replace(/[\\^$+.()|[\]{}]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i')
+  const glob = (pattern, value) => globMatches(pattern, value, { anyOne: true, ignoreCase: true })
   const passes = ({ header, values, excludedValues }) => {
     const found = named.get(header)
     if (!found) return false
-    if (excludedValues && found.some((value) => excludedValues.some((pattern) => glob(pattern).test(value)))) return false
-    return !values || found.some((value) => values.some((pattern) => glob(pattern).test(value)))
+    if (excludedValues && found.some((value) => excludedValues.some((pattern) => glob(pattern, value)))) return false
+    return !values || found.some((value) => values.some((pattern) => glob(pattern, value)))
   }
   if (rule.responseHeaders && !rule.responseHeaders.some(passes)) return false
   return !rule.excludedResponseHeaders?.some(passes)
