@@ -67,6 +67,18 @@ test('only web media opens in a new tab, and images copy by their pixels', () =>
     ['Open Video in New Tab', 'Save Video As…', 'Copy Video Address'])
 })
 
+test('a video goes into picture in picture and out from its menu, when Chromium says it can', () => {
+  const video = { mediaType: 'video', srcURL: 'blob:https://a.b/1' }
+  const item = (flags) => pageMenu({ ...video, mediaFlags: flags }, { keys: { pictureInPicture: 'Alt+CmdOrCtrl+P' } }).find((each) => /Picture/.test(each.label || ''))
+  assert.deepEqual(item({ canShowPictureInPicture: true }), { label: 'Picture in Picture', command: 'pictureInPicture', accelerator: 'Alt+CmdOrCtrl+P' })
+  assert.deepEqual(item({ canShowPictureInPicture: true, isShowingPictureInPicture: true }), { label: 'Exit Picture in Picture', command: 'leavePictureInPicture' })
+  assert.equal(item({}), undefined)
+  assert.deepEqual(labels(pageMenu({ ...video, mediaFlags: { canShowPictureInPicture: true } })),
+    ['Copy Video Address', '—', 'Picture in Picture', '—', 'Inspect Element'])
+  // Not for audio, which has no picture.
+  assert.equal(pageMenu({ mediaType: 'audio', mediaFlags: { canShowPictureInPicture: true } }).some((each) => /Picture/.test(each.label || '')), false)
+})
+
 test('file: media cannot be saved or opened', () => {
   assert.deepEqual(labels(pageMenu({ mediaType: 'image', srcURL: 'file:///etc/a.png' })), ['Copy Image Address', '—', 'Inspect Element'])
 })

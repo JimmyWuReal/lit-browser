@@ -85,9 +85,10 @@ global.setInterval = (callback, ms, ...args) => {
 }
 
 // Pages: /page/<title> (with three "needle"s to find), /empty-404 (an HTTP
-// error with nothing in it), /auth (asks to sign in as user:pass) and
-// /script/<name> (a script, for extensions' rules to block). `served` holds
-// every path asked for.
+// error with nothing in it), /auth (asks to sign in as user:pass),
+// /script/<name> (a script, for extensions' rules to block) and /video (a
+// video playing, with a sound too quiet to hear; see VIDEO_PAGE). `served`
+// holds every path asked for.
 const served = []
 const server = http.createServer((request, response) => {
   const { pathname } = new URL(request.url, 'http://localhost')
@@ -100,6 +101,10 @@ const server = http.createServer((request, response) => {
     const title = decodeURIComponent(pathname.slice(6))
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(`<!doctype html><title>${title}</title><p>needle, needle and needle</p>`)
+  }
+  if (pathname === '/video') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end(VIDEO_PAGE)
   }
   if (pathname === '/empty-404') {
     response.writeHead(404)
@@ -117,6 +122,45 @@ const server = http.createServer((request, response) => {
   response.end('Not found')
 })
 let base = ''
+// A video drawn from a canvas, with a sound of its own: a 20 Hz hum 60 dB
+// down, which no one hears but makes the tab count as playing sound. The
+// page replaces requestPictureInPicture, as a site could to use the click
+// Lit gives it; `window.hijacked` says if Lit ever called that.
+const VIDEO_PAGE = `<!doctype html><title>Video</title>
+<video id="video" width="640" height="360"></video>
+<script>
+  const canvas = Object.assign(document.createElement('canvas'), { width: 64, height: 36 })
+  const context = canvas.getContext('2d')
+  setInterval(() => { context.fillStyle = '#' + Math.floor(Math.random() * 0xfff).toString(16).padStart(3, '0'); context.fillRect(0, 0, 64, 36) }, 50)
+  const audio = new AudioContext()
+  const hum = audio.createOscillator()
+  const gain = audio.createGain()
+  const sound = audio.createMediaStreamDestination()
+  hum.frequency.value = 20
+  gain.gain.value = 0.001
+  hum.connect(gain).connect(sound)
+  hum.start()
+  video.srcObject = new MediaStream([...canvas.captureStream().getVideoTracks(), ...sound.stream.getAudioTracks()])
+  video.play()
+  window.hijacked = false
+  HTMLVideoElement.prototype.requestPictureInPicture = function () { window.hijacked = true; return Promise.resolve({}) }
+</script>`
+// Chromium's picture in picture window would show on screen, so the world
+// Lit asks pages in stands in for it (see WORLD in src/pip.js): `pipClicks`
+// records whether each request came with a click on the page, as Chromium
+// needs.
+const PIP_STAND_IN = `{
+  window.pipClicks = []
+  let shown = null
+  Object.defineProperty(Document.prototype, 'pictureInPictureElement', { get: () => shown })
+  HTMLVideoElement.prototype.requestPictureInPicture = function () {
+    pipClicks.push(navigator.userActivation.isActive)
+    if (!navigator.userActivation.isActive) return Promise.reject(new DOMException('No click', 'NotAllowedError'))
+    shown = this
+    return Promise.resolve({})
+  }
+  Document.prototype.exitPictureInPicture = function () { shown = null; return Promise.resolve() }
+}`
 // A port nothing listens on, for a page that can't load.
 let closedPort = 0
 
@@ -480,6 +524,30 @@ test('Mute Tab shows the tab muted', async (win) => {
   await waitForActive(win, (each) => each.audio === 'muted', 'the tab to be muted')
   await lit(win, 'toggleMute', tab.id)
   await waitForActive(win, (each) => each.audio === null, 'the tab to be unmuted')
+})
+
+test('Picture in Picture takes a video in and out, and leaving its tab does too', async (win) => {
+  await lit(win, 'navigate', `${base}/video`)
+  await waitForActive(win, loaded('Video'), 'the video page to load')
+  const page = await pageAt(`${base}/video`)
+  const inLit = (code) => page.executeJavaScriptInIsolatedWorld(require('../src/pip').WORLD, [{ code }])
+  await inLit(`${PIP_STAND_IN}; 0`)
+  const inPip = () => inLit("document.pictureInPictureElement === document.getElementById('video')")
+  clickMenu('Picture in Picture', win)
+  await waitFor(inPip, 'the video in picture in picture')
+  assert.deepEqual(await inLit('pipClicks'), [true])
+  clickMenu('Picture in Picture', win)
+  await waitFor(async () => !(await inPip()), 'the video back in its page')
+
+  // Out when its tab is left, while it plays with sound, and back on return.
+  await waitForActive(win, (tab) => tab.audio === 'playing', 'the tab to play sound')
+  const { id } = await activeTab(win)
+  clickMenu('New Tab', win)
+  await waitFor(inPip, 'the video in picture in picture as its tab is left')
+  await lit(win, 'activateTab', id)
+  await waitFor(async () => !(await inPip()), 'the video back as its tab shows')
+  // The page's own requestPictureInPicture never ran.
+  assert.equal(await page.executeJavaScript('window.hijacked'), false)
 })
 
 test('a closed window reopens with its tabs, and the session is saved', async (win) => {

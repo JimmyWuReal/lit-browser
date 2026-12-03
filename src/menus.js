@@ -42,7 +42,8 @@ const quote = (text) => cut(text, SEARCH_LABEL_LENGTH)
 //   canGoBack, canGoForward
 //   engineName     the search engine's name, for "Search Google for …"
 //   askWhereToSave whether downloads ask where to save (the Downloads setting)
-//   keys           { reload, back, forward, print }: the current accelerators, shown
+//   keys           { reload, back, forward, print, pictureInPicture }: the
+//                  current accelerators, shown
 //                  next to those items
 //   inSubframe     whether the right-click was inside an iframe
 //   isPrivate      a private window: no Add to Dictionary, whose words
@@ -92,6 +93,13 @@ function pageMenu(params, context = {}) {
       ...(media === 'Image' && params.hasImageContents && !inSubframe ? [{ label: 'Copy Image', command: 'copyImage' }] : []),
       ...(src ? [{ label: `Copy ${media} Address`, command: 'copyText', arg: src }] : []),
     ])
+    // Chromium says whether the video can go into picture in picture.
+    const flags = params.mediaFlags || {}
+    if (media === 'Video' && (flags.canShowPictureInPicture || flags.isShowingPictureInPicture)) {
+      groups.push([flags.isShowingPictureInPicture
+        ? { label: 'Exit Picture in Picture', command: 'leavePictureInPicture' }
+        : { label: 'Picture in Picture', command: 'pictureInPicture', accelerator: keys.pictureInPicture }])
+    }
   }
 
   if (params.isEditable) {

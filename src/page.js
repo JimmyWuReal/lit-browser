@@ -248,5 +248,17 @@ if (typeof window !== 'undefined') {
   // Back to a page kept in the back-forward cache is a new page to main,
   // which forgets the edit, so it is told again.
   addEventListener('pageshow', (event) => { if (event.persisted && edited) require('electron').ipcRenderer.send('page-edited') })
+  // Main asks the frame to run a script in an isolated world of its own
+  // (see runInFrame in main), for picture in picture (src/pip.js): there
+  // the page can't stand in for the DOM methods it calls. With `gesture` it
+  // counts as a click on the page. The answer goes back with its `id`.
+  const { ipcRenderer, webFrame } = require('electron')
+  ipcRenderer.on('run-isolated', async (_event, id, world, code, gesture) => {
+    let answer = null
+    try {
+      answer = await webFrame.executeJavaScriptInIsolatedWorld(world, [{ code }], gesture)
+    } catch {}
+    ipcRenderer.send('run-isolated-answer', id, answer ?? null)
+  })
   if (window === window.top && /^https?:$/.test(location.protocol)) start(require('electron'))
 } else module.exports = { passwordOf, oldOf, signsIn, nameOf }

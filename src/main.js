@@ -2089,6 +2089,12 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // The split's tabs while it shows, in splitIds order, else null. Not while
   // the active page is full screen, which has the window to itself.
   const paneTabs = () => (inSplit(activeId) && active()?.fullScreen !== 'on' ? splitIds(split).map(find) : null)
+  // The tabs in sight: the active one, or all of its split's, even while
+  // one of them is full screen. A tab leaving them can take its video into
+  // picture in picture, and one coming back brings it back (see leftSight
+  // in src/tab.js). `inSight` is who they were at the last reveal.
+  const sightTabs = () => (inSplit(activeId) ? splitIds(split).map(find) : [active()]).filter(Boolean)
+  let inSight = []
   // Popup views by name, each made on first open (see openPopup), and the
   // name of the one open, if any.
   const popups = {}
@@ -2323,6 +2329,10 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     // A sleeping tab coming on show wakes first.
     for (const tab of shownTabs()) tab.wake()
     for (const tab of tabs) tab.view.setVisible((pair ? pair.includes(tab) : tab.id === activeId) && tab.started && !tab.error && !tab.signInPage())
+    const sight = sightTabs()
+    for (const tab of inSight) if (!sight.includes(tab) && tabs.includes(tab)) tab.leftSight()
+    for (const tab of sight) if (!inSight.includes(tab)) tab.cameIntoSight()
+    inSight = sight
   }
 
   // Tab `tab`'s page left full screen, or the tab is gone: the window leaves
@@ -2748,7 +2758,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       canGoForward: contents.navigationHistory.canGoForward(),
       engineName: engineOf(profile.settings.searchEngine).name,
       askWhereToSave: askWhereToSave(ses, profile),
-      keys: { reload: profile.settings['shortcuts.reload'], back: profile.settings['shortcuts.back'], forward: profile.settings['shortcuts.forward'], print: profile.settings['shortcuts.print'] },
+      keys: Object.fromEntries(['reload', 'back', 'forward', 'print', 'pictureInPicture'].map((command) => [command, profile.settings[`shortcuts.${command}`]])),
       inSubframe: Boolean(params.frame && params.frame !== contents.mainFrame),
       isPrivate,
       extensionItems: isPage && !isPrivate && tabOf(contents) ? profile.extensions.getContextMenuItems(contents, params) : [],
@@ -2779,6 +2789,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
         case 'reload': return contents.reload()
         case 'print': return print(contents)
         case 'inspect': return contents.inspectElement(params.x, params.y)
+        // The video right-clicked, in its frame.
+        case 'pictureInPicture': return tabOf(contents)?.enterPictureInPicture({ frame: params.frame, at: { x: params.x, y: params.y } })
+        case 'leavePictureInPicture': return tabOf(contents)?.leavePictureInPicture()
         // undo, redo, cut, copy, paste, selectAll
         default: return contents[command]()
       }
@@ -3442,6 +3455,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     has: (tab) => !win.isDestroyed() && tabs.includes(tab),
     isActive: (tab) => tab.id === activeId,
     isShown: (tab) => shownTabs().includes(tab),
+    inSight: (tab) => sightTabs().includes(tab),
+    runInFrame,
     indexOf: (tab) => tabs.indexOf(tab),
     addTab,
     removeTab,
@@ -3559,6 +3574,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     byNumber: (number) => activate(byNumber(ids(), number)),
     // The active page, for back, forward and its developer tools.
     page: () => (active()?.started && !active().page.isDestroyed() ? active().page : null),
+    // See togglePictureInPicture outside createWindow.
+    togglePictureInPicture: () => active()?.togglePictureInPicture() ?? false,
+    leavePictureInPicture: () => Promise.all(tabs.map((tab) => tab.leavePictureInPicture())),
     // Whether it failed, so there is nothing of it to print.
     failed: () => Boolean(active()?.error),
     reload: (ignoreCache) => active()?.reload(ignoreCache),
@@ -3864,6 +3882,31 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   return controls
 }
 
+// Scripts run in a frame of a page, in isolated world `world`, through its
+// preload (see 'run-isolated' in src/page.js), which a tab's host offers
+// as runInFrame. Each is answered by its id; a frame that doesn't answer
+// within FRAME_ANSWER_MS (gone, or not loaded yet) answers null.
+const FRAME_ANSWER_MS = 1000
+const frameAsks = new Map()
+let nextFrameAsk = 1
+function runInFrame(frame, world, code, gesture = false) {
+  return new Promise((resolve) => {
+    const id = nextFrameAsk++
+    const done = (answer) => {
+      clearTimeout(timer)
+      frameAsks.delete(id)
+      resolve(answer)
+    }
+    const timer = setTimeout(() => done(null), FRAME_ANSWER_MS)
+    frameAsks.set(id, { frame, done })
+    try {
+      frame.send('run-isolated', id, world, code, gesture)
+    } catch {
+      done(null)
+    }
+  })
+}
+
 // Menu actions go to the focused window, which Electron passes to `click`.
 const controlsOf = (win) => (win && !win.isDestroyed() ? windowsByToolbar.get(win.webContents) : undefined)
 // Opens the system print dialog for a page. Cancelling it is not a failure
@@ -3877,6 +3920,15 @@ function print(page) {
 const inFocused = (action) => (_item, win) => {
   const controls = controlsOf(win)
   if (controls) action(controls)
+}
+
+// The Picture in Picture command, for the window's active tab: its video
+// into picture in picture or back out (see togglePictureInPicture in
+// src/tab.js). A tab with no video to take puts away the one floating from
+// another tab instead, so the same shortcut closes it from anywhere.
+async function togglePictureInPicture(controls) {
+  if (await controls.togglePictureInPicture()) return
+  for (const each of openWindows) each.leavePictureInPicture()
 }
 // Closing a tab or window closes the profile picker when it is in front.
 const orPicker = (click) => (item, win) => (win && win === picker ? picker.close() : click(item, win))
@@ -4018,6 +4070,8 @@ function buildMenu() {
         ...(key('zoomIn') === 'CmdOrCtrl+=' && !Object.values(settings).includes('Shift+CmdOrCtrl+=')
           ? [hidden('Zoom In', 'CmdOrCtrl+Plus', inFocused((c) => c.zoomBy(1)))]
           : []),
+        { type: 'separator' },
+        { label: 'Picture in Picture', accelerator: key('pictureInPicture'), click: inFocused(togglePictureInPicture) },
         { type: 'separator' },
         // Private windows have none (see newView in createWindow).
         { label: 'Developer Tools', accelerator: key('devTools'), click: inFocused((c) => { const page = c.page(); if (page && !c.isPrivate) page.toggleDevTools() }) },
@@ -4320,6 +4374,11 @@ ipcMain.on('login-abandoned', fromPage('abandoned', () => true))
 ipcMain.on('login-done', fromPage('done', () => true))
 ipcMain.on('login-field', fromPage('field', (value) => (value && ['request', 'x', 'top', 'y', 'width'].every((key) => Number.isFinite(value[key])) ? value : null)))
 ipcMain.on('page-edited', (event) => { for (const controls of openWindows) controls.pageEdited(event.sender) })
+// Only from the frame that was asked (see runInFrame).
+ipcMain.on('run-isolated-answer', (event, id, answer) => {
+  const asked = frameAsks.get(id)
+  if (asked && event.senderFrame && asked.frame.processId === event.senderFrame.processId && asked.frame.routingId === event.senderFrame.routingId) asked.done(answer)
+})
 ipcMain.on('login-field-left', fromPage('left', () => true))
 ipcMain.on('logins-pick', fromPopup('logins', (c, id, generation) => c.pickLogin(id, generation)))
 ipcMain.handle('default-browser-make', fromSettings((c) => settingsState(c.profile, makeDefaultBrowser())))
