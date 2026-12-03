@@ -56,6 +56,23 @@ test('leaving a tab scans only for a video playing with sound', async () => {
   assert.equal(await run(document, 'enter', { auto: true }), false)
 })
 
+test('only a video with sound of its own counts as having sound', async () => {
+  const silentFile = new HTMLVideoElement({ playing: true, audio: false })
+  const silentStream = new HTMLVideoElement({ playing: true, stream: true, audio: false })
+  for (const video of [silentFile, silentStream]) {
+    assert.deepEqual((await run(new FakeDocument({}, [video]), 'scan')).rank.audible, false)
+    assert.deepEqual(await run(new FakeDocument({}, [video]), 'scan', { auto: true }), { showing: false, rank: null })
+  }
+  const stream = new HTMLVideoElement({ playing: true, stream: true })
+  assert.equal((await run(new FakeDocument({}, [stream]), 'scan', { auto: true })).rank.audible, true)
+})
+
+test('a frame whose site turns picture in picture off has no video for it', async () => {
+  const document = new FakeDocument({}, [new HTMLVideoElement({ playing: true })], { enabled: false })
+  assert.deepEqual(await run(document, 'scan'), { showing: false, rank: null })
+  assert.equal(await run(document, 'enter'), false)
+})
+
 test('a right-clicked video goes in, rather than the best one', async () => {
   const screen = {}
   const clicked = new HTMLVideoElement({ width: 200, height: 120, at: { x: 10, y: 20 } })
@@ -65,6 +82,20 @@ test('a right-clicked video goes in, rather than the best one', async () => {
   // Nothing there: its best.
   assert.equal(await run(document, 'enter', { at: { x: 0, y: 0 } }), true)
   assert.equal(screen.pip, document.elements[0])
+})
+
+test('a right-clicked video in a shadow root goes in, under what is over it', async () => {
+  const screen = {}
+  const clicked = new HTMLVideoElement({ width: 200, height: 120, at: { x: 10, y: 20 } })
+  const overlay = { at: { x: 10, y: 20 } }
+  const document = new FakeDocument(screen, [new HTMLVideoElement({ playing: true }), host([overlay, clicked])])
+  assert.equal(await run(document, 'enter', { at: { x: 10, y: 20 } }), true)
+  assert.equal(screen.pip, clicked)
+  // A shadow root with no video there, which lists its host too, is not
+  // looked into again.
+  const other = new FakeDocument(screen, [new HTMLVideoElement({ playing: true }), host([{ at: { x: 10, y: 20 } }])])
+  assert.equal(await run(other, 'enter', { at: { x: 10, y: 20 } }), true)
+  assert.equal(screen.pip, other.elements[0])
 })
 
 test('a video goes in only with a click on the page', async () => {

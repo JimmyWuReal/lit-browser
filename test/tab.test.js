@@ -409,6 +409,21 @@ test('Picture in Picture takes the best video of any frame in, with a click, and
   assert.equal(await tab.togglePictureInPicture(), false)
 })
 
+test('a frame whose video won\'t go in passes to the next best', async () => {
+  const host = fakeHost()
+  const tab = openTab(host, { url: 'https://a.test/' })
+  const [page] = host.pages
+  page.visit('https://a.test/', 'A')
+  const screen = {}
+  const next = new HTMLVideoElement({ width: 320, height: 180 })
+  page.mainFrame.framesInSubtree = [
+    fakeFrame(new FakeDocument(screen, [new HTMLVideoElement({ playing: true })], { refuses: true })),
+    fakeFrame(new FakeDocument(screen, [next])),
+  ]
+  assert.equal(await tab.togglePictureInPicture(), true)
+  assert.equal(screen.pip, next)
+})
+
 // A tab playing a video in `host`, then left for another.
 async function leaveVideo(host, video = new HTMLVideoElement({ playing: true })) {
   const tab = openTab(host, { url: 'https://a.test/' })

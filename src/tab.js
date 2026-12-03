@@ -787,9 +787,12 @@ class Tab {
     const frames = this.page.isDestroyed() ? [] : this.page.mainFrame.framesInSubtree
     const scans = await Promise.all(frames.map((each) => this.askFrame(each, 'scan', { auto })))
     if (auto && scans.some((scan) => scan?.showing)) return false
+    // Best first; a frame whose video won't go in passes to the next.
     const ranked = scans.flatMap((scan, i) => (scan?.rank ? [{ ...scan.rank, frame: frames[i] }] : []))
-    const best = pip.choose(ranked, false)
-    return Boolean(best) && (await this.askFrame(best.frame, 'enter', { auto }, true)) === true
+    for (let best; (best = pip.choose(ranked, false)); ranked.splice(ranked.indexOf(best), 1)) {
+      if ((await this.askFrame(best.frame, 'enter', { auto }, true)) === true) return true
+    }
+    return false
   }
 
   // Takes the page's video out of picture in picture, back into the page.

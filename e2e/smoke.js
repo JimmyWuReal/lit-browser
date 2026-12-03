@@ -122,8 +122,8 @@ const server = http.createServer((request, response) => {
   response.end('Not found')
 })
 let base = ''
-// A video drawn from a canvas, and a 20 Hz hum 60 dB down, which no one
-// hears but makes the tab count as playing sound. Chromium's picture in
+// A video drawn from a canvas, with a sound of its own: a 20 Hz hum 60 dB
+// down, which no one hears but makes the tab count as playing sound. Chromium's picture in
 // picture window would show on screen, so the page stands in for it:
 // `window.pipClicks` records whether each request came with a click on the
 // page, as Chromium needs.
@@ -133,15 +133,16 @@ const VIDEO_PAGE = `<!doctype html><title>Video</title>
   const canvas = Object.assign(document.createElement('canvas'), { width: 64, height: 36 })
   const context = canvas.getContext('2d')
   setInterval(() => { context.fillStyle = '#' + Math.floor(Math.random() * 0xfff).toString(16).padStart(3, '0'); context.fillRect(0, 0, 64, 36) }, 50)
-  video.srcObject = canvas.captureStream()
-  video.play()
   const audio = new AudioContext()
   const hum = audio.createOscillator()
   const gain = audio.createGain()
+  const sound = audio.createMediaStreamDestination()
   hum.frequency.value = 20
   gain.gain.value = 0.001
-  hum.connect(gain).connect(audio.destination)
+  hum.connect(gain).connect(sound)
   hum.start()
+  video.srcObject = new MediaStream([...canvas.captureStream().getVideoTracks(), ...sound.stream.getAudioTracks()])
+  video.play()
   window.pipClicks = []
   let shown = null
   Object.defineProperty(Document.prototype, 'pictureInPictureElement', { get: () => shown })

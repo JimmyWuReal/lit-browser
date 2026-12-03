@@ -26,7 +26,8 @@ function choose(videos, auto, autoArea) {
 // reach a frame inside a page. Uses nothing outside itself but `choose`.
 // `action` is:
 //   'showing' answers whether one of its videos is in picture in picture
-//   'scan'   answers { showing, rank } (rank null when it has no video)
+//   'scan'   answers { showing, rank } (rank null when it has no video, or
+//            its site's Permissions Policy turns picture in picture off)
 //   'enter'  puts its best video in picture in picture, or the one at `at`
 //            ({ x, y }) if there is one; answers whether it did
 //   'leave'  takes its video out; answers whether it had one
@@ -46,15 +47,32 @@ function inFrame(action, auto, at, choose, autoArea) {
   collect(document)
   // Picture in picture needs a picture: its size known (HAVE_METADATA), and
   // not turned off by its page.
-  const videos = found.filter((video) => video.readyState >= 1 && video.videoWidth > 0 && !video.disablePictureInPicture).map((video) => {
+  const videos = !document.pictureInPictureEnabled ? [] : found.filter((video) => video.readyState >= 1 && video.videoWidth > 0 && !video.disablePictureInPicture).map((video) => {
     const { width, height } = video.getBoundingClientRect()
-    return { video, playing: !video.paused && !video.ended, audible: !video.muted && video.volume > 0, area: width * height }
+    // Sound of its own, not another player's or the page's Web Audio: a
+    // stream's audio track, or audio a file or Media Source has decoded.
+    const { srcObject } = video
+    const hasAudio = srcObject ? srcObject.getAudioTracks?.().length > 0 : video.webkitAudioDecodedByteCount > 0
+    return { video, playing: !video.paused && !video.ended, audible: hasAudio && !video.muted && video.volume > 0, area: width * height }
   })
   const best = choose(videos, auto, autoArea)
   if (action === 'scan') {
     return { showing: Boolean(document.pictureInPictureElement), rank: best && { playing: best.playing, audible: best.audible, area: best.area } }
   }
-  const pointed = at && document.elementsFromPoint(at.x, at.y).find((element) => element instanceof HTMLVideoElement)
+  // The video at `at`, under anything over it, in open shadow roots too
+  // (a shadow root lists its host and what is around it as well, which are
+  // not looked into again). A right-click in a frame inside the page may
+  // give a point that isn't the frame's own, so that frame may find none
+  // there, and takes its best: almost always its only video.
+  const videoAt = (root) => {
+    for (const element of root.elementsFromPoint(at.x, at.y)) {
+      if (element instanceof HTMLVideoElement) return element
+      const inner = element.shadowRoot && element.getRootNode() === root && videoAt(element.shadowRoot)
+      if (inner) return inner
+    }
+    return null
+  }
+  const pointed = at && videoAt(document)
   const video = videos.find((each) => each.video === pointed)?.video || best?.video
   return video ? video.requestPictureInPicture().then(() => true, () => false) : false
 }
