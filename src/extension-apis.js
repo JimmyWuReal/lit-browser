@@ -1,6 +1,6 @@
 // The chrome.* APIs Lit answers itself, in extensions' own pages and service
 // workers. Main registers this file twice around electron-chrome-extensions'
-// preload (see setUpExtensions in src/main.js): that one fills `chrome` with
+// preload (see setUpExtensions in src/profile-extensions.js): that one fills `chrome` with
 // the APIs Electron lacks and then freezes it, so the first run adds whole
 // APIs the library doesn't know, and the second, finding `chrome` frozen,
 // mends the library's own (the frozen object's APIs are plain objects still).
