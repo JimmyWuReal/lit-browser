@@ -68,9 +68,10 @@ function host(elements) {
 
 // A frame (Electron's WebFrameMain) showing `document`; it runs scripts as
 // executeJavaScript would, a gesture counting as a click on it.
-function fakeFrame(document) {
+function fakeFrame(document, url = 'https://a.test/') {
   return {
     document,
+    url,
     gestures: [],
     executeJavaScript(code, gesture = false) {
       this.gestures.push(gesture)

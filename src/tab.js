@@ -34,7 +34,9 @@
 //   pageEnteredFullScreen(tab) and pageLeftFullScreen(tab), for the window's
 //   own full screen (see src/fullscreen.js);
 //   inSight(tab), whether it is the active tab or one of its split view,
-//   even while another page of it is full screen, for picture in picture.
+//   even while another page of it is full screen, for picture in picture;
+//   runInFrame(frame, world, code, gesture) runs `code` in a frame of the
+//   page in isolated world `world`, answering what it does or null.
 //   closePopup(focus) and asksToShare(tab) (whether the screen sharing
 //   picker is open for the tab).
 //   Zoom, per site: zoomOf(url), ownZoom(url) (whether the site has a zoom
@@ -758,18 +760,23 @@ class Tab {
 
   // Picture in picture (src/pip.js): a video of the page in a window of its
   // own, floating over the rest. Any of the page's frames can have it, so
-  // each is asked; one gone meanwhile answers null. Only one video in all of
+  // each is asked, but an empty about:blank one, which runs no preload to
+  // ask through; one gone meanwhile answers null. Only one video in all of
   // Lit can be in picture in picture at a time: Chromium closes the last one.
   // `autoPip` is set while the tab's video is in it because the tab was
   // left (see leftSight).
-  askFrames(action, options) {
-    const frames = this.page.isDestroyed() ? [] : this.page.mainFrame.framesInSubtree
-    return Promise.all(frames.map((frame) => this.askFrame(frame, action, options)))
+  pipFrames() {
+    if (this.page.isDestroyed()) return []
+    return this.page.mainFrame.framesInSubtree.filter((frame) => frame.url && frame.url !== 'about:blank')
+  }
+
+  askFrames(action) {
+    return Promise.all(this.pipFrames().map((frame) => this.askFrame(frame, action)))
   }
 
   // `gesture` counts it as a click on the page, which entering needs.
   askFrame(frame, action, options, gesture = false) {
-    return Promise.resolve().then(() => frame.executeJavaScript(pip.script(action, options), gesture)).catch(() => null)
+    return this.host.runInFrame(frame, pip.WORLD, pip.script(action, options), gesture)
   }
 
   // Whether a video of the page is in picture in picture.
@@ -784,13 +791,14 @@ class Tab {
   // best. Answers whether one went in.
   async enterPictureInPicture({ auto = false, frame = null, at = null } = {}) {
     if (frame) return (await this.askFrame(frame, 'enter', { at }, true)) === true
-    const frames = this.page.isDestroyed() ? [] : this.page.mainFrame.framesInSubtree
-    const scans = await Promise.all(frames.map((each) => this.askFrame(each, 'scan', { auto })))
+    const frames = this.pipFrames()
+    const scans = await Promise.all(frames.map((each) => this.askFrame(each, 'scan')))
     if (auto && scans.some((scan) => scan?.showing)) return false
-    // Best first; a frame whose video won't go in passes to the next.
-    const ranked = scans.flatMap((scan, i) => (scan?.rank ? [{ ...scan.rank, frame: frames[i] }] : []))
-    for (let best; (best = pip.choose(ranked, false)); ranked.splice(ranked.indexOf(best), 1)) {
-      if ((await this.askFrame(best.frame, 'enter', { auto }, true)) === true) return true
+    // Every video of every frame, best first; one that won't go in passes
+    // to the next.
+    const videos = scans.flatMap((scan, i) => (Array.isArray(scan?.videos) ? scan.videos.map((video) => ({ ...video, frame: frames[i] })) : []))
+    for (let best; (best = pip.choose(videos, auto, pip.AUTO_AREA)); videos.splice(videos.indexOf(best), 1)) {
+      if ((await this.askFrame(best.frame, 'enter', { index: best.index }, true)) === true) return true
     }
     return false
   }

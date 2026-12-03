@@ -123,6 +123,7 @@ function fakeHost({ settings = {}, isPrivate = false } = {}) {
     isActive: (tab) => host.active === tab,
     isShown: (tab) => host.active === tab,
     inSight: (tab) => host.active === tab,
+    runInFrame: (frame, _world, code, gesture) => frame.executeJavaScript(code, gesture),
     indexOf: (tab) => host.tabs.indexOf(tab),
     addTab: (options) => ({ ...options, page: new FakePage() }),
     removeTab: (tab) => { host.tabs.splice(host.tabs.indexOf(tab), 1); host.removed.push(tab) },
@@ -409,19 +410,28 @@ test('Picture in Picture takes the best video of any frame in, with a click, and
   assert.equal(await tab.togglePictureInPicture(), false)
 })
 
-test('a frame whose video won\'t go in passes to the next best', async () => {
+test('a video that won\'t go in passes to the next best, in its frame or another', async () => {
   const host = fakeHost()
   const tab = openTab(host, { url: 'https://a.test/' })
   const [page] = host.pages
   page.visit('https://a.test/', 'A')
   const screen = {}
-  const next = new HTMLVideoElement({ width: 320, height: 180 })
-  page.mainFrame.framesInSubtree = [
-    fakeFrame(new FakeDocument(screen, [new HTMLVideoElement({ playing: true })], { refuses: true })),
-    fakeFrame(new FakeDocument(screen, [next])),
-  ]
+  const refused = new HTMLVideoElement({ playing: true })
+  refused.requestPictureInPicture = () => Promise.reject(new Error('NotAllowedError'))
+  const second = new HTMLVideoElement({ width: 320, height: 180 })
+  const [top] = withVideos(page, screen, [refused, second], [new HTMLVideoElement({ width: 100, height: 50 })])
   assert.equal(await tab.togglePictureInPicture(), true)
-  assert.equal(screen.pip, next)
+  assert.equal(screen.pip, second)
+  // A frame turned off is passed over altogether.
+  screen.pip = null
+  top.document.refuses = true
+  assert.equal(await tab.togglePictureInPicture(), true)
+  assert.equal(screen.pip.width, 100)
+  // An empty about:blank frame runs no preload, so isn't asked.
+  page.mainFrame.framesInSubtree = [fakeFrame(new FakeDocument(screen, [new HTMLVideoElement()]), 'about:blank')]
+  page.mainFrame.framesInSubtree[0].executeJavaScript = () => assert.fail('asked')
+  screen.pip = null
+  assert.equal(await tab.togglePictureInPicture(), false)
 })
 
 // A tab playing a video in `host`, then left for another.

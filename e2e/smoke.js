@@ -123,10 +123,9 @@ const server = http.createServer((request, response) => {
 })
 let base = ''
 // A video drawn from a canvas, with a sound of its own: a 20 Hz hum 60 dB
-// down, which no one hears but makes the tab count as playing sound. Chromium's picture in
-// picture window would show on screen, so the page stands in for it:
-// `window.pipClicks` records whether each request came with a click on the
-// page, as Chromium needs.
+// down, which no one hears but makes the tab count as playing sound. The
+// page replaces requestPictureInPicture, as a site could to use the click
+// Lit gives it; `window.hijacked` says if Lit ever called that.
 const VIDEO_PAGE = `<!doctype html><title>Video</title>
 <video id="video" width="640" height="360"></video>
 <script>
@@ -143,6 +142,14 @@ const VIDEO_PAGE = `<!doctype html><title>Video</title>
   hum.start()
   video.srcObject = new MediaStream([...canvas.captureStream().getVideoTracks(), ...sound.stream.getAudioTracks()])
   video.play()
+  window.hijacked = false
+  HTMLVideoElement.prototype.requestPictureInPicture = function () { window.hijacked = true; return Promise.resolve({}) }
+</script>`
+// Chromium's picture in picture window would show on screen, so the world
+// Lit asks pages in stands in for it (see WORLD in src/pip.js): `pipClicks`
+// records whether each request came with a click on the page, as Chromium
+// needs.
+const PIP_STAND_IN = `{
   window.pipClicks = []
   let shown = null
   Object.defineProperty(Document.prototype, 'pictureInPictureElement', { get: () => shown })
@@ -153,7 +160,7 @@ const VIDEO_PAGE = `<!doctype html><title>Video</title>
     return Promise.resolve({})
   }
   Document.prototype.exitPictureInPicture = function () { shown = null; return Promise.resolve() }
-</script>`
+}`
 // A port nothing listens on, for a page that can't load.
 let closedPort = 0
 
@@ -523,10 +530,12 @@ test('Picture in Picture takes a video in and out, and leaving its tab does too'
   await lit(win, 'navigate', `${base}/video`)
   await waitForActive(win, loaded('Video'), 'the video page to load')
   const page = await pageAt(`${base}/video`)
-  const inPip = () => page.executeJavaScript('document.pictureInPictureElement === video')
+  const inLit = (code) => page.executeJavaScriptInIsolatedWorld(require('../src/pip').WORLD, [{ code }])
+  await inLit(`${PIP_STAND_IN}; 0`)
+  const inPip = () => inLit("document.pictureInPictureElement === document.getElementById('video')")
   clickMenu('Picture in Picture', win)
   await waitFor(inPip, 'the video in picture in picture')
-  assert.deepEqual(await page.executeJavaScript('pipClicks'), [true])
+  assert.deepEqual(await inLit('pipClicks'), [true])
   clickMenu('Picture in Picture', win)
   await waitFor(async () => !(await inPip()), 'the video back in its page')
 
@@ -537,6 +546,8 @@ test('Picture in Picture takes a video in and out, and leaving its tab does too'
   await waitFor(inPip, 'the video in picture in picture as its tab is left')
   await lit(win, 'activateTab', id)
   await waitFor(async () => !(await inPip()), 'the video back as its tab shows')
+  // The page's own requestPictureInPicture never ran.
+  assert.equal(await page.executeJavaScript('window.hijacked'), false)
 })
 
 test('a closed window reopens with its tabs, and the session is saved', async (win) => {
