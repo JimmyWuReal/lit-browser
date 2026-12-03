@@ -158,27 +158,43 @@ function downloadItem(download, exists = true) {
     byExtensionId: download.extensionId,
   }
 }
+// The regular expressions of downloads queries, by source, the one used least
+// lately first; null for one RE2 refuses. Compiling one keeps a little of RE2's
+// memory that is never let go (all of it for one refused), so each is kept to
+// use again: an extension asking the same query again and again, as one
+// following its downloads does, compiles it once. Up to DOWNLOAD_REGEXES,
+// letting go of the one used least lately.
+const DOWNLOAD_REGEXES = 32
+const downloadRegexes = new Map()
+function downloadRegex(source) {
+  const regex = downloadRegexes.has(source) ? downloadRegexes.get(source) : (() => {
+    try {
+      return regexOf(source)
+    } catch {
+      return null
+    }
+  })()
+  downloadRegexes.delete(source)
+  downloadRegexes.set(source, regex)
+  if (downloadRegexes.size > DOWNLOAD_REGEXES) {
+    const [oldest, gone] = downloadRegexes.entries().next().value
+    downloadRegexes.delete(oldest)
+    free(gone)
+  }
+  return regex
+}
 // The DownloadItems that pass a downloads.search query. Its regular
 // expressions match with RE2, as in Chrome (see src/patterns.js), so no query
-// can stall Lit; one RE2 refuses is an error. Each is compiled once, and let
-// go after.
+// can stall Lit; one RE2 refuses is an error.
 function downloadsMatching(items, query = {}) {
-  const compiled = []
   const compile = (key) => {
     if (!query[key]) return null
-    try {
-      compiled.push(regexOf(String(query[key])))
-    } catch {
-      throw new Error(`Invalid ${key}.`)
-    }
-    return compiled.at(-1)
+    const regex = downloadRegex(String(query[key]))
+    if (!regex) throw new Error(`Invalid ${key}.`)
+    return regex
   }
-  try {
-    const regexes = { filename: compile('filenameRegex'), url: compile('urlRegex') }
-    return items.filter((item) => downloadMatches(item, query, regexes))
-  } finally {
-    compiled.forEach(free)
-  }
+  const regexes = { filename: compile('filenameRegex'), url: compile('urlRegex') }
+  return items.filter((item) => downloadMatches(item, query, regexes))
 }
 function downloadMatches(item, query, regexes) {
   for (const key of ['id', 'url', 'finalUrl', 'filename', 'state', 'danger', 'mime', 'paused', 'exists', 'error', 'bytesReceived', 'totalBytes', 'fileSize']) {
@@ -651,4 +667,4 @@ function setUpHost({ router, api, ses, lit }) {
 }
 
 // Bookmark events to send for a change of the profile's list, by name.
-module.exports = { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadsMatching, menuShowsAt, senderExtension, setUpHost }
+module.exports = { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, DOWNLOAD_REGEXES, downloadItem, downloadsMatching, menuShowsAt, senderExtension, setUpHost }

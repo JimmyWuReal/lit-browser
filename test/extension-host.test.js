@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadsMatching, menuShowsAt, senderExtension } = require('../src/extension-host')
+const { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, DOWNLOAD_REGEXES, downloadItem, downloadsMatching, menuShowsAt, senderExtension } = require('../src/extension-host')
 
 test('suggested keys read as Chrome reads them on a Mac', () => {
   assert.equal(acceleratorOf('Ctrl+Shift+Y'), 'Shift+CmdOrCtrl+Y')
@@ -101,6 +101,18 @@ test('downloads are searched with RE2, so no pattern stalls Lit, and one it refu
   assert.ok(Date.now() - started < 1000)
   assert.throws(() => downloadsMatching([long], { filenameRegex: '(a)\\1' }), /Invalid filenameRegex/)
   assert.throws(() => downloadsMatching([long], { filenameRegex: 'a', urlRegex: '(' }), /Invalid urlRegex/)
+  // Asked again, as it is kept.
+  assert.throws(() => downloadsMatching([long], { filenameRegex: '(a)\\1' }), /Invalid filenameRegex/)
+})
+
+test('download queries\' regular expressions are kept to use again, and still match once let go', () => {
+  const item = downloadItem({ id: 1, path: '/Users/me/Downloads/a.zip', state: 'completed', url: 'https://a.example/' })
+  for (let round = 0; round < 2; round++) {
+    for (let n = 0; n <= DOWNLOAD_REGEXES; n++) {
+      assert.deepEqual(downloadsMatching([item], { filenameRegex: `a\\.zip$|${n}` }), [item])
+      assert.deepEqual(downloadsMatching([item], { filenameRegex: `b\\.zip$|${n}` }), [])
+    }
+  }
 })
 
 test('a right-click item shows where its address patterns match the page and what was clicked', () => {
