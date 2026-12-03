@@ -25,7 +25,7 @@
     body { user-select: none; }
     input { font: inherit; color: inherit; }
 
-    /* The kit's popup, as in History, near the top of the window like the
+    /* The popup, as in History, near the top of the window like the
        address bar it stands in for. It replays its keyframes on each open. */
     .backdrop {
       position: fixed;
@@ -52,7 +52,7 @@
     @keyframes popup-fade { from { opacity: 0; } }
     @keyframes popup-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
 
-    /* The kit's search field, at a compact height. */
+    /* The search field, at a compact height. */
     .search-field { position: relative; margin: 10px 10px 4px; }
     .search-field input {
       -webkit-appearance: none;
@@ -78,7 +78,7 @@
     .search-icon { position: absolute; top: 50%; left: 14px; color: var(--dim); transform: translateY(-50%); pointer-events: none; transition: color 200ms ease; }
     .search-field:focus-within .search-icon { color: #fff; }
 
-    /* Commands, as rows of the kit's select menu: the selected one (keys
+    /* Commands, as rows of the select menu: the selected one (keys
        or the pointer) is lit. */
     .list { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 4px 5px 5px; list-style: none; }
     .list[hidden] { display: none; }
@@ -111,7 +111,7 @@
       font: 400 11px/1 'DM Mono', ui-monospace, monospace;
     }
 
-    /* The kit's empty state, small. */
+    /* The empty state, small. */
     .empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px 24px 32px; text-align: center; }
     .empty-state strong { font-size: 13px; font-weight: 500; color: #fff; }
     .empty-state p { max-width: 36ch; margin: 0; font-size: 12px; line-height: 1.7; color: var(--sub); }

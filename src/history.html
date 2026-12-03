@@ -26,7 +26,7 @@
     button, input { font: inherit; color: inherit; }
     button:focus-visible { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 3px; }
 
-    /* The kit's popup, as in Settings: replays its keyframes on each open. */
+    /* The popup, as in Settings: replays its keyframes on each open. */
     .backdrop {
       position: fixed;
       inset: 0;
@@ -60,7 +60,7 @@
     .note[hidden] { display: none; }
     .note.error { color: #ff8a80; }
 
-    /* The kit's outline button, small. */
+    /* The outline button, small. */
     .outline-button {
       height: 32px;
       padding: 0 12px;
@@ -79,7 +79,7 @@
     .outline-button:active:not(:disabled) { transform: scale(.97); transition-duration: 55ms; }
     .outline-button:disabled { opacity: .4; cursor: default; }
 
-    /* The kit's quiet icon button, for closing and removing. */
+    /* The quiet icon button, for closing and removing. */
     .icon-button {
       display: grid;
       place-items: center;
@@ -98,7 +98,7 @@
     .icon-button:hover { color: #fff; box-shadow: inset 0 0 0 1px var(--line-hover); }
     .icon-button:active { transform: scale(.94); }
 
-    /* The kit's search field, at a compact height. */
+    /* The search field, at a compact height. */
     .search-field { position: relative; }
     .search-field input {
       -webkit-appearance: none;
@@ -213,13 +213,13 @@
     }
     .more { margin-top: 14px; }
 
-    /* The kit's empty state. */
+    /* The empty state. */
     .empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 64px 24px; text-align: center; }
     .empty-state strong { font-size: 14px; font-weight: 500; color: #fff; }
     .empty-state p { max-width: 36ch; margin: 0; font-size: 12.5px; line-height: 1.7; color: var(--sub); }
     .empty-state .outline-button { margin-top: 12px; }
 
-    /* The kit's confirmation popup, over the panel, for Clear History. */
+    /* The confirmation popup, over the panel, for Clear History. */
     .confirm-backdrop {
       position: absolute;
       inset: 0;

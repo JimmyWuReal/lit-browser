@@ -26,7 +26,7 @@
     button, input { font: inherit; color: inherit; }
     button:focus-visible { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 3px; }
 
-    /* The kit's popup: backdrop and panel replay their keyframes on each open. */
+    /* The popup: backdrop and panel replay their keyframes on each open. */
     .backdrop {
       position: fixed;
       inset: 0;
@@ -111,7 +111,7 @@
     }
     .nav-group:first-of-type { padding-top: 0; }
 
-    /* The kit's search field, at the sidebar's height. */
+    /* The search field, at the sidebar's height. */
     .search-field { position: relative; }
     .search-field input {
       -webkit-appearance: none;
@@ -200,7 +200,7 @@
     }
     .results h2 button:hover { color: #fff; }
 
-    /* The kit's empty state. */
+    /* The empty state. */
     .empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 96px 24px 48px; text-align: center; }
     .empty-state strong { font-size: 14px; font-weight: 500; color: #fff; }
     .empty-state p { max-width: 36ch; margin: 0; font-size: 12.5px; line-height: 1.7; color: var(--sub); }
@@ -209,7 +209,7 @@
     /* A new section's controls mount at rest, not easing into their values. */
     .is-mounting * { transition: none !important; }
 
-    /* The kit's quiet icon button, for closing the popup and resetting. */
+    /* The quiet icon button, for closing the popup and resetting. */
     .icon-button {
       display: grid;
       place-items: center;
@@ -229,7 +229,7 @@
     .icon-button:active { transform: scale(.94); }
     .close { position: absolute; top: 14px; right: 14px; z-index: 2; }
 
-    /* The kit's control row: label and note on the left, control on the right. */
+    /* The control row: label and note on the left, control on the right. */
     .control-row { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
     .control-text { display: flex; flex-direction: column; gap: 5px; flex: 1 1 160px; min-width: 0; }
     /* A segmented control too wide to leave its note 260px (Page zoom,
@@ -242,7 +242,7 @@
     .control-text .error:empty { display: none; }
     .control { display: flex; align-items: center; gap: 6px; }
 
-    /* The kit's segmented control. */
+    /* The segmented control. */
     .segmented {
       position: relative;
       display: grid;
@@ -283,7 +283,7 @@
     .segmented button:not(.is-active):hover { color: #e6e6e6; }
     .segmented button.is-active { color: #0a0a0a; }
 
-    /* The kit's toggle. */
+    /* The toggle. */
     .toggle {
       position: relative;
       flex: 0 0 auto;
@@ -312,7 +312,7 @@
     .toggle.is-on { background: #fff; box-shadow: inset 0 0 0 1px #fff; }
     .toggle.is-on .toggle-knob { transform: translateX(20px) scale(1); background: #0a0a0a; }
 
-    /* The kit's text field, at row height. */
+    /* The text field, at row height. */
     .text input {
       width: 220px;
       height: 36px;
@@ -546,7 +546,7 @@
     .select:focus-visible { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 3px; }
     .select:disabled { opacity: .5; cursor: default; }
 
-    /* The kit's primary button: the one action a box is for. */
+    /* The primary button: the one action a box is for. */
     .primary-button {
       height: 32px;
       padding: 0 14px;
@@ -565,7 +565,7 @@
     .primary-button:active { transform: scale(.97); transition-duration: 55ms; }
     .primary-button:disabled, .outline-button:disabled { opacity: .4; cursor: default; transform: none; }
 
-    /* The kit's outline button, small. */
+    /* The outline button, small. */
     .outline-button {
       height: 32px;
       padding: 0 12px;
@@ -795,7 +795,7 @@
       })
     }
 
-    // The kit's segmented control over `labels`: `index()` is the chosen
+    // The segmented control over `labels`: `index()` is the chosen
     // one, and `choose(i)` picks another.
     function segmented(label, labels, index, choose, className = '') {
       const group = el('div', `segmented ${className}`)
@@ -1871,7 +1871,7 @@
       placeThumb(nav, navThumb, navButtons.get(sectionId), true)
     }
 
-    // A new panel each time, so it plays the kit's panel keyframe. Ends
+    // A new panel each time, so it plays the panel keyframe. Ends
     // any search.
     function showSection(id) {
       sectionId = id

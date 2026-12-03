@@ -144,7 +144,7 @@
     /* A sleeping tab's icon fades until the tab wakes. */
     .tab-icon { transition: opacity 160ms ease-out; }
     .tab.is-asleep .tab-icon { opacity: .4; }
-    /* The kit's spinner, at favicon size, while the page loads. */
+    /* The spinner, at favicon size, while the page loads. */
     .spinner { position: relative; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line); }
     .spinner::after {
       content: '';
@@ -157,7 +157,7 @@
     }
     @keyframes spin { to { transform: rotate(360deg); } }
 
-    /* The kit's quiet icon button, shown on the active or hovered tab. */
+    /* The quiet icon button, shown on the active or hovered tab. */
     .icon-button {
       position: relative;
       display: grid;
@@ -555,7 +555,7 @@
 
     /* The page's zoom, shown at the right of the address field when it is
        not the default; clicking resets it. Stays mounted and eases in and
-       out like the kit's search clear button. */
+       out like the search clear button. */
     .zoom {
       position: absolute;
       top: 50%;
@@ -581,7 +581,7 @@
     .address.is-zoomed .zoom:active { transform: translateY(-50%) scale(.94); }
 
     /* Home: a tab that has not loaded anything shows the address as a
-       centered search box (the kit's search field) filling the window. */
+       centered search box (the search field) filling the window. */
     /* Above the middle, where it looks centered and its suggestions fit. */
     .home .bar { height: calc(100vh - 38px); justify-content: center; padding: 0 16px 20vh; }
     /* Framed, home is the card a page would be, with the search box in it. */
@@ -843,7 +843,7 @@
       .prompt-text span { max-width: 100%; margin-left: 0; }
     }
     .home .prompt { display: none; }
-    /* The kit's buttons, small: outline for Block, solid for Allow. */
+    /* The buttons, small: outline for Block, solid for Allow. */
     .prompt-button {
       flex: 0 0 auto;
       height: 26px;
@@ -916,7 +916,7 @@
     .sign-in-fields .prompt-button { height: 30px; }
     .sign-in-fields .prompt-button:first-of-type { margin-left: auto; }
 
-    /* The page shown in place of one that failed or crashed, as the kit's
+    /* The page shown in place of one that failed or crashed, as the
        empty state: the rest of the window, under the rows above. */
     .error { display: none; }
     .failed { display: flex; flex-direction: column; height: 100vh; }
@@ -949,7 +949,7 @@
     .error p { max-width: 44ch; margin: 0; color: #a0a0a0; font-size: 13px; line-height: 1.7; text-wrap: pretty; user-select: text; }
     .error code { margin-top: 6px; color: var(--dim); font: 400 11px/1.5 'DM Mono', ui-monospace, monospace; user-select: text; }
     .error-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 16px; }
-    /* The kit's outline button, small. */
+    /* The outline button, small. */
     .outline-button {
       height: 36px;
       padding: 0 14px;
