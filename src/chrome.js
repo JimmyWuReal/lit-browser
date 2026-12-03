@@ -121,14 +121,19 @@ function arcBookmarks(file, profile) {
   const bar = Array.isArray(favorites)
     ? favorites.flatMap((owner, i) => (i % 2 === 0 && isMine(owner) ? childrenOf(items.get(favorites[i + 1])) : []))
     : []
-  // A space's containerIDs: ['pinned', id, 'unpinned', id].
+  // The item holding a space's pinned tabs: after { pinned: {} } in its
+  // newContainerIDs, or after 'pinned' in the older containerIDs, each
+  // [kind, id, kind, id].
+  const pinnedOf = (space) => {
+    for (const [ids, isPinned] of [[space.newContainerIDs, (kind) => Boolean(kind?.pinned)], [space.containerIDs, (kind) => kind === 'pinned']]) {
+      const at = Array.isArray(ids) ? ids.findIndex((kind, i) => i % 2 === 0 && isPinned(kind)) : -1
+      if (at >= 0) return items.get(ids[at + 1])
+    }
+    return null
+  }
   const spaces = objects(container.spaces)
     .filter((space) => isMine(space.profile))
-    .map((space) => {
-      const ids = Array.isArray(space.containerIDs) ? space.containerIDs : []
-      const pinned = ids[ids.indexOf('pinned') + 1]
-      return { title: typeof space.title === 'string' && space.title.trim() ? space.title : 'Space', children: ids.includes('pinned') ? childrenOf(items.get(pinned)) : [] }
-    })
+    .map((space) => ({ title: typeof space.title === 'string' && space.title.trim() ? space.title : 'Space', children: childrenOf(pinnedOf(space)) }))
   return share.flatten(bar, spaces)
 }
 

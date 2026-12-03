@@ -267,7 +267,8 @@ test('arcBookmarks: a profile’s favorites go on the bar, each of its spaces’
   ], [
     { id: 'space', title: 'Work', containerIDs: ['pinned', 'pinned', 'unpinned', 'unpinned'], profile: mine },
     { id: 'blank', title: '  ', containerIDs: ['unpinned', 'unpinned'], profile: mine },
-    { id: 'theirs', title: 'Home', containerIDs: ['pinned', 'otherPinned', 'unpinned', 'x'], profile: { default: true } },
+    // Newer Arc names the containers with objects, in any order.
+    { id: 'theirs', title: 'Home', newContainerIDs: [{ unpinned: { _0: { shared: {} } } }, 'x', { pinned: {} }, 'otherPinned'], profile: { default: true } },
   ], [[{ default: true }, 'otherFavs'], [mine, 'favs']])
   assert.deepEqual(chrome.arcBookmarks(file, 'Profile 3'), [
     { title: 'Mail', url: 'https://mail.com/' },
