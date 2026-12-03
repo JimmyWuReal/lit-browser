@@ -2381,7 +2381,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
 
   // A new tab at `index`, made the active one unless it opens in the
   // `background`; the rest is what it opens with (see open in src/tab.js).
-  // `newTabPage`: the tab opens on what new tabs open (see newTabUrl).
+  // `newTabPage`: the tab opens on what new tabs open (see newTabUrl), until
+  // something else is loaded in it on purpose (see hasPages).
   function addTab({ url, webContents, history, referrer, background = false, index = tabs.length, newTabPage = false } = {}) {
     const tab = new Tab(host, { started: Boolean(url || webContents || history) })
     tab.newTabPage = newTabPage
@@ -2717,6 +2718,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (!tab || !input.trim()) return
     hideSuggestions()
     tab.started = true
+    // Gone somewhere on purpose, even before its new tab page has loaded.
+    tab.newTabPage = false
     show(tab)
     tab.page.loadURL(destination(input, profile.settings)).catch(() => {})
   }
@@ -3654,6 +3657,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       const tab = tabOf(page)
       if (!tab) return
       tab.started = true
+      tab.newTabPage = false
       if (tab.id === activeId) show(tab)
       tab.page.loadURL(url).catch(() => {})
     },
@@ -3945,8 +3949,7 @@ function buildMenu() {
     {
       label: 'File',
       submenu: [
-        // With no window in front, ⌘T opens one, as New Window does.
-        { label: 'New Tab', accelerator: key('newTab'), click: (_item, win) => { const c = controlsOf(win); if (c) c.newTab(); else newWindow() } },
+        { label: 'New Tab', accelerator: key('newTab'), click: (_item, win) => { const c = controlsOf(win); if (c) c.newTab(); else createWindow() } },
         { label: 'New Window', accelerator: key('newWindow'), click: (_item, win) => newWindow(controlsOf(win)?.profile) },
         { label: 'New Private Window', accelerator: key('newPrivateWindow'), click: (_item, win) => createWindow({ profile: controlsOf(win)?.profile, isPrivate: true }) },
         { type: 'separator' },
