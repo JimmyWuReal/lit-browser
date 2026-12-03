@@ -12,7 +12,7 @@
 // started), frames (the frames it is made from, nearest first, each { url,
 // type, initiator }), responseHeaders (once they are in, { name: [values] }) }.
 const { getDomain } = require('tldts-experimental')
-const { RE2 } = require('re2-wasm')
+const { wildcardMatches, globMatches, regexOf, free } = require('./patterns')
 
 const RESOURCE_TYPES = ['main_frame', 'sub_frame', 'stylesheet', 'script', 'image', 'font', 'object', 'xmlhttprequest', 'ping', 'csp_report', 'media', 'websocket', 'webtransport', 'webbundle', 'other']
 // Electron's names for a request's resource type, as DNR names them.
@@ -53,13 +53,8 @@ const hostOf = (url) => {
 // The part of a host its owner registered (news.example.co.uk -> example.co.uk).
 const siteOf = (host) => (host && getDomain(host, { allowPrivateDomains: true })) || host
 
-// regexFilter rules match with RE2, as in Chrome (Google's own, built for
-// WebAssembly): it takes the same patterns, refuses the same (lookaround,
-// backreferences), and never backtracks, so no rule can stall Lit on an
-// address. 'u' is required by this build; 'i' unless case matters.
-const regexOf = (source, caseSensitive) => new RE2(source, caseSensitive ? 'u' : 'iu')
-// Its memory isn't JavaScript's, so a pattern no longer used is let go.
-const free = (regex) => regex?.wrapper?.delete?.()
+// regexFilter rules match with RE2, as in Chrome (see src/patterns.js), so
+// no rule can stall Lit on an address.
 // Why RE2 refuses a regular expression, as isRegexSupported says it, or
 // null if it takes it.
 function regexProblem(source) {
@@ -82,30 +77,68 @@ function release(set) {
   }
 }
 
-// A urlFilter (||ads.example^, |https://*/track, banner) as a regular
-// expression over a whole address.
-function filterRegex(filter, caseSensitive) {
-  let start = 0
-  let source = ''
-  if (filter.startsWith('||')) {
-    // The start of the host or of any label in it.
-    source = '^[a-z][a-z0-9+.-]*:(?://)?(?:[^/?#@]*@)?(?:[^/?#:]*\\.)?'
-    start = 2
-  } else if (filter.startsWith('|')) {
-    source = '^'
-    start = 1
+// A urlFilter (||ads.example^, |https://*/track, banner) as a matcher over a
+// whole address: { test(url) }. Matched without regular expressions (see
+// src/patterns.js), as every request is matched against an extension's
+// filters, and a page can make its addresses long. `*` is any run of
+// characters, and `^` a separator: anything but a letter, digit, _ - . or %,
+// or the end of the address.
+const separatorOrSame = (wanted, char) => (wanted === '^' ? !/[\w.%-]/.test(char) : wanted === char)
+const isSeparator = (wanted) => wanted === '^'
+function filterMatcher(filter, caseSensitive) {
+  const hostAnchored = filter.startsWith('||')
+  const start = hostAnchored ? 2 : filter.startsWith('|') ? 1 : 0
+  const endAnchored = filter.length > start && filter.endsWith('|')
+  const body = filter.slice(start, endAnchored ? -1 : undefined)
+  // Unanchored, it can start or end anywhere.
+  const pattern = `${start ? '' : '*'}${caseSensitive ? body : body.toLowerCase()}${endAnchored ? '' : '*'}`
+  // A ||filter tries each start in the host, but only the part before its
+  // first * depends on which: past that, the earliest start that fits is
+  // enough, as the * can take whatever a later one skips. So the address is
+  // gone through once however many labels its host has.
+  const star = pattern.indexOf('*')
+  const head = star === -1 ? pattern : pattern.slice(0, star)
+  return {
+    test(url) {
+      const text = caseSensitive ? url : url.toLowerCase()
+      if (!hostAnchored) return wildcardMatches(pattern, text, 0, separatorOrSame, isSeparator)
+      let earliest = -1
+      for (const start of hostStarts(text)) {
+        const end = headEnd(head, text, start)
+        // Without a *, the filter must end where the address does.
+        if (end !== -1 && (star !== -1 || end === text.length) && (earliest === -1 || end < earliest)) earliest = end
+      }
+      if (earliest === -1) return false
+      return star === -1 || wildcardMatches(pattern.slice(star), text, earliest, separatorOrSame, isSeparator)
+    },
   }
-  const anchoredEnd = filter.length > start && filter.endsWith('|')
-  const end = anchoredEnd ? filter.length - 1 : filter.length
-  for (let i = start; i < end; i++) {
-    const char = filter[i]
-    if (char === '*') source += '.*'
-    // A separator: anything but a letter, digit, _ - . or %, or the end.
-    else if (char === '^') source += '(?:[^a-zA-Z0-9_.%-]|$)'
-    else source += char.replace(/[\\^$+?.()|[\]{}/]/g, '\\$&')
+}
+// Where in `text` a filter's part without * ends when it matches at `start`,
+// or -1 if it doesn't. A separator can match the end of the address.
+function headEnd(head, text, start) {
+  for (let i = 0; i < head.length; i++) {
+    if (start + i >= text.length) return [...head.slice(i)].every(isSeparator) ? text.length : -1
+    if (!separatorOrSame(head[i], text[start + i])) return -1
   }
-  if (anchoredEnd) source += '$'
-  return new RegExp(source, caseSensitive ? '' : 'i')
+  return start + head.length
+}
+// Where a ||filter can start in an address: at the start of its host, or of
+// any label in it, after the scheme and any user name and password. As in
+// the address's own terms, scheme://user:password@host.
+function hostStarts(url) {
+  const scheme = /^[a-z][a-z0-9+.-]*:/.exec(url)
+  if (!scheme) return []
+  const afterScheme = scheme[0].length
+  const bases = url.startsWith('//', afterScheme) ? [afterScheme, afterScheme + 2] : [afterScheme]
+  const starts = new Set()
+  for (const base of bases) {
+    const user = /^[^/?#@]*@/.exec(url.slice(base))
+    for (const host of user ? [base, base + user[0].length] : [base]) {
+      starts.add(host)
+      for (let at = host; at < url.length && !'/?#:'.includes(url[at]); at++) if (url[at] === '.') starts.add(at + 1)
+    }
+  }
+  return [...starts]
 }
 
 // The words of a urlFilter that any address it matches has whole (bounded
@@ -306,12 +339,12 @@ function headersMatch(rule, headers) {
     const key = name.toLowerCase()
     named.set(key, [...(named.get(key) || []), ...[values].flat().map(String)])
   }
-  const glob = (pattern) => new RegExp(`^${pattern.replace(/[\\^$+.()|[\]{}]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i')
+  const glob = (pattern, value) => globMatches(pattern, value, { anyOne: true, ignoreCase: true })
   const passes = ({ header, values, excludedValues }) => {
     const found = named.get(header)
     if (!found) return false
-    if (excludedValues && found.some((value) => excludedValues.some((pattern) => glob(pattern).test(value)))) return false
-    return !values || found.some((value) => values.some((pattern) => glob(pattern).test(value)))
+    if (excludedValues && found.some((value) => excludedValues.some((pattern) => glob(pattern, value)))) return false
+    return !values || found.some((value) => values.some((pattern) => glob(pattern, value)))
   }
   if (rule.responseHeaders && !rule.responseHeaders.some(passes)) return false
   return !rule.excludedResponseHeaders?.some(passes)
@@ -337,7 +370,7 @@ function holds(rule, request, facts) {
     if ((rule.domainType === 'thirdParty') !== third) return false
   }
   if (rule.urlFilter !== null) {
-    rule.matcher ||= filterRegex(rule.urlFilter, rule.caseSensitive)
+    rule.matcher ||= filterMatcher(rule.urlFilter, rule.caseSensitive)
     if (!rule.matcher.test(request.url)) return false
   }
   if (rule.released || (rule.regex && !rule.regex.test(request.url))) return false

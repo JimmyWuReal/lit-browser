@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadMatches, senderExtension } = require('../src/extension-host')
+const { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, DOWNLOAD_REGEXES, downloadItem, downloadsMatching, menuShowsAt, senderExtension } = require('../src/extension-host')
 
 test('suggested keys read as Chrome reads them on a Mac', () => {
   assert.equal(acceleratorOf('Ctrl+Shift+Y'), 'Shift+CmdOrCtrl+Y')
@@ -85,10 +85,54 @@ test('downloads read as Chrome\'s DownloadItems and match its queries', () => {
   const failed = downloadItem({ id: 5, path: '/x', state: 'failed', received: 3, total: 10, url: 'https://b.example/x' })
   assert.equal(failed.state, 'interrupted')
   assert.equal(failed.error, 'NETWORK_FAILED')
-  assert.equal(downloadMatches(done, { state: 'complete', filenameRegex: 'zip$' }), true)
-  assert.equal(downloadMatches(done, { query: ['a.zip', '-b.example'] }), true)
-  assert.equal(downloadMatches(failed, { query: ['a.zip'] }), false)
-  assert.equal(downloadMatches(done, { id: 5 }), false)
+  const ids = (query) => downloadsMatching([done, failed], query).map(({ id }) => id)
+  assert.deepEqual(ids({ state: 'complete', filenameRegex: 'zip$' }), [4])
+  assert.deepEqual(ids({ urlRegex: '^https://[ab]\\.example/' }), [4, 5])
+  assert.deepEqual(ids({ query: ['a.zip', '-b.example'] }), [4])
+  assert.deepEqual(ids({ id: 5 }), [5])
+  assert.deepEqual(ids({}), [4, 5])
+})
+
+test('downloads are searched with RE2, so no pattern stalls Lit, and one it refuses is an error', () => {
+  const long = downloadItem({ id: 1, path: `/Users/me/Downloads/${'a'.repeat(5000)}`, state: 'completed', url: 'https://a.example/' })
+  const started = Date.now()
+  assert.deepEqual(downloadsMatching([long], { filenameRegex: '(a+)+$' }), [long])
+  assert.deepEqual(downloadsMatching([long], { filenameRegex: '(a+)+b$' }), [])
+  assert.ok(Date.now() - started < 1000)
+  assert.throws(() => downloadsMatching([long], { filenameRegex: '(a)\\1' }), /Invalid filenameRegex/)
+  assert.throws(() => downloadsMatching([long], { filenameRegex: 'a', urlRegex: '(' }), /Invalid urlRegex/)
+  // Asked again, as it is kept.
+  assert.throws(() => downloadsMatching([long], { filenameRegex: '(a)\\1' }), /Invalid filenameRegex/)
+})
+
+test('download queries\' regular expressions are kept to use again, and still match once let go', () => {
+  const item = downloadItem({ id: 1, path: '/Users/me/Downloads/a.zip', state: 'completed', url: 'https://a.example/' })
+  for (let round = 0; round < 2; round++) {
+    for (let n = 0; n <= DOWNLOAD_REGEXES; n++) {
+      assert.deepEqual(downloadsMatching([item], { filenameRegex: `a\\.zip$|${n}` }), [item])
+      assert.deepEqual(downloadsMatching([item], { filenameRegex: `b\\.zip$|${n}` }), [])
+    }
+  }
+})
+
+test('a right-click item shows where its address patterns match the page and what was clicked', () => {
+  const page = { pageURL: 'https://a.example/news', frameURL: '' }
+  assert.equal(menuShowsAt({}, page), true)
+  assert.equal(menuShowsAt({ documentUrlPatterns: [] }, page), true)
+  assert.equal(menuShowsAt({ documentUrlPatterns: ['https://a.example/*'] }, page), true)
+  assert.equal(menuShowsAt({ documentUrlPatterns: ['https://b.example/*', '<all_urls>'] }, page), true)
+  assert.equal(menuShowsAt({ documentUrlPatterns: ['https://b.example/*'] }, page), false)
+  // A frame's own address, not its page's.
+  assert.equal(menuShowsAt({ documentUrlPatterns: ['https://a.example/*'] }, { ...page, frameURL: 'https://ads.example/f' }), false)
+  // What was clicked: an image before a link; nothing clicked is no condition.
+  const link = { ...page, linkURL: 'https://c.example/a.zip', srcURL: '' }
+  assert.equal(menuShowsAt({ targetUrlPatterns: ['*.zip'] }, link), true)
+  assert.equal(menuShowsAt({ targetUrlPatterns: ['*.zip'] }, { ...link, srcURL: 'https://c.example/a.png' }), false)
+  assert.equal(menuShowsAt({ targetUrlPatterns: ['*.zip'] }, page), true)
+  // Matched without backtracking, however many *s.
+  const started = Date.now()
+  assert.equal(menuShowsAt({ documentUrlPatterns: ['*a*a*a*a*a*a*a*a*a*b'] }, { pageURL: `https://a.example/${'a'.repeat(20000)}` }), false)
+  assert.ok(Date.now() - started < 1000)
 })
 
 test('a message comes from the extension whose page or worker sent it', () => {

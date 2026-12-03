@@ -27,6 +27,7 @@ const settingsStore = require('./settings')
 const historyStore = require('./history')
 const bookmarkStore = require('./bookmarks')
 const tileStore = require('./tiles')
+const icons = require('./icons')
 const sessionStore = require('./session')
 const shortcuts = require('./shortcuts')
 const downloadsStore = require('./downloads')
@@ -636,6 +637,10 @@ function setUpExtensions(profile) {
   const ses = profile.session
   profile.extensionsPath = path.join(profile.folder, extensionStore.FOLDER)
   profile.approvedInstalls = new Map()
+  // The library and Lit each follow extensions loading and unloading, once
+  // per profile: more listeners than Node's default of 10 before it warns of
+  // a leak, but a fixed number, so the warning would only be noise.
+  ses.extensions.setMaxListeners(30)
   // Lit's own APIs go in twice, around the library's (see src/extension-apis.js).
   const addApis = (when) => { for (const type of ['frame', 'service-worker']) ses.registerPreloadScript({ id: `lit-extension-apis-${when}-${type}`, type, filePath: EXTENSION_APIS_PRELOAD }) }
   addApis('before')
@@ -1311,33 +1316,12 @@ function changeTiles(profile, win, next) {
   return false
 }
 
-// A site's icon as a data: URL, from its address: pictures Electron can
-// read are scaled to `size` px, others (SVG, ICO) kept if small. '' if it can't
-// be had. A bigger file is dropped as it arrives, so a page can't fill
-// memory with its icon.
-const ICON_DOWNLOAD_LIMIT = 1024 * 1024
-const ICON_LIMIT = 64 * 1024
-async function fetchIcon(url, ses, size = 32) {
-  try {
-    if (!/^(https?|data):/i.test(url)) return ''
-    const response = await ses.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(10000) })
-    const type = (response.headers.get('content-type') || '').split(';')[0].trim()
-    if (!response.ok || !/^image\/[\w.+-]+$/.test(type)) return ''
-    const chunks = []
-    let received = 0
-    for await (const chunk of response.body) {
-      received += chunk.length
-      if (received > ICON_DOWNLOAD_LIMIT) return ''
-      chunks.push(chunk)
-    }
-    const data = Buffer.concat(chunks)
-    const image = nativeImage.createFromBuffer(data)
-    if (!image.isEmpty()) return image.resize({ width: size, height: size, quality: 'best' }).toDataURL()
-    return data.length <= ICON_LIMIT ? `data:${type};base64,${data.toString('base64')}` : ''
-  } catch {
-    return ''
-  }
-}
+// A site's icon as a data: URL, from its address (see src/icons.js), scaled
+// to `size` px when Electron can read the picture.
+const fetchIcon = (url, ses, size = 32) => icons.fetchIcon(url, ses, (data) => {
+  const image = nativeImage.createFromBuffer(data)
+  return image.isEmpty() ? '' : image.resize({ width: size, height: size, quality: 'best' }).toDataURL()
+})
 
 // Gives `url`'s bookmarks without an icon theirs, from a page showing it.
 async function addIcon(profile, url, favicon, ses) {
@@ -1359,27 +1343,6 @@ async function addTileIcon(profile, url, favicon, ses) {
 // A shortcut's icon shows at 24px, so it is kept sharp at twice that.
 const TILE_ICON_SIZE = 48
 
-// The start of a web page (its <head>, where icons are named; Gemini's
-// ends 900 KB in), and where it ended up after redirects; null if it isn't
-// HTML or can't be had.
-const PAGE_HEAD_LIMIT = 2 * 1024 * 1024
-async function fetchPageHead(url, ses) {
-  try {
-    const response = await ses.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(10000) })
-    if (!response.ok || !/^text\/html\b/i.test(response.headers.get('content-type') || '')) return null
-    const chunks = []
-    let received = 0
-    for await (const chunk of response.body) {
-      chunks.push(chunk)
-      received += chunk.length
-      if (received > PAGE_HEAD_LIMIT || chunk.includes('</head>')) break
-    }
-    return { html: Buffer.concat(chunks).toString('utf8'), url: response.url || url }
-  } catch {
-    return null
-  }
-}
-
 // A new shortcut's icon, before its site is visited: from a tab showing
 // the site, or else the first of the icons the site's home page names (or
 // /favicon.ico) that can be had; never the saved address itself, which
@@ -1393,7 +1356,7 @@ async function findTileIcon(profile, id, ses, tabs) {
   let icon = tab ? await fetchIcon(tab.favicon, ses, TILE_ICON_SIZE) : ''
   if (!icon && /^https?:/.test(url)) {
     const home = `${new URL(url).origin}/`
-    const page = await fetchPageHead(home, ses)
+    const page = await icons.fetchPageHead(home, ses)
     for (const address of tileStore.iconAddresses(page?.html ?? '', page?.url ?? home).slice(0, 4)) {
       icon = await fetchIcon(address, ses, TILE_ICON_SIZE)
       if (icon) break

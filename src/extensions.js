@@ -6,6 +6,7 @@
 // session and ties them to its tabs. This is the plain part: what Settings
 // lists of each, which icon it shows, and what Lit says an extension may do
 // before it is added. Tested in test/extensions.test.js.
+const { globMatches } = require('./patterns')
 
 const STORE_URL = 'https://chromewebstore.google.com/'
 // The profile's folder holds its extensions here, one folder per extension
@@ -188,8 +189,7 @@ function matches(pattern, url) {
       if (parsed.hostname !== base && !parsed.hostname.endsWith(`.${base}`)) return false
     } else if (parsed.hostname !== name) return false
   }
-  const glob = new RegExp(`^${path.split('*').map((part) => part.replace(/[\\^$+?.()|[\]{}]/g, '\\$&')).join('.*')}$`)
-  return glob.test(parsed.pathname + parsed.search)
+  return globMatches(path, parsed.pathname + parsed.search)
 }
 
 // What an extension was granted, { permissions, origins }: whether it may
@@ -328,8 +328,9 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
       const asked = name === 'tabs.query' ? args[0] || {} : {}
       // Lit answers these itself (see isActive and currentWindowId), and
       // matches addresses as Chrome does (any port, *.site), which the
-      // library doesn't.
-      const { active, currentWindow, lastFocusedWindow, url, ...rest } = asked
+      // library doesn't, and titles without backtracking (see
+      // src/patterns.js), which the library's regular expressions do.
+      const { active, currentWindow, lastFocusedWindow, url, title, ...rest } = asked
       const current = currentWindowId()
       if (rest.windowId === -2 && current !== undefined) rest.windowId = current
       let tabs = await (name === 'tabs.query' ? run(rest) : run(...args))
@@ -337,6 +338,7 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
       // Asking by address or title tells what a tab shows, so only those it may see answer.
       if (asked.url !== undefined || asked.title !== undefined) tabs = tabs.filter((tab) => seesTab(rights, tab))
       if (url !== undefined) tabs = tabs.filter((tab) => typeof tab.url === 'string' && [url].flat().some((pattern) => matches(pattern, tab.url)))
+      if (typeof title === 'string') tabs = tabs.filter((tab) => typeof tab.title !== 'string' || globMatches(title, tab.title))
       tabs = tabs.map((tab) => shownTab(rights, tab)).sort(byPlace)
       if (active !== undefined) tabs = tabs.filter((tab) => tab.active === active)
       for (const inCurrent of [currentWindow, lastFocusedWindow]) {

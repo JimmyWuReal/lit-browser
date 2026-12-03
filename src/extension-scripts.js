@@ -14,6 +14,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { ipcMain, webContents } = require('electron')
 const { matches, rightsOf } = require('./extensions')
+const { globMatches } = require('./patterns')
 
 const SCRIPTS_FOLDER = 'Extension Scripts'
 const RUN_AT = ['document_start', 'document_end', 'document_idle']
@@ -43,7 +44,7 @@ function listen() {
 }
 
 // A glob (* any run, ? one character) over a whole address.
-const globMatches = (glob, url) => new RegExp(`^${String(glob).replace(/[\\^$+.()|[\]{}]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`).test(url)
+const globOver = (glob, url) => globMatches(glob, url, { anyOne: true })
 
 // Whether a registered script runs in a frame at `url` (`top` for a tab's
 // own page rather than a frame in it).
@@ -51,8 +52,8 @@ function scriptMatches(script, url, top = true) {
   if (!top && !script.allFrames) return false
   if (!script.matches.some((pattern) => matches(pattern, url))) return false
   if (script.excludeMatches?.some((pattern) => matches(pattern, url))) return false
-  if (script.includeGlobs?.length && !script.includeGlobs.some((glob) => globMatches(glob, url))) return false
-  if (script.excludeGlobs?.some((glob) => globMatches(glob, url))) return false
+  if (script.includeGlobs?.length && !script.includeGlobs.some((glob) => globOver(glob, url))) return false
+  if (script.excludeGlobs?.some((glob) => globOver(glob, url))) return false
   return true
 }
 

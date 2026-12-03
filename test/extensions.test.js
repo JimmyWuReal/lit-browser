@@ -187,6 +187,14 @@ test('guard matches tabs by address as Chrome does: any port, *. sites', async (
   assert.deepEqual((await call('tabs', 'tabs.query', { url: 'http://a.com/*' })).map((tab) => tab.id), [])
 })
 
+test('guard matches tabs by title with * itself, only those the extension may see', async () => {
+  const { call } = fakeRouter()
+  assert.deepEqual((await call('tabs', 'tabs.query', { title: 'B*' })).map((tab) => tab.id), [2])
+  assert.deepEqual((await call('tabs', 'tabs.query', { title: '*' })).map((tab) => tab.id), [1, 2, 3])
+  assert.deepEqual((await call('tabs', 'tabs.query', { title: 'b' })).map((tab) => tab.id), [])
+  assert.deepEqual((await call('none', 'tabs.query', { title: '*' })), [])
+})
+
 test('guard answers which tabs are active by each window, not the library\'s one active tab', async () => {
   const { call } = fakeRouter()
   assert.deepEqual((await call('tabs', 'tabs.query', { active: true })).map((tab) => tab.id), [2, 3])

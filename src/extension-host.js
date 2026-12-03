@@ -8,6 +8,7 @@
 const shortcuts = require('./shortcuts')
 const bookmarkStore = require('./bookmarks')
 const { matches } = require('./extensions')
+const { globMatches, regexOf, free } = require('./patterns')
 
 // Keyboard shortcuts (chrome.commands). A manifest's suggested key, in
 // Chrome's words ("Ctrl+Shift+Y", "Command+Shift+X", "MacCtrl+Comma"), as a
@@ -157,13 +158,50 @@ function downloadItem(download, exists = true) {
     byExtensionId: download.extensionId,
   }
 }
-// Whether a DownloadItem passes a downloads.search query.
-function downloadMatches(item, query = {}) {
+// The regular expressions of downloads queries, by source, the one used least
+// lately first; null for one RE2 refuses. Compiling one keeps a little of RE2's
+// memory that is never let go (all of it for one refused), so each is kept to
+// use again: an extension asking the same query again and again, as one
+// following its downloads does, compiles it once. Up to DOWNLOAD_REGEXES,
+// letting go of the one used least lately.
+const DOWNLOAD_REGEXES = 32
+const downloadRegexes = new Map()
+function downloadRegex(source) {
+  const regex = downloadRegexes.has(source) ? downloadRegexes.get(source) : (() => {
+    try {
+      return regexOf(source)
+    } catch {
+      return null
+    }
+  })()
+  downloadRegexes.delete(source)
+  downloadRegexes.set(source, regex)
+  if (downloadRegexes.size > DOWNLOAD_REGEXES) {
+    const [oldest, gone] = downloadRegexes.entries().next().value
+    downloadRegexes.delete(oldest)
+    free(gone)
+  }
+  return regex
+}
+// The DownloadItems that pass a downloads.search query. Its regular
+// expressions match with RE2, as in Chrome (see src/patterns.js), so no query
+// can stall Lit; one RE2 refuses is an error.
+function downloadsMatching(items, query = {}) {
+  const compile = (key) => {
+    if (!query[key]) return null
+    const regex = downloadRegex(String(query[key]))
+    if (!regex) throw new Error(`Invalid ${key}.`)
+    return regex
+  }
+  const regexes = { filename: compile('filenameRegex'), url: compile('urlRegex') }
+  return items.filter((item) => downloadMatches(item, query, regexes))
+}
+function downloadMatches(item, query, regexes) {
   for (const key of ['id', 'url', 'finalUrl', 'filename', 'state', 'danger', 'mime', 'paused', 'exists', 'error', 'bytesReceived', 'totalBytes', 'fileSize']) {
     if (query[key] !== undefined && item[key] !== query[key]) return false
   }
-  if (query.filenameRegex && !new RegExp(query.filenameRegex).test(item.filename)) return false
-  if (query.urlRegex && !new RegExp(query.urlRegex).test(item.url)) return false
+  if (regexes.filename && !regexes.filename.test(item.filename)) return false
+  if (regexes.url && !regexes.url.test(item.url)) return false
   if (query.startedAfter && item.startTime <= new Date(query.startedAfter).toISOString()) return false
   if (query.startedBefore && item.startTime >= new Date(query.startedBefore).toISOString()) return false
   const terms = Array.isArray(query.query) ? query.query : []
@@ -174,6 +212,15 @@ function downloadMatches(item, query = {}) {
     if (has === negated) return false
   }
   return true
+}
+
+// Whether an extension's right-click item (chrome.contextMenus) shows for
+// the page and what was clicked (Electron's context-menu `params`), by its
+// address patterns, as electron-chrome-extensions matches them: each a
+// whole-address glob with *, or <all_urls>.
+function menuShowsAt(props, params) {
+  const fits = (patterns, url) => !Array.isArray(patterns) || !patterns.length || !url || patterns.some((pattern) => pattern === '<all_urls>' || globMatches(pattern, url))
+  return fits(props.targetUrlPatterns, params.srcURL || params.linkURL) && fits(props.documentUrlPatterns, params.frameURL || params.pageURL)
 }
 
 // The extension a message to the router came from: the id of the
@@ -254,6 +301,21 @@ function setUpHost({ router, api, ses, lit }) {
     const { id: _id, onclick: _onclick, ...rest } = changes || {}
     Object.assign(item, rest)
   })
+  // An item's documentUrlPatterns and targetUrlPatterns are matched here,
+  // without backtracking (see menuShowsAt), and the library's own matching,
+  // a regular expression per pattern, gets the items without them.
+  const buildForPage = contextMenus.buildMenuItemsForParams.bind(contextMenus)
+  contextMenus.buildMenuItemsForParams = (page, params) => {
+    const all = contextMenus.menus
+    contextMenus.menus = new Map([...all].map(([id, items]) => [id, new Map([...items]
+      .filter(([, props]) => menuShowsAt(props, params))
+      .map(([key, { documentUrlPatterns, targetUrlPatterns, ...props }]) => [key, props]))]))
+    try {
+      return buildForPage(page, params)
+    } finally {
+      contextMenus.menus = all
+    }
+  }
 
   // The toolbar button, off or on (action.enable and disable), and its badge's
   // text color: what the library keeps of the button holds them too, and the
@@ -511,7 +573,7 @@ function setUpHost({ router, api, ses, lit }) {
     return lit.download(extension, options)
   })
   downloads('search', (_extension, query = {}) => {
-    let items = lit.downloads().map((download) => downloadItem(download, lit.fileExists(download.path))).filter((item) => downloadMatches(item, query))
+    let items = downloadsMatching(lit.downloads().map((download) => downloadItem(download, lit.fileExists(download.path))), query)
     const order = Array.isArray(query.orderBy) ? query.orderBy : ['-startTime']
     for (const key of [...order].reverse()) {
       const field = key.replace(/^-/, '')
@@ -524,7 +586,7 @@ function setUpHost({ router, api, ses, lit }) {
   downloads('resume', (_extension, id) => downloadOf(id).item?.resume())
   downloads('cancel', (_extension, id) => downloadOf(id).item?.cancel())
   downloads('erase', (_extension, query = {}) => {
-    const erased = lit.downloads().filter((download) => downloadMatches(downloadItem(download, lit.fileExists(download.path)), query)).map((download) => download.id)
+    const erased = downloadsMatching(lit.downloads().map((download) => downloadItem(download, lit.fileExists(download.path))), query).map((item) => item.id)
     lit.eraseDownloads(erased)
     return erased
   })
@@ -605,4 +667,4 @@ function setUpHost({ router, api, ses, lit }) {
 }
 
 // Bookmark events to send for a change of the profile's list, by name.
-module.exports = { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, downloadItem, downloadMatches, senderExtension, setUpHost }
+module.exports = { acceleratorOf, commandsOf, assignShortcuts, bookmarkTree, bookmarkEvents, searchHistory, DOWNLOAD_REGEXES, downloadItem, downloadsMatching, menuShowsAt, senderExtension, setUpHost }

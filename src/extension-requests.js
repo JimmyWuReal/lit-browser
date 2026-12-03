@@ -17,6 +17,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const dnr = require('./dnr')
 const { matches, rightsOf } = require('./extensions')
+const { globMatches } = require('./patterns')
 const { requests } = require('./requests')
 
 const RULES_FOLDER = 'Extension Rules'
@@ -171,9 +172,10 @@ function createExtensionRequests({ ses, router, folder, tabOf, setBadge }) {
     const file = rule.action.redirect?.extensionPath?.replace(/^\//, '').split(/[?#]/)[0]
     const dynamicId = dynamicIds.get(extension.id)
     if (!file || !dynamicId) return extension.id
-    const glob = (pattern) => new RegExp(`^${String(pattern).replace(/^\//, '').replace(/[\\^$+?.()|[\]{}]/g, '\\$&').replace(/\*/g, '.*')}$`)
+    // A resource's glob (* any run), with or without its leading /.
+    const glob = (pattern) => globMatches(String(pattern).replace(/^\//, ''), file)
     const entries = Array.isArray(extension.manifest.web_accessible_resources) ? extension.manifest.web_accessible_resources : []
-    return entries.some((entry) => entry?.use_dynamic_url && Array.isArray(entry.resources) && entry.resources.some((pattern) => glob(pattern).test(file))) ? dynamicId : extension.id
+    return entries.some((entry) => entry?.use_dynamic_url && Array.isArray(entry.resources) && entry.resources.some(glob)) ? dynamicId : extension.id
   }
 
   // The rulesets that apply, enabled static ones and dynamic and session ones.

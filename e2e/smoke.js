@@ -49,7 +49,12 @@ for (const [name, content] of Object.entries({
     content_scripts: [{ matches: ['http://127.0.0.1/*'], js: ['content.js'] }],
   }),
   // A module, through \`browser\`, as uBlock Origin Lite's is.
-  'background.js': `browser.contextMenus.removeAll(() => browser.contextMenus.create({ id: 'lit-test', title: 'Lit Test Item', contexts: ['page'] }))
+  // Two right-click items, shown only on pages their patterns match: the
+  // smoke tests' and another site's.
+  'background.js': `browser.contextMenus.removeAll(() => {
+  browser.contextMenus.create({ id: 'lit-test', title: 'Lit Test Item', contexts: ['page'], documentUrlPatterns: ['http://127.0.0.1:*/*'] })
+  browser.contextMenus.create({ id: 'lit-elsewhere', title: 'Lit Elsewhere Item', contexts: ['page'], documentUrlPatterns: ['https://elsewhere.example/*'] })
+})
 browser.commands.onCommand.addListener(() => {})
 browser.action.setBadgeText({ text: '7' })`,
   'content.js': "document.documentElement.dataset.litTest = 'on'",
@@ -688,7 +693,7 @@ test('an installed extension runs in pages, shows its button and menu item, open
   })()`)
   assert.deepEqual(await waitFor(async () => { const now = await button(); return now?.icon && now.badge && now }, 'the extension\'s button'),
     { title: 'Lit Test', badge: '7', icon: true })
-  // Its right-click item, for the page.
+  // Its right-click item for the page, and not the one for another site.
   const { ElectronChromeExtensions } = require('electron-chrome-extensions')
   const items = ElectronChromeExtensions.fromSession(session.defaultSession).getContextMenuItems(page, { pageURL: tab.url, mediaType: 'none', editFlags: {} })
   assert.deepEqual(items.map((item) => item.label), ['Lit Test Item'])
