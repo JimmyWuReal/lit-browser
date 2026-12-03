@@ -336,11 +336,11 @@ const SECTIONS = [
         default: 30,
       },
       {
-        key: 'closeWindowWithLastTab',
-        label: 'Close window with its last tab',
-        description: 'Otherwise closing the last tab leaves a new one.',
+        key: 'keepLastWindow',
+        label: 'Keep the last window open',
+        description: 'Closing the last tab of your only window leaves a new tab instead of closing the window. Other windows still close with their last tab.',
         type: 'toggle',
-        default: true,
+        default: false,
       },
       {
         key: 'restoreSession',
@@ -476,6 +476,9 @@ const FORMER_DEFAULTS = { 'shortcuts.tabSidebar': ['Shift+CmdOrCtrl+L'] }
 // a former default.
 function clean(given = {}) {
   const saved = Object.fromEntries(Object.entries(given).filter(([key, value]) => !FORMER_DEFAULTS[key]?.includes(value)))
+  // Close window with its last tab, turned off, kept every window open; it
+  // became Keep the last window open, which keeps only the last one.
+  if (saved.closeWindowWithLastTab === false && !Object.hasOwn(saved, 'keepLastWindow')) saved.keepLastWindow = true
   const values = {}
   for (const setting of SETTINGS) {
     const value = Object.hasOwn(saved, setting.key) ? saved[setting.key] : setting.default

@@ -35,6 +35,14 @@ test('clean keeps valid saved values and drops the rest', () => {
   assert.equal('removed' in values, false)
 })
 
+test('clean turns the old Close window with its last tab, off, into Keep the last window open', () => {
+  assert.equal(defaults.keepLastWindow, false)
+  assert.equal(clean({ closeWindowWithLastTab: false }).keepLastWindow, true)
+  assert.equal(clean({ closeWindowWithLastTab: true }).keepLastWindow, false)
+  assert.equal(clean({ closeWindowWithLastTab: false, keepLastWindow: false }).keepLastWindow, false)
+  assert.equal('closeWindowWithLastTab' in clean({ closeWindowWithLastTab: false }), false)
+})
+
 test('clean gives a clashing shortcut to the saved command, else the earlier one', () => {
   const values = clean({ 'shortcuts.newTab': 'CmdOrCtrl+R' })
   assert.equal(values['shortcuts.newTab'], 'CmdOrCtrl+R')

@@ -500,6 +500,33 @@ test('a closed window reopens with its tabs, and the session is saved', async (w
   }
 })
 
+test('Keep the last window open keeps only the last window', async (win) => {
+  const setting = async (value) => {
+    await lit(win, 'openSettings')
+    const settings = await waitFor(() => webContents.getAllWebContents().find(each => each.getURL().endsWith('/settings.html')), 'Settings')
+    await settings.executeJavaScript(`window.lit.settings.set('keepLastWindow', ${value})`)
+  }
+  await setting(true)
+  try {
+    // Another window still closes with its last tab.
+    const other = await openWindow()
+    const closed = new Promise((resolve) => other.once('closed', resolve))
+    await lit(other, 'closeTab', (await activeTab(other)).id)
+    await closed
+    // The only window left gets a new tab instead.
+    await visit(win, 'Alpha')
+    const last = await activeTab(win)
+    await lit(win, 'closeTab', last.id)
+    await waitFor(async () => {
+      const { tabs } = await state(win)
+      return tabs.length === 1 && tabs[0].id !== last.id
+    }, 'a new tab in its place')
+    assert.equal(win.isDestroyed(), false)
+  } finally {
+    await setting(false)
+  }
+})
+
 test('a private window\'s pages stay out of History', async () => {
   const win = await newWindowFrom(() => clickMenu('New Private Window'))
   try {
