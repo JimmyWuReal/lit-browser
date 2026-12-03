@@ -203,12 +203,13 @@ test('a new tab stays one through its page\'s own redirects, until the person le
   const replace = (url) => { page.navigationHistory.index--; page.commit(url) }
   page.visit('https://start.test/', 'Start')
   replace('https://start.test/home')
+  // Or adding an entry of its own, as a page routing itself as it starts does.
+  page.visit('https://start.test/home#feed', 'Home', { initiator: {} })
   assert.equal(tab.newTabPage, true)
   // A click, then a page that replaces it: the person went somewhere.
   page.emit('input-event', {}, { type: 'mouseDown' })
   replace('https://example.com/')
   assert.equal(tab.newTabPage, false)
-  assert.equal(page.navigationHistory.length(), 1)
 })
 
 test('a private window records no visits', () => {

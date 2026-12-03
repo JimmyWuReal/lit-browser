@@ -3770,12 +3770,11 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     settleAll: () => { for (const tab of tabs) tab.settle() },
     sleepIdle,
     // Whether a tab is on a page rather than a new tab, so the window is
-    // worth reopening. A new tab is on the search box, or still on the one
-    // page it opened on (the New tabs open address or an extension's new
-    // tab page, wherever that led), its whole back/forward list counted even
-    // while Save history is off.
-    hasPages: () => !isPrivate && tabs.some((tab) => tab.sessionHistory()
-      && !(tab.newTabPage && (tab.liveHistory() || tab.history || tab.pendingHistory())?.entries.length === 1)),
+    // worth reopening. A new tab is on the search box, or still on the page
+    // it opened on (the New tabs open address or an extension's new tab
+    // page), however that page redirects or routes itself (see newTabPage in
+    // src/tab.js).
+    hasPages: () => !isPrivate && tabs.some((tab) => tab.sessionHistory() && !tab.newTabPage),
     // What reopening this window at the next launch needs (see src/session.js).
     snapshot: () => (tabs.length && !isPrivate ? closedWindow(tabs.map((tab) => tab.sessionHistory()), Math.max(tabs.indexOf(active()), 0)) : null),
     historyChanged() {

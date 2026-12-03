@@ -681,8 +681,9 @@ class Tab {
     // A same-document move that adds or replaces an entry is always the
     // page's own (Electron names no initiator for pushState).
     const unprompted = (this.startedByPage || sameDocument) && !this.touched
-    // A new tab's page left after the person used it, even if the page
-    // replaced its entry; its own redirects as it loads keep the mark.
+    // A new tab's page left after the person used it: the tab is on a page
+    // now. The page's own redirects and route changes keep the mark, as does
+    // going back to it; main clears it too when it loads something there.
     if (this.touched && left && left !== url) this.newTabPage = false
     this.position = position
     this.url = url
