@@ -231,15 +231,17 @@ function switchProfile(profile) {
 }
 
 // The profile picker (src/picker.html), a window of its own that asks whose
-// window to open. One at a time; it closes as soon as any profile's window
-// opens (see createWindow).
+// new window to open (see newWindow). One at a time; it closes as soon as
+// any profile's window opens (see createWindow).
 let picker = null
 
-// With no window open, at launch or on a click of the Dock icon: the
-// picker, while there is more than one profile to pick from and the Choose
-// a profile at start setting is on, else a window in the profile used last.
-function openFirstWindow() {
-  if (profiles.length < 2 || !shared().profilePicker) return createWindow()
+// A new window, at launch with nothing to reopen, on a click of the Dock
+// icon with none open, or from New Window: the picker, while there is more
+// than one profile to pick from and the Choose a profile for new windows
+// setting is on, else a window in `profile` (the profile used last when
+// none is given).
+function newWindow(profile) {
+  if (profiles.length < 2 || !shared().profilePicker) return createWindow({ profile })
   if (picker) return picker.focus()
   picker = new BrowserWindow({
     width: 880,
@@ -264,7 +266,7 @@ function openFirstWindow() {
 const pickerState = (error) => ({
   profiles: profileList.profiles.map(({ id, name, color }) => ({ id, name, color: profileStore.colorOf(color).value })),
   lastId: currentProfile.id,
-  showAtStart: shared().profilePicker,
+  show: shared().profilePicker,
   ...(error && { error }),
 })
 
@@ -1413,8 +1415,12 @@ function saveSession() {
   sessionSave = null
   if (!sessionFile) return
   try {
-    // Only the windows of profiles that reopen theirs.
-    const windows = [...openWindows].filter((controls) => controls.profile.settings.restoreSession).map((controls) => controls.snapshot()).filter(Boolean)
+    // Only the windows of profiles that reopen theirs, and only when one of
+    // them has a page: windows of nothing but new tabs aren't worth
+    // reopening, so the next launch starts afresh (with the profile picker,
+    // if it is on).
+    const reopening = [...openWindows].filter((controls) => controls.profile.settings.restoreSession)
+    const windows = reopening.some((controls) => controls.hasPages()) ? reopening.map((controls) => controls.snapshot()).filter(Boolean) : []
     if (!windows.length) return sessionStore.forget(sessionFile)
     sessionStore.save(sessionFile, windows)
   } catch {
@@ -3756,6 +3762,10 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     // Records the pages still loading, as Lit quits.
     settleAll: () => { for (const tab of tabs) tab.settle() },
     sleepIdle,
+    // Whether a tab is on a page rather than a new tab (the search box, the
+    // New tabs open address or an extension's new tab page, with nothing
+    // visited from it), so the window is worth reopening.
+    hasPages: () => !isPrivate && tabs.some((tab) => tab.sessionHistory()?.entries.some(({ url }) => url !== newTabUrl() && !isNewTabPage(url))),
     // What reopening this window at the next launch needs (see src/session.js).
     snapshot: () => (tabs.length && !isPrivate ? closedWindow(tabs.map((tab) => tab.sessionHistory()), Math.max(tabs.indexOf(active()), 0)) : null),
     historyChanged() {
@@ -3929,8 +3939,9 @@ function buildMenu() {
     {
       label: 'File',
       submenu: [
-        { label: 'New Tab', accelerator: key('newTab'), click: (_item, win) => { const c = controlsOf(win); if (c) c.newTab(); else createWindow() } },
-        { label: 'New Window', accelerator: key('newWindow'), click: (_item, win) => createWindow({ profile: controlsOf(win)?.profile }) },
+        // With no window in front, ⌘T opens one, as New Window does.
+        { label: 'New Tab', accelerator: key('newTab'), click: (_item, win) => { const c = controlsOf(win); if (c) c.newTab(); else newWindow() } },
+        { label: 'New Window', accelerator: key('newWindow'), click: (_item, win) => newWindow(controlsOf(win)?.profile) },
         { label: 'New Private Window', accelerator: key('newPrivateWindow'), click: (_item, win) => createWindow({ profile: controlsOf(win)?.profile, isPrivate: true }) },
         { type: 'separator' },
         { label: 'Duplicate Tab', accelerator: key('duplicateTab'), click: inFocused((c) => { c.closePopup(); c.duplicateTab() }) },
@@ -4154,9 +4165,10 @@ const fromPicker = (handler) => (event, ...args) => {
   if (picker && event.sender === picker.webContents) return handler(...args)
 }
 ipcMain.handle('picker-get', fromPicker(() => pickerState()))
+// Picking a profile opens a new window of it, even when it has one open.
 ipcMain.on('picker-open', fromPicker((id) => {
   const profile = profiles.find((each) => each.id === id)
-  if (profile) switchProfile(profile)
+  if (profile && !profile.deleted) createWindow({ profile })
 }))
 // One at a time, so a double-click adds one profile. addProfile puts the
 // new one at `index` before it waits for anything.
@@ -4173,7 +4185,7 @@ ipcMain.handle('picker-add', fromPicker(async () => {
     pickerAdding = false
   }
 }))
-ipcMain.handle('picker-show-at-start', fromPicker((on) => pickerState(changeSetting(profiles[0], 'profilePicker', on))))
+ipcMain.handle('picker-show', fromPicker((on) => pickerState(changeSetting(profiles[0], 'profilePicker', on))))
 // Profiles: adding, changing and deleting answer with the state.
 ipcMain.handle('profiles-add', fromSettings(async (c) => settingsState(c.profile, await addProfile())))
 ipcMain.handle('profiles-update', fromSettings((c, id, changes) => settingsState(c.profile, updateProfile(id, { name: changes?.name, color: changes?.color }))))
@@ -4415,7 +4427,7 @@ app.whenReady().then(async () => {
     .filter(({ profile }) => profile?.settings.restoreSession)
   if (restored.length) for (const saved of restored) createWindow(saved)
   // A link that launched Lit opens in a window of its own, if none reopened.
-  else if (!waitingLinks.length) openFirstWindow()
+  else if (!waitingLinks.length) newWindow()
   const links = waitingLinks
   waitingLinks = null
   links.forEach(openExternalLink)
@@ -4425,7 +4437,7 @@ app.whenReady().then(async () => {
   // clicking the Dock icon opens a fresh one, or the profile picker.
   // Registered after the first window so a launch-time activate cannot open
   // a second.
-  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) openFirstWindow() })
+  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) newWindow() })
 })
 
 // The session is saved as the quit begins, before windows start closing.

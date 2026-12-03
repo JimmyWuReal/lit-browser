@@ -171,21 +171,22 @@
   </main>
   <footer>
     <label class="checkbox-row">
-      <input type="checkbox" id="at-start">
+      <input type="checkbox" id="show">
       <span class="checkbox-box"><svg class="check-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7" pathLength="1"/></svg></span>
-      <span>Show at start</span>
+      <span>Show for new windows</span>
     </label>
   </footer>
   <script>
-    // The profile picker: main shows it in place of a window when none is
-    // open, at launch or on a click of the Dock icon, while there is more
-    // than one profile. Picking a profile opens its window, and that closes
-    // the picker. State is { profiles: [{ id, name, color }], lastId,
-    // showAtStart, error? } (see pickerState in main), `color` a CSS color.
+    // The profile picker: main shows it in place of a new window (at launch
+    // with nothing to reopen, on a click of the Dock icon with none open, or
+    // from New Window), while there is more than one profile. Picking a
+    // profile opens a new window of it, and that closes the picker. State is
+    // { profiles: [{ id, name, color }], lastId, show, error? } (see
+    // pickerState in main), `color` a CSS color.
     const { picker } = window.lit
     const list = document.getElementById('profiles')
     const error = document.getElementById('error')
-    const atStart = document.getElementById('at-start')
+    const show = document.getElementById('show')
 
     const el = (tag, className, text) => {
       const element = document.createElement(tag)
@@ -207,7 +208,7 @@
 
     function draw(state) {
       error.textContent = state.error || ''
-      atStart.checked = state.showAtStart
+      show.checked = state.show
       const items = state.profiles.map((profile) => {
         const avatar = el('span', 'avatar', [...profile.name][0].toUpperCase())
         avatar.style.background = profile.color
@@ -224,7 +225,7 @@
       list.replaceChildren(...items, add)
     }
 
-    atStart.addEventListener('change', () => picker.showAtStart(atStart.checked).then(draw))
+    show.addEventListener('change', () => picker.show(show.checked).then(draw))
 
     picker.get().then((state) => {
       draw(state)

@@ -500,6 +500,16 @@ test('a closed window reopens with its tabs, and the session is saved', async (w
   }
 })
 
+test('a session of only new tabs isn\'t kept to reopen', async (win) => {
+  await lit(win, 'newTab')
+  await visit(win, 'Alpha')
+  const sessionFile = path.join(userData, 'session.json')
+  await waitFor(() => fs.existsSync(sessionFile) && fs.readFileSync(sessionFile, 'utf8').includes(`${base}/page/Alpha`), 'the session to be saved')
+  // Left with its blank tab, the window isn't worth reopening.
+  await lit(win, 'closeTab', (await activeTab(win)).id)
+  await waitFor(() => !fs.existsSync(sessionFile), 'the session to be forgotten')
+})
+
 test('Keep the last window open keeps only the last window', async (win) => {
   const setting = async (value) => {
     await lit(win, 'openSettings')
@@ -713,37 +723,51 @@ Promise.all([
 // The runner: each test in a new window, with a time limit, then Lit quits
 // with the result.
 // Last, as it leaves a second profile behind.
-test('with two profiles, the Dock icon opens the profile picker, which opens the one picked', async (win) => {
+test('with two profiles, the Dock icon and New Window open the profile picker, which opens the one picked', async (win) => {
   clickMenu('New Profile…', win)
   const profilesFile = path.join(userData, 'profiles.json')
   await waitFor(() => fs.existsSync(profilesFile) && JSON.parse(fs.readFileSync(profilesFile, 'utf8')).profiles.length === 2, 'a second profile')
   await closeWindow(win)
   // The picker, a window of its own, drawn with each profile and Add.
-  const openPicker = async () => {
-    app.emit('activate')
+  const openPicker = async (open = () => app.emit('activate')) => {
+    open()
     const page = await pageAt(`file://${path.join(__dirname, '..', 'src', 'picker.html')}`)
     await waitFor(async () => (await page.executeJavaScript("document.querySelectorAll('.card').length")) === 3, 'the picker\'s cards')
     return page
   }
   let page = await openPicker()
   assert.deepEqual(await page.executeJavaScript("[...document.querySelectorAll('.card .name')].map((name) => name.textContent)"), ['Personal', 'Profile 2', 'Add profile'])
-  assert.equal(await page.executeJavaScript("document.getElementById('at-start').checked"), true)
+  assert.equal(await page.executeJavaScript("document.getElementById('show').checked"), true)
   // Picking the second opens a window in its session, and closes the picker.
-  const picked = await newWindowFrom(() => page.executeJavaScript("document.querySelectorAll('.card')[1].click()"))
+  const pick = (index) => newWindowFrom(() => page.executeJavaScript(`document.querySelectorAll('.card')[${index}].click()`))
+  const picked = await pick(1)
+  let again = null
   try {
     assert.notEqual(picked.webContents.session, session.defaultSession)
     await waitFor(() => page.isDestroyed(), 'the picker to close')
+    // New Window asks too, and picking the same profile opens another
+    // window of it rather than bringing back the one open.
+    page = await openPicker(() => clickMenu('New Window', picked))
+    again = await pick(1)
+    assert.equal(again.webContents.session, picked.webContents.session)
+    assert.equal(picked.isDestroyed(), false)
+    await waitFor(() => page.isDestroyed(), 'the picker to close')
   } finally {
+    if (again) await closeWindow(again)
     await closeWindow(picked)
   }
-  // Show at start off: ⌘W closes the picker, and the Dock icon then opens
-  // a window, in the profile used last.
+  // Show for new windows off: ⌘W closes the picker, the Dock icon then
+  // opens a window in the profile used last, and New Window one in the
+  // profile of the window it is chosen in.
   page = await openPicker()
-  await page.executeJavaScript("document.getElementById('at-start').click()")
-  await waitFor(() => page.executeJavaScript("!document.getElementById('at-start').checked"), 'Show at start off')
+  await page.executeJavaScript("document.getElementById('show').click()")
+  await waitFor(() => page.executeJavaScript("!document.getElementById('show').checked"), 'Show for new windows off')
   clickMenu('Close Window', BrowserWindow.fromWebContents(page))
   await waitFor(() => page.isDestroyed(), 'the picker to close')
   const plain = await newWindowFrom(() => app.emit('activate'))
+  const next = await newWindowFrom(() => clickMenu('New Window', plain))
+  assert.equal(next.webContents.session, plain.webContents.session)
+  await closeWindow(next)
   await closeWindow(plain)
 })
 

@@ -53,7 +53,7 @@ Tabs you haven't looked at for 30 minutes go to sleep: their page closes, freein
 
 ⇧⌘T brings back the last tab you closed (⌘W, its close button, middle-click) as it was then, with its back/forward history, in its old place. A closed window comes back with all its tabs, and tabs closed from it before go back into it. Lit remembers up to 50 closed tabs by default (see Settings), counting each tab of a closed window. They are kept in memory only, so Lit forgets them when it quits; a page closing itself (such as a sign-in popup) is not remembered.
 
-When Lit opens again, it reopens the windows and tabs that were open when it quit, each window where it was and each tab with its back/forward history, the window that was in front last. Windows closed before quitting stay closed. The session is saved to `session.json` in the app's data folder as it changes, so a crash loses little. Turn this off in Settings › Tabs to start with a new window instead (or the [profile picker](#profiles)); each profile has its own setting, so only the profiles that keep it on reopen their windows.
+When Lit opens again, it reopens the windows and tabs that were open when it quit, each window where it was and each tab with its back/forward history, the window that was in front last. Windows closed before quitting stay closed. When no tab had a page, only new tabs (the search box, or what New tabs open opens), Lit reopens nothing and starts afresh, with the [profile picker](#profiles) if it is on. The session is saved to `session.json` in the app's data folder as it changes, so a crash loses little. Turn this off in Settings › Tabs to start with a new window instead (or the [profile picker](#profiles)); each profile has its own setting, so only the profiles that keep it on reopen their windows.
 
 ## Command palette
 
@@ -63,9 +63,9 @@ When Lit opens again, it reopens the windows and tabs that were open when it qui
 
 A profile is a separate place to browse: each has its own sign-ins, cookies and site data, so you can be signed in to different accounts of the same site, and its own history, closed tabs, bookmarks, downloads list, site zooms, site permissions, extensions and settings (all but keyboard shortcuts; see [Settings](#settings)).
 
-Every window belongs to one profile. Once there is more than one, a button with the profile's color and first letter sits at the right of the tab strip, and window titles end with the profile's name. The button, or the Profiles menu, switches to another profile: its window used last comes to the front, or a new one opens. New windows, private ones too, take the profile of the window they are opened from (with none open, the one used last).
+Every window belongs to one profile. Once there is more than one, a button with the profile's color and first letter sits at the right of the tab strip, and window titles end with the profile's name. The button, or the Profiles menu, switches to another profile: its window used last comes to the front, or a new one opens. New windows take the profile of the window they are opened from (with none open, the one used last), unless the profile picker below asks; private windows always do.
 
-With more than one profile, Lit asks who's browsing when it opens with no windows to reopen, and when you click its Dock icon with none open: a window lists each profile as a card with its color and first letter, and clicking one opens its window. Add profile makes a new one and opens its window at Settings › Profiles, to name it. Show at start, at the bottom, turns the picker off (or on, as Choose a profile at start in Settings › Profiles); with it off, or only one profile, Lit opens a window in the profile used last. ⌘W closes the picker.
+With more than one profile, Lit asks who's browsing for each new window: ⌘N (File › New Window), Lit opening with no windows to reopen, and a click on its Dock icon with none open. A window lists each profile as a card with its color and first letter, and clicking one opens a new window of it. Add profile makes a new one and opens its window at Settings › Profiles, to name it. Show for new windows, at the bottom, turns the picker off (or on, as Choose a profile for new windows in Settings › Profiles); with it off, or only one profile, ⌘N opens a window in the profile of the window you are in, and Lit and its Dock icon one in the profile used last. ⌘W closes the picker.
 
 ⇧⌘M (Profiles › Manage Profiles) opens the Profiles section of Settings, to add, rename, recolor, open or delete profiles. Deleting one asks first, then closes its windows and deletes all it holds; files it downloaded stay. The first profile, which has everything from before there were profiles, can be renamed but not deleted.
 
@@ -242,7 +242,7 @@ Right-clicking a tab offers Reload, Duplicate (which keeps the tab's back and fo
 
 ⌘, or the button at the right of the tab strip opens Settings as a popup over the window. Changes save right away, to `settings.json` in the profile's folder (see [Profiles](#profiles)). Type in the search field to find settings in any section by their name, description, options or shortcut, and change them right there; click a section's title to open it. Escape clears the search.
 
-The sidebar has two groups. Profile sections are the window's profile's own, so each profile can set them apart (with more than one profile, the group's label names it); Choose a profile at start and Security Keys, which Lit reads before any profile is open, are the same for every profile, and say so. General sections are shared by every profile, though Import brings things into the window's profile. Settings that were shared before they became each profile's own (Tabs, Default Browser and Quick Search) start, in every profile, with what they were.
+The sidebar has two groups. Profile sections are the window's profile's own, so each profile can set them apart (with more than one profile, the group's label names it); Choose a profile for new windows and Security Keys, which Lit reads before any profile is open, are the same for every profile, and say so. General sections are shared by every profile, though Import brings things into the window's profile. Settings that were shared before they became each profile's own (Tabs, Default Browser and Quick Search) start, in every profile, with what they were.
 
 Profile:
 
@@ -256,7 +256,7 @@ Profile:
 - **Default Browser:** whether links from other apps open in a new tab or a new window, and a button to make Lit the default browser.
 - **Quick Search:** turn quick search shortcuts on or off, and the character that starts them (`!`, `@`, `#`, `:` or `/`). Also lists every site and its shortcuts.
 - **Security Keys:** let sites ask for a USB security key (off by default, from the next time Lit opens; see [Passkeys](#passkeys)).
-- **Profiles:** whether Lit asks which profile to open when it opens with no windows (on by default; only with more than one profile), and the profiles themselves, to add, rename, recolor, open and delete.
+- **Profiles:** whether a new window asks which profile to open, from New Window or when Lit opens with no windows (on by default; only with more than one profile), and the profiles themselves, to add, rename, recolor, open and delete.
 
 General:
 

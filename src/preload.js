@@ -289,14 +289,15 @@ contextBridge.exposeInMainWorld('lit', {
     onOpen: (callback) => on('palette-open', callback),
   },
   // For the profile picker only (src/picker.html). State is { profiles,
-  // lastId, showAtStart, error? } (see pickerState in main). Opening a
-  // profile closes the picker; adding one opens its window too, to name it,
-  // and answers with the state only if it couldn't.
+  // lastId, show, error? } (see pickerState in main). Opening a profile
+  // opens a new window of it, which closes the picker; adding one opens its
+  // window too, to name it, and answers with the state only if it couldn't.
+  // `show` turns the picker on or off for new windows.
   picker: {
     get: () => ipcRenderer.invoke('picker-get'),
     open: (id) => ipcRenderer.send('picker-open', id),
     add: () => ipcRenderer.invoke('picker-add'),
-    showAtStart: (on) => ipcRenderer.invoke('picker-show-at-start', on),
+    show: (on) => ipcRenderer.invoke('picker-show', on),
   },
   // For the screen sharing picker only. State is { id, site, audio, allowed,
   // tabs, windows, screens } (see shareState in main), or null once it is over.
