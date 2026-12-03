@@ -110,6 +110,19 @@ test('a request goes before an offer, and nothing shows without either', () => {
   assert.equal(shown({ prompts: [], offer: null }, () => []), undefined)
 })
 
+test('an offer to save an address or card shows after a password\'s, with no Never', () => {
+  const fillOffer = { id: 8, site, kind: 'card', action: 'save', card: { number: '5555555555554444' } }
+  const card = shown({ prompts: [], offer: null, fillOffer }, () => [])
+  assert.equal(card.says, '— save card Mastercard •••• 4444?')
+  assert.deepEqual(card.kinds, ['card'])
+  assert.equal(card.block, null)
+  assert.equal(shown({ prompts: [], offer: null, fillOffer: { ...fillOffer, action: 'update' } }, () => []).allow.text, 'Update')
+  const address = shown({ prompts: [], offer: null, fillOffer: { id: 9, site, kind: 'address', action: 'save', address: { street: '1 Main St\nApt 2' } } }, () => [])
+  assert.equal(address.says, '— save address 1 Main St?')
+  assert.equal(address.allow.label, 'Save address 1 Main St')
+  assert.equal(shown({ prompts: [], offer: { id: 7, site, action: 'save', username: '' }, fillOffer }, () => []).id, 7)
+})
+
 test('a sign-in the same answer fits joins the one waiting', () => {
   const a = callback('a')
   const b = callback('b')

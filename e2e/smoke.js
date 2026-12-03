@@ -7,7 +7,7 @@
 //
 // Each test opens a window of its own and closes it when done. Nothing here
 // needs the network, the Keychain or a window on screen.
-const { app, BrowserWindow, Menu, dialog, session, webContents } = require('electron')
+const { app, BrowserWindow, Menu, dialog, safeStorage, session, systemPreferences, webContents } = require('electron')
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
@@ -77,6 +77,13 @@ dialog.showMessageBox = (...args) => {
   launchQuestion = args.at(-1)
   return Promise.resolve({ response: 1 })
 }
+// Saved card numbers are 'kept:' and the number, not in the Keychain, and
+// there is no Touch ID to ask.
+safeStorage.isEncryptionAvailable = () => true
+safeStorage.encryptString = (text) => Buffer.from(`kept:${text}`)
+safeStorage.decryptString = (buffer) => buffer.toString().slice('kept:'.length)
+systemPreferences.canPromptTouchID = () => false
+
 // Time can be moved ahead, for tabs to fall asleep, and the timer that puts
 // them to sleep (the only one every minute) is kept, to run it at once.
 let skew = 0
@@ -89,7 +96,8 @@ global.setInterval = (callback, ms, ...args) => {
   return realSetInterval(callback, ms, ...args)
 }
 
-// Pages: /page/<title> (with three "needle"s to find), /empty-404 (an HTTP
+// Pages: /page/<title> (with three "needle"s to find), /login and /checkout
+// (forms to sign in, and for an address and a card, sent to /page/Thanks), /empty-404 (an HTTP
 // error with nothing in it), /auth (asks to sign in as user:pass),
 // /script/<name> (a script, for extensions' rules to block) and /video (a
 // video playing, with a sound too quiet to hear; see VIDEO_PAGE). `served`
@@ -106,6 +114,14 @@ const server = http.createServer((request, response) => {
     const title = decodeURIComponent(pathname.slice(6))
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(`<!doctype html><title>${title}</title><p>needle, needle and needle</p>`)
+  }
+  if (pathname === '/login') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end('<!doctype html><title>Sign in</title><form action="/page/Thanks"><input id="user" name="user"><input id="password" name="password" type="password"><button>Sign in</button></form>')
+  }
+  if (pathname === '/checkout') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end(CHECKOUT_PAGE)
   }
   if (pathname === '/video') {
     response.writeHead(200, { 'Content-Type': 'text/html' })
@@ -127,6 +143,21 @@ const server = http.createServer((request, response) => {
   response.end('Not found')
 })
 let base = ''
+// A checkout: a shipping address told by its labels, with a country to pick,
+// then a card named by autocomplete, its expiry in one field.
+const CHECKOUT_PAGE = `<!doctype html><title>Checkout</title>
+<form action="/page/Thanks">
+  <label>Full name <input id="name" name="fullName"></label>
+  <label>Street address <input id="street" name="address1"></label>
+  <label>Apt, suite <input id="street2" name="address2"></label>
+  <label>City <input id="city" name="city"></label>
+  <label>ZIP code <input id="zip" name="zip"></label>
+  <label>Country <select id="country" name="country"><option value="">Choose</option><option value="TW">Taiwan</option><option value="US">United States</option></select></label>
+  <input id="number" name="n" autocomplete="cc-number">
+  <input id="expiry" name="e" autocomplete="cc-exp" placeholder="MM / YY">
+  <input id="csc" name="c" autocomplete="cc-csc">
+  <button>Place order</button>
+</form>`
 // A video drawn from a canvas, with a sound of its own: a 20 Hz hum 60 dB
 // down, which no one hears but makes the tab count as playing sound. The
 // page replaces requestPictureInPicture, as a site could to use the click
@@ -246,6 +277,21 @@ async function visit(win, title) {
   await lit(win, 'navigate', `${base}/page/${title}`)
   return waitForActive(win, loaded(title), `${title} to load`)
 }
+
+// Input events sent to a page in a hidden window never arrive; the DevTools
+// protocol's do, as the page's own, but past main's key handling. Clicks
+// `contents` at x, y in it.
+async function clickAt(contents, x, y) {
+  if (!contents.debugger.isAttached()) contents.debugger.attach()
+  // A press with no move before it goes nowhere.
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+}
+// Where to click what `selector` finds in `contents`: just in from its left.
+const middleOf = (contents, selector) => contents.executeJavaScript(`(({ left, top, height }) => [Math.round(left + 5), Math.round(top + height / 2)])(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`)
+// The list under a page's field (src/fill.html), made the first time it
+// shows, and its rows' text.
+const fillList = () => pageAt(new URL('../src/fill.html', `file://${__filename}`).href)
+const rowsOf = (list) => list.executeJavaScript(`[...document.querySelectorAll('#rows .row')].map((row) => row.textContent.trim().replace(/\\s+/g, ' '))`)
 
 // The tests, run in order; each gets a window of its own.
 
@@ -518,6 +564,90 @@ test('a site asking to sign in gets the toolbar\'s prompt', async (win) => {
   assert.equal(asking.signIn.main, true)
   await lit(win, 'answerSignIn', asking.id, asking.signIn.id, { username: 'user', password: 'pass' })
   await waitForActive(win, (tab) => !tab.signIn && loaded('Signed in')(tab), 'the signed-in page')
+})
+
+test('a password used to sign in is offered to be saved, then listed under the login fields and filled', async (win) => {
+  await lit(win, 'navigate', `${base}/login`)
+  let tab = await waitForActive(win, loaded('Sign in'), 'the sign-in page')
+  let page = await pageAt(tab.url)
+  await page.executeJavaScript(`user.value = 'ana'; password.value = 'pw'; document.querySelector('form').requestSubmit()`)
+  const asking = await waitForActive(win, (each) => each.prompt?.kinds[0] === 'password', 'the offer to save the password')
+  assert.equal(asking.prompt.says, '— save password for ana?')
+  await lit(win, 'answerPermission', asking.id, asking.prompt.id, asking.prompt.kinds, 'allow')
+  await waitFor(() => fs.existsSync(path.join(userData, 'passwords.json')), 'the password to be saved')
+  await lit(win, 'navigate', `${base}/login`)
+  tab = await waitForActive(win, (each) => loaded('Sign in')(each) && !each.prompt, 'the sign-in page again')
+  page = await pageAt(tab.url)
+  // The list shows only in a window that has focus.
+  win.isFocused = () => true
+  await clickAt(page, ...await middleOf(page, '#user'))
+  const list = await fillList()
+  await waitFor(async () => (await rowsOf(list)).join() === 'ana,Manage passwords…', 'the saved login under the field')
+  await clickAt(list, ...await middleOf(list, '#rows .row'))
+  await waitFor(async () => (await page.executeJavaScript('[user.value, password.value]')).join() === 'ana,pw', 'the login filled')
+})
+
+test('a sent address and card are offered to be saved, then listed under their fields and filled', async (win) => {
+  await lit(win, 'navigate', `${base}/checkout`)
+  let tab = await waitForActive(win, loaded('Checkout'), 'the checkout')
+  let page = await pageAt(tab.url)
+  await page.executeJavaScript(`{
+    const set = (id, value) => { document.getElementById(id).value = value }
+    set('name', 'Ana Lima'); set('street', '1 Main St'); set('street2', 'Apt 2'); set('city', 'Springfield'); set('zip', '12345'); set('country', 'US')
+    set('number', '4242 4242 4242 4242'); set('expiry', '04 / 30'); set('csc', '123')
+    document.querySelector('form').requestSubmit()
+  }`)
+  // The card comes first, then the address.
+  let asking = await waitForActive(win, (each) => each.prompt?.kinds[0] === 'card', 'the offer to save the card')
+  assert.equal(asking.prompt.says, '— save card Visa •••• 4242?')
+  await lit(win, 'answerPermission', asking.id, asking.prompt.id, asking.prompt.kinds, 'allow')
+  const file = path.join(userData, 'autofill.json')
+  await waitFor(() => fs.existsSync(file), 'the card to be saved')
+  await page.executeJavaScript(`location.href = '/checkout'`)
+  tab = await waitForActive(win, (each) => loaded('Checkout')(each) && !each.prompt, 'the checkout again')
+  page = await pageAt(tab.url)
+  await page.executeJavaScript(`{
+    const set = (id, value) => { document.getElementById(id).value = value }
+    set('name', 'Ana Lima'); set('street', '1 Main St'); set('street2', 'Apt 2'); set('city', 'Springfield'); set('zip', '12345'); set('country', 'US')
+    set('number', '4242424242424242'); set('expiry', '04/30')
+    document.querySelector('form').requestSubmit()
+  }`)
+  asking = await waitForActive(win, (each) => each.prompt?.kinds[0] === 'address', 'the offer to save the address')
+  assert.equal(asking.prompt.says, '— save address 1 Main St?')
+  await lit(win, 'answerPermission', asking.id, asking.prompt.id, asking.prompt.kinds, 'allow')
+  const saved = await waitFor(() => { const store = JSON.parse(fs.readFileSync(file, 'utf8')); return store.addresses.length && store }, 'the address to be saved')
+  assert.deepEqual(saved.addresses.map(({ name, street, city, postal, country }) => [name, street, city, postal, country]), [['Ana Lima', '1 Main St\nApt 2', 'Springfield', '12345', 'United States']])
+  assert.deepEqual(saved.cards.map(({ brand, last4, month, year }) => [brand, last4, month, year]), [['Visa', '4242', '04', '2030']])
+  assert.equal(JSON.stringify(saved).includes('4242424242424242'), false)
+
+  // An empty checkout: clicking a field lists what is saved, and picking fills its part of the form.
+  await page.executeJavaScript(`location.href = '/checkout'`)
+  tab = await waitForActive(win, (each) => loaded('Checkout')(each) && !each.prompt, 'an empty checkout')
+  page = await pageAt(tab.url)
+  // The list shows only in a window that has focus.
+  win.isFocused = () => true
+  const click = async (id) => clickAt(page, ...await middleOf(page, `#${id}`))
+  const values = (...ids) => page.executeJavaScript(`${JSON.stringify(ids)}.map((id) => document.getElementById(id).value)`)
+  await click('city')
+  const list = await fillList()
+  const listed = () => rowsOf(list)
+  const pick = async () => clickAt(list, ...await middleOf(list, '#rows .row'))
+  await waitFor(async () => (await listed()).join() === 'Ana Lima 1 Main St, Springfield,Manage addresses…', 'the saved address under the field')
+  await pick()
+  await waitFor(async () => (await values('name', 'street', 'street2', 'city', 'zip', 'country')).join('|') === 'Ana Lima|1 Main St|Apt 2|Springfield|12345|US', 'the address filled')
+  // The card's part is left for the card.
+  assert.deepEqual(await values('number', 'expiry'), ['', ''])
+  await click('number')
+  await waitFor(async () => (await listed()).join().startsWith('Visa •••• 4242 Expires 04/30'), 'the saved card under the field')
+  await pick()
+  await waitFor(async () => (await values('number', 'expiry', 'csc')).join('|') === '4242424242424242|04 / 30|', 'the card filled, but for its security code')
+  // Manage… opens Settings at Autofill, which lists both.
+  await click('zip')
+  await waitFor(async () => (await listed()).length === 2, 'the address list again')
+  await clickAt(list, ...await middleOf(list, '#rows .row:last-child'))
+  const settings = await pageAt(new URL('../src/settings.html', `file://${__filename}`).href)
+  const shown = () => settings.executeJavaScript(`[document.querySelector('.content h2')?.textContent, ...[...document.querySelectorAll('.autofill-list .site-name')].map((name) => name.textContent)].join()`)
+  await waitFor(async () => (await shown()) === 'Autofill,Ana Lima,Visa •••• 4242', 'Settings at Autofill')
 })
 
 test('a permission request waits in the toolbar until answered', async (win) => {

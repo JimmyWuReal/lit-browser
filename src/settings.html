@@ -400,6 +400,41 @@
     .secret { display: block; padding: 4px 14px 10px; overflow-wrap: anywhere; font: 400 12px/1.5 'DM Mono', ui-monospace, monospace; color: #ededed; user-select: text; }
     .secret:empty { display: none; }
 
+    /* Saved addresses and cards, in the same boxes, each opening into a form
+       to change it; adding one opens an empty form after them. */
+    .autofill-list { display: flex; flex-direction: column; gap: 14px; }
+    .autofill-list .control-text { flex: none; }
+    .autofill-list > .outline-button { align-self: flex-start; }
+    .autofill-list .site-kind > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .autofill-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .autofill-form > strong { grid-column: 1 / -1; font-size: 12.5px; font-weight: 500; letter-spacing: -.01em; }
+    .autofill-form .text { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--sub); }
+    .autofill-form .text.is-wide { grid-column: 1 / -1; }
+    .autofill-form .text input { width: 100%; height: 32px; }
+    .autofill-form textarea {
+      width: 100%;
+      min-height: 56px;
+      padding: 8px 12px;
+      border: 0;
+      border-radius: 10px;
+      outline: 0;
+      resize: vertical;
+      color: #ededed;
+      background: transparent;
+      font: inherit;
+      font-size: 13px;
+      letter-spacing: -.01em;
+      box-shadow: inset 0 0 0 1px var(--line);
+      transition: box-shadow 200ms ease;
+      user-select: text;
+    }
+    .autofill-form textarea:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .autofill-form textarea:focus { box-shadow: inset 0 0 0 1px var(--line-live); }
+    .autofill-form .error { grid-column: 1 / -1; font-size: 11.5px; color: #ff8a80; }
+    .autofill-form .error:empty { display: none; }
+    .autofill-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
+    @media (max-width: 600px) { .autofill-form { grid-template-columns: minmax(0, 1fr); } }
+
     /* Cookies: a filter, then one box per domain that opens to its cookies. */
     .cookie-list { display: flex; flex-direction: column; gap: 14px; }
     .cookie-list .control-text { flex: none; }
@@ -1091,7 +1126,7 @@
     lists.profiles = () => {
       const element = el('div', 'profiles-list')
       const text = el('div', 'control-text')
-      text.append(el('span', '', 'Each profile has its own sign-ins, history, bookmarks, saved passwords, site permissions, cookies, extensions and Profile settings. Keyboard shortcuts are the same for every profile.'))
+      text.append(el('span', '', 'Each profile has its own sign-ins, history, bookmarks, saved passwords, addresses and cards, site permissions, cookies, extensions and Profile settings. Keyboard shortcuts are the same for every profile.'))
       const error = el('span', 'error')
       error.setAttribute('role', 'alert')
       text.append(error)
@@ -1437,6 +1472,171 @@
         stop: hideAll,
         draw() {
           const key = JSON.stringify(state.passwords)
+          if (key !== shown) { shown = key; build() }
+        },
+      }
+    }
+
+    // Saved addresses and cards, to add, change or remove. Each opens into a
+    // form in its place, and Add… opens an empty one after the others; one
+    // form at a time. Escape or Cancel closes it, as does a save that worked.
+    // A card's number never comes here: changing a card leaves it as it is
+    // unless a new one is typed.
+    lists.autofill = () => {
+      const element = el('div', 'autofill-list')
+      const error = el('span', 'error')
+      error.setAttribute('role', 'alert')
+      const heading = (title, note) => {
+        const text = el('div', 'control-text')
+        text.append(el('strong', '', title))
+        if (note) text.append(el('span', '', note))
+        return text
+      }
+      const addressHead = heading('Addresses')
+      addressHead.append(error)
+      const addresses = el('div', 'sites')
+      const addAddress = el('button', 'outline-button', 'Add address')
+      addAddress.type = 'button'
+      const cards = el('div', 'sites')
+      const addCard = el('button', 'outline-button', 'Add card')
+      addCard.type = 'button'
+      element.append(addressHead, addresses, addAddress, heading('Cards', 'Card numbers are encrypted with a key in the macOS Keychain.'), cards, addCard)
+      // The form open, { kind, id, form } (id null for a new one), or null.
+      let editing = null
+      let shown = null
+
+      function close(focus) {
+        editing = null
+        build()
+        focus?.focus()
+      }
+      function field(label, name, value, { wide = false, lines = false, ...rest } = {}) {
+        const wrap = el('label', `text${wide ? ' is-wide' : ''}`)
+        const input = el(lines ? 'textarea' : 'input')
+        if (!lines) input.type = 'text'
+        input.name = name
+        input.value = value ?? ''
+        input.spellcheck = false
+        // Autofill of its own would fill Settings with what is being edited.
+        input.autocomplete = 'off'
+        Object.assign(input, rest)
+        wrap.append(el('span', '', label), input)
+        return wrap
+      }
+      // `kind` 'address' or 'card'; `item` the saved one, or null for a new one.
+      function form(kind, item) {
+        const box = el('form', 'autofill-form')
+        box.noValidate = true
+        const problem = el('span', 'error')
+        problem.setAttribute('role', 'alert')
+        const card = kind === 'card'
+        box.append(el('strong', '', item ? (card ? `Change ${item.title}` : 'Change address') : (card ? 'Add card' : 'Add address')))
+        if (card) {
+          box.append(
+            field('Card number', 'number', '', { wide: true, inputMode: 'numeric', maxLength: 23, placeholder: item ? `•••• ${item.last4}, unchanged` : '' }),
+            field('Name on card', 'name', item?.name, { wide: true, maxLength: 200 }),
+            field('Expiry month', 'month', item?.month, { inputMode: 'numeric', maxLength: 2, placeholder: 'MM' }),
+            field('Expiry year', 'year', item?.year, { inputMode: 'numeric', maxLength: 4, placeholder: 'YYYY' }),
+          )
+        } else {
+          for (const { key, label, lines } of state.autofill.fields) {
+            box.append(field(label, key, item?.[key], { wide: lines || key === 'name' || key === 'organization', lines, maxLength: lines ? 600 : 200 }))
+          }
+        }
+        const actions = el('div', 'autofill-actions')
+        const cancel = el('button', 'outline-button', 'Cancel')
+        cancel.type = 'button'
+        const submit = el('button', 'primary-button', 'Save')
+        submit.type = 'submit'
+        actions.append(cancel, submit)
+        box.append(problem, actions)
+        const back = () => (item ? null : card ? addCard : addAddress)
+        cancel.addEventListener('click', () => close(back()))
+        box.addEventListener('keydown', (event) => {
+          if (event.key !== 'Escape' || event.isComposing) return
+          event.preventDefault()
+          event.stopPropagation()
+          close(back())
+        })
+        box.addEventListener('submit', async (event) => {
+          event.preventDefault()
+          const values = Object.fromEntries(new FormData(box))
+          const id = ++saves
+          submit.disabled = true
+          const next = await (card ? settings.saveCard(item?.id ?? null, values) : settings.saveAddress(item?.id ?? null, values))
+          submit.disabled = false
+          if (id !== saves || !box.isConnected) return
+          state = next
+          problem.textContent = next.error || ''
+          if (next.error) {
+            actions.scrollIntoView({ block: 'nearest' })
+            return redraw()
+          }
+          editing = null
+          redraw()
+          ;(back() || document.getElementById('panel')).focus()
+        })
+        return box
+      }
+      function edit(kind, item) {
+        editing = { kind, id: item?.id ?? null, form: form(kind, item) }
+        build()
+        editing.form.querySelector('input, textarea').focus({ preventScroll: true })
+        editing.form.scrollIntoView({ block: 'nearest' })
+      }
+      addAddress.addEventListener('click', () => edit('address', null))
+      addCard.addEventListener('click', () => edit('card', null))
+
+      function box(kind, item) {
+        if (editing?.kind === kind && editing.id === item.id) return editing.form
+        const entry = el('div', 'site')
+        const name = el('div', 'site-name', item.title)
+        const line = el('div', 'site-kind')
+        const change = el('button', 'outline-button', 'Edit')
+        change.type = 'button'
+        change.setAttribute('aria-label', `Edit ${item.title}`)
+        change.addEventListener('click', () => edit(kind, item))
+        const remove = el('button', 'icon-button')
+        remove.type = 'button'
+        remove.title = 'Remove'
+        remove.setAttribute('aria-label', `Remove ${item.title}`)
+        remove.append(document.getElementById('remove-icon').content.cloneNode(true))
+        remove.addEventListener('click', async () => {
+          const id = ++saves
+          const next = await settings.removeAutofill(item.id)
+          if (id !== saves) return
+          state = next
+          redraw({ autofill: next.error || '' })
+        })
+        line.append(el('span', '', item.detail || ''), change, remove)
+        entry.append(name, line)
+        return entry
+      }
+      function build() {
+        const hadFocus = element.contains(document.activeElement)
+        const { addresses: savedAddresses, cards: savedCards } = state.autofill
+        // A form for one removed meanwhile closes.
+        if (editing?.id && ![...savedAddresses, ...savedCards].some((item) => item.id === editing.id)) editing = null
+        const fill = (body, kind, items, empty) => {
+          const children = items.map((item) => box(kind, item))
+          if (editing?.kind === kind && !editing.id) children.push(editing.form)
+          body.replaceChildren(...(children.length ? children : [el('p', 'sites-empty', empty)]))
+        }
+        fill(addresses, 'address', savedAddresses, 'No saved addresses.')
+        fill(cards, 'card', savedCards, 'No saved cards.')
+        addAddress.hidden = editing?.kind === 'address' && !editing.id
+        addCard.hidden = editing?.kind === 'card' && !editing.id
+        // A removed row took focus with it; the panel keeps it instead.
+        if (hadFocus && !element.contains(document.activeElement)) document.getElementById('panel').focus()
+      }
+      return {
+        key: 'autofill',
+        error,
+        element,
+        // Reopening Settings drops a form left open.
+        hide: () => { if (editing) { editing = null; shown = null } },
+        draw() {
+          const key = JSON.stringify([state.autofill, editing?.kind, editing?.id])
           if (key !== shown) { shown = key; build() }
         },
       }
@@ -1977,6 +2177,7 @@
       tabs: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>',
       downloads: '<path d="M12 15V3"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
       passwords: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+      autofill: '<rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/>',
       privacy: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
       cookies: '<path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><path d="M8.5 8.5v.01"/><path d="M16 15.5v.01"/><path d="M12 12v.01"/><path d="M11 17v.01"/><path d="M7 14v.01"/>',
       extensions: '<path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/>',

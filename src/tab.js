@@ -5,7 +5,7 @@
 // loading, failing and crashing, the back/forward list and the visits it
 // records, sleeping and waking, zoom, find, full screen, and what the page
 // asks of the person (permission and sign-in prompts, an offer to save a
-// password), which the toolbar shows for it (forToolbar).
+// password, an address or a card), which the toolbar shows for it (forToolbar).
 //
 // A tab reaches its window only through `host`, so it needs nothing from
 // Electron itself, and test/tab.test.js runs it with stand-ins for both.
@@ -29,8 +29,9 @@
 //   window, hidden, under the popups, and lays it out; removeView(view).
 //   The page's input: pagePressed(tab) and pageReleased(tab) (a click on a
 //   page, which in split view makes it active), contextMenu(page, params),
-//   popup(items, run, at) (a menu from src/menus.js), loginsKey(key)
-//   (whether the list under a login field took a key) and hideLoginsOf(tab).
+//   popup(items, run, at) (a menu from src/menus.js), fillListKey(key)
+//   (whether the list under a login, address or card field took a key) and
+//   hideFillListOf(tab).
 //   pageEnteredFullScreen(tab) and pageLeftFullScreen(tab), for the window's
 //   own full screen (see src/fullscreen.js);
 //   inSight(tab), whether it is the active tab or one of its split view,
@@ -46,6 +47,8 @@
 //   bookmarks and shortcuts without one.
 //   Passwords: savesPasswords(), encrypt(password), decrypt(secret),
 //   setPasswords(next) (answers whether they were saved).
+//   Addresses and cards: savesAutofill() ({ address, card }, which may be
+//   offered to be saved), setAutofill(next) (answers whether they were saved).
 //   Asking: warn(message, detail); confirmLeave() (a page objecting to
 //   being left: answers whether to leave anyway); cancelQuit(), as a page
 //   kept open keeps Lit from quitting.
@@ -57,7 +60,8 @@
 // `stopped`, a load stopped before its first page; `sleeping` while its page
 // closes to sleep and `keepAwake` once one refused; `closedByUser`,
 // `closeFocus` and `closeSnapshot` while it closes (see close); `submitted`,
-// `loginName` and `offer` for saving a password; `adsOnce`, the site ad
+// `loginName` and `offer` for saving a password; `fillOffer` for saving an
+// address or card; `adsOnce`, the site ad
 // blocking is stopped on until the tab leaves it; `pageId`, which names each
 // page it loads, for the sharing picker; `newTabPage` while it is still on
 // the page a new tab opened on (see committed); and the page's own state: `touched`,
@@ -67,6 +71,7 @@ const errors = require('./errors')
 const findState = require('./find')
 const historyStore = require('./history')
 const passwords = require('./passwords')
+const autofill = require('./autofill')
 const pdf = require('./pdf')
 const permissions = require('./permissions')
 const pip = require('./pip')
@@ -133,6 +138,7 @@ class Tab {
     this.signIns = []
     this.submitted = null
     this.offer = null
+    this.fillOffer = null
     // 'on', 'leaving' (asked to stop), or null.
     this.fullScreen = null
     this.error = null
@@ -316,7 +322,7 @@ class Tab {
     // and Firefox; the page still gets it, and an input method keeps its own.
     page.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown' || input.isComposing || !host.isActive(this)) return
-      if (host.loginsKey(input.key)) event.preventDefault()
+      if (host.fillListKey(input.key)) event.preventDefault()
       else if (input.key === 'Escape' && this.find) this.closeFind()
     })
     // A new page (or a reload) gets the open search run again once its
@@ -457,7 +463,7 @@ class Tab {
     this.startedByPage = false
     this.submitted = null
     this.dropPrompts()
-    host.hideLoginsOf(this)
+    host.hideFillListOf(this)
     this.dropSignIns()
     if (host.isActive(this)) host.show(this, host.mayTakeFocus())
     host.sync()
@@ -590,7 +596,7 @@ class Tab {
     const site = permissions.originOf(this.url)
     const inUse = page.isBeingCaptured() || page.isCurrentlyAudible() || page.isDevToolsOpened() || host.mediaPages.has(page) ||
       (Boolean(site) && permissions.status(host.permissionStore.sites, site, ['notifications']) === 'allow')
-    const asking = this.prompts.length > 0 || this.signIns.length > 0 || Boolean(this.offer) || host.asksToShare(this)
+    const asking = this.prompts.length > 0 || this.signIns.length > 0 || Boolean(this.offer || this.fillOffer) || host.asksToShare(this)
     // The page's own address: a popup can be on one that never committed.
     return sleepy({ ...this, shown, url: this.started && this.url && this.pageUrl(), asking, inUse }, now, minutes)
   }
@@ -966,7 +972,7 @@ class Tab {
   }
 
   // What the toolbar shows: its oldest request, else its offer to save a
-  // password, or undefined.
+  // password, else to save an address or card, or undefined.
   shownPrompt() {
     return promptQueue.shown(this, (prompt) => this.asking(prompt))
   }
@@ -983,10 +989,11 @@ class Tab {
   // Block saves the choice for the site, which answers this prompt and any
   // other it settles; dismissing (null) refuses only this request, so the
   // site can ask again. `kinds` is what the row showed; an answer to a row
-  // that has since changed is ignored. An offer to save a password is
-  // answered here too.
+  // that has since changed is ignored. An offer to save a password, an
+  // address or a card is answered here too.
   answerPrompt(promptId, kinds, choice) {
     if (this.offer && !this.prompts.length && !this.signIns.length && this.offer.id === promptId) return this.answerOffer(choice)
+    if (this.fillOffer && !this.offer && !this.prompts.length && !this.signIns.length && this.fillOffer.id === promptId) return this.answerFillOffer(choice)
     const [prompt] = this.prompts
     if (prompt?.id !== promptId || !Array.isArray(kinds) || kinds.join() !== this.asking(prompt).join()) return
     if (choice) {
@@ -1030,7 +1037,7 @@ class Tab {
     this.signIns = promptQueue.askSignIn(this.signIns, { id: nextPromptId++, ...request }, callback)
     // The question is in the toolbar.
     this.leaveFullScreen()
-    this.host.hideLoginsOf(this)
+    this.host.hideFillListOf(this)
     if (request.main && this.host.isActive(this)) this.host.show(this, this.host.mayTakeFocus())
     this.host.sync()
   }
@@ -1085,7 +1092,7 @@ class Tab {
 
   // A new page came, or an error page, after which nothing is saved.
   moveLogin(status) {
-    this.host.hideLoginsOf(this)
+    this.host.hideFillListOf(this)
     if (this.submitted) {
       if (status >= 400 || Date.now() - this.submitted.at > LOGIN_TIME) this.submitted = null
       else this.submitted.moved = true
@@ -1094,8 +1101,9 @@ class Tab {
     // there is no part of it.
     if (this.loginName?.moved && this.touched) this.loginName = null
     else if (this.loginName) this.loginName.moved = true
-    // Signing in often passes through more pages by itself.
+    // Signing in often passes through more pages by itself, as does paying.
     if (this.offer && Date.now() - this.offer.at > LOGIN_TIME) this.offer = null
+    if (this.fillOffer && Date.now() - this.fillOffer.at > LOGIN_TIME) this.fillOffer = null
   }
 
   async checkLogin() {
@@ -1154,6 +1162,45 @@ class Tab {
   // Saving passwords was turned off: what was on its way to be saved goes.
   forgetLogin() {
     this.submitted = this.loginName = this.offer = null
+  }
+
+  // Saving addresses and cards. src/forms.js says what a form held as it was
+  // sent, `sent` (see readSent in src/autofill.js); the first address or card
+  // in it not saved yet is offered at once, as a form that was refused is
+  // seldom sent again unchanged. The card number never leaves main.
+  autofillSubmitted(site, sent) {
+    const { host } = this
+    if (!host.has(this)) return
+    const offer = autofill.offerFor(host.profile.autofill, sent, host.decrypt, host.savesAutofill())
+    if (!offer) return
+    this.fillOffer = { id: nextPromptId++, site, sent, at: Date.now(), ...offer }
+    host.sync()
+  }
+
+  // 'allow' saves it, null is not now. There is no Never, as one site's
+  // forms are no reason not to save an address or card from another's.
+  answerFillOffer(choice) {
+    const { host, fillOffer } = this
+    this.fillOffer = null
+    host.sync()
+    if (choice !== 'allow') return
+    // Saved or changed meanwhile (in another tab or Settings): saved as
+    // things are now, if there is still reason to.
+    const offer = autofill.offerFor(host.profile.autofill, fillOffer.sent, host.decrypt, host.savesAutofill())
+    if (!offer || offer.kind !== fillOffer.kind) return
+    let next
+    if (offer.kind === 'address') next = autofill.putAddress(host.profile.autofill, offer.address).store
+    else {
+      const secret = host.encrypt(offer.card.number)
+      next = secret === null ? null : autofill.putCard(host.profile.autofill, { ...offer.card, secret }, offer.id ?? null).store
+    }
+    if (!next || !host.setAutofill(next)) host.warn(offer.kind === 'card' ? 'Couldn’t save the card' : 'Couldn’t save the address', 'Nothing was changed.')
+  }
+
+  // Saving addresses or cards was turned off (`saves` says which may still
+  // be): an offer of either goes.
+  forgetAutofill(saves) {
+    if (this.fillOffer && !saves[this.fillOffer.kind]) this.fillOffer = null
   }
 
   // What the toolbar draws for the tab (see onTabs in src/preload.js).

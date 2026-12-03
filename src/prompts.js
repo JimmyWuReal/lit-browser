@@ -1,8 +1,10 @@
 // The questions a tab waits on in the toolbar: its permission requests and
-// sign-ins, each a queue answered one prompt at a time, oldest first. Plain
-// data, so it is tested in test/prompts.test.js; main calls the callbacks
-// each step hands back, and keeps the queues on the tab.
+// sign-ins, each a queue answered one prompt at a time, oldest first, and its
+// offers to save what was typed. Plain data, so it is tested in
+// test/prompts.test.js; main calls the callbacks each step hands back, and
+// keeps the queues on the tab.
 const permissions = require('./permissions')
+const { brandOf } = require('./autofill')
 
 // Permission prompts, each { id, site, kinds, callbacks }: `kinds` is the
 // whole request, which settles it, while the prompt asks only about the
@@ -40,8 +42,10 @@ function settle(prompts, status) {
 }
 
 // What the toolbar shows for a tab: its oldest request, asking about
-// `undecided(prompt)`, else its offer to save a password, or undefined.
-function shown({ prompts: [prompt], offer }, undecided) {
+// `undecided(prompt)`, else its offer to save a password, else its offer to
+// save an address or card (`fillOffer`, see offerFor in src/autofill.js), or
+// undefined.
+function shown({ prompts: [prompt], offer, fillOffer }, undecided) {
   if (prompt) {
     const site = permissions.label(prompt.site)
     const kinds = undecided(prompt)
@@ -52,16 +56,28 @@ function shown({ prompts: [prompt], offer }, undecided) {
       block: { text: 'Block', label: `Block ${site} from being able to ${does}` },
     }
   }
-  if (!offer) return undefined
-  const site = permissions.label(offer.site)
-  const update = offer.action === 'update'
-  const text = update ? 'Update' : 'Save'
-  const whose = offer.username ? ` for ${offer.username}` : ''
+  if (offer) {
+    const site = permissions.label(offer.site)
+    const update = offer.action === 'update'
+    const text = update ? 'Update' : 'Save'
+    const whose = offer.username ? ` for ${offer.username}` : ''
+    return {
+      id: offer.id, site, kinds: ['password'], says: `— ${text.toLowerCase()} password${whose}?`,
+      allow: { text, label: `${text} password${whose} on ${site}` },
+      // A site with a saved password was never refused one.
+      block: update ? null : { text: 'Never', label: `Never save passwords for ${site}` },
+    }
+  }
+  if (!fillOffer) return undefined
+  const site = permissions.label(fillOffer.site)
+  const text = fillOffer.action === 'update' ? 'Update' : 'Save'
+  const what = fillOffer.kind === 'card'
+    ? `card ${brandOf(fillOffer.card.number)} •••• ${fillOffer.card.number.slice(-4)}`
+    : `address ${fillOffer.address.street.split('\n')[0]}`
   return {
-    id: offer.id, site, kinds: ['password'], says: `— ${text.toLowerCase()} password${whose}?`,
-    allow: { text, label: `${text} password${whose} on ${site}` },
-    // A site with a saved password was never refused one.
-    block: update ? null : { text: 'Never', label: `Never save passwords for ${site}` },
+    id: fillOffer.id, site, kinds: [fillOffer.kind], says: `— ${text.toLowerCase()} ${what}?`,
+    allow: { text, label: `${text} ${what}` },
+    block: null,
   }
 }
 
