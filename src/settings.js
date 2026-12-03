@@ -11,11 +11,15 @@ const quickSearch = require('./quicksearch')
 const { SIDEBAR } = require('./tabs')
 const background = require('./background')
 
-// A section is either for one profile (`scope: 'profile'`: each profile has
-// its own values, and the popup says whose) or shared by every profile. The
-// section a setting is in therefore decides which it is; what belongs to a
-// person or their accounts goes in a profile's, how Lit itself works (tabs,
-// shortcuts) in a shared one. The profile ones come first.
+// Settings has two kinds of section, Profile and General. A Profile one
+// (`scope: 'profile'`) holds each profile's own values, and the popup says
+// whose; a General one is shared by every profile. The section a setting is
+// in therefore decides which it is: anything someone could want different
+// in another profile goes in a Profile one; General holds only what is the
+// same for everyone by nature (keyboard shortcuts, which the menu bar
+// shares, and importing). The Profile ones come first. A setting in a
+// Profile section that can't differ between profiles (one Lit reads before
+// any profile is open) is marked `shared: true` and says so.
 // A section can also name a `list` the popup draws after its settings, from
 // state main sends with them (sitePermissions, passwords, extensions, quickSearchSites, profiles, defaultBrowser)
 // or, for cookies and importing from Chrome, asked for on their own,
@@ -40,8 +44,8 @@ const group = (name, settings) => settings.map((setting) => ({ ...setting, group
 
 const SECTIONS = [
   {
-    id: 'general',
-    title: 'General',
+    id: 'browsing',
+    title: 'Browsing',
     scope: 'profile',
     settings: [
       {
@@ -116,6 +120,95 @@ const SECTIONS = [
         description: 'Otherwise https:// only shows while you edit the address.',
         type: 'toggle',
         default: false,
+      },
+    ],
+  },
+  {
+    id: 'tabs',
+    title: 'Tabs',
+    scope: 'profile',
+    settings: [
+      {
+        key: 'newTabPosition',
+        label: 'New tab position',
+        description: 'For ⌘T. The + button always adds the tab at the end.',
+        type: 'choice',
+        options: [{ value: 'end', label: 'At the end' }, { value: 'next', label: 'Next to current' }],
+        default: 'end',
+      },
+      {
+        key: 'switchToNewTabs',
+        label: 'Switch to ⌘-clicked links',
+        description: 'Otherwise they open in the background.',
+        type: 'toggle',
+        default: false,
+      },
+      {
+        key: 'tabAudio',
+        label: 'Show sound on tabs',
+        description: 'A speaker on tabs that are playing sound or muted; click it to mute or unmute the tab.',
+        type: 'toggle',
+        default: true,
+      },
+      {
+        key: 'verticalTabs',
+        label: 'Vertical tabs',
+        description: 'Tabs in a sidebar down the left of the window, with their full titles, instead of across the top.',
+        type: 'toggle',
+        default: false,
+      },
+      {
+        key: 'tabSidebar',
+        label: 'Show tab sidebar',
+        description: 'With vertical tabs. Hide it to give pages the whole width; the tab shortcuts still work.',
+        type: 'toggle',
+        default: true,
+      },
+      {
+        key: 'sidebarWidth',
+        label: 'Tab sidebar width',
+        description: 'Drag the sidebar’s right edge to change it. At its narrowest it shows only the tabs’ icons, as it does in a narrow window.',
+        type: 'size',
+        min: SIDEBAR.rail,
+        max: SIDEBAR.most,
+        minLabel: 'Icons only',
+        default: SIDEBAR.standard,
+      },
+      {
+        key: 'sleepTabsAfter',
+        label: 'Sleep tabs',
+        description: 'Tabs you haven’t looked at for this long close their page to save memory, keeping their title, icon and back and forward history, and load again when you click them. Never a tab playing sound, using your camera, microphone or screen, or on a site allowed to show notifications.',
+        type: 'choice',
+        options: [
+          { value: 0, label: 'Never' },
+          { value: 15, label: '15 min' },
+          { value: 30, label: '30 min' },
+          { value: 60, label: '1 hour' },
+          { value: 120, label: '2 hours' },
+        ],
+        default: 30,
+      },
+      {
+        key: 'keepLastWindow',
+        label: 'Keep the last window open',
+        description: 'Closing the last tab of your only window leaves a new tab instead of closing the window. Other windows still close with their last tab.',
+        type: 'toggle',
+        default: false,
+      },
+      {
+        key: 'restoreSession',
+        label: 'Reopen windows from last time',
+        description: 'Lit opens with this profile’s windows and tabs that were open when it quit.',
+        type: 'toggle',
+        default: true,
+      },
+      {
+        key: 'closedTabsLimit',
+        label: 'Closed tabs to remember',
+        description: 'For Reopen Closed Tab; a closed window counts each of its tabs. Kept in memory only, and forgotten when Lit quits.',
+        type: 'choice',
+        options: [10, 25, 50, 100].map((value) => ({ value, label: String(value) })),
+        default: 50,
       },
     ],
   },
@@ -220,6 +313,7 @@ const SECTIONS = [
   {
     id: 'defaultBrowser',
     title: 'Default Browser',
+    scope: 'profile',
     // Also makes Lit the Mac's default browser, after the settings.
     list: 'defaultBrowser',
     listWords: 'Default browser make default',
@@ -227,7 +321,7 @@ const SECTIONS = [
       {
         key: 'externalLinks',
         label: 'Open links from other apps in',
-        description: 'Never in a private window.',
+        description: 'In the profile used last, and never in a private window.',
         type: 'choice',
         options: [{ value: 'tab', label: 'New tab' }, { value: 'window', label: 'New window' }],
         default: 'tab',
@@ -237,6 +331,7 @@ const SECTIONS = [
   {
     id: 'quickSearch',
     title: 'Quick Search',
+    scope: 'profile',
     // Also lists every site and its shortcuts, after the settings.
     list: 'quickSearchSites',
     listWords: 'Search sites shortcuts',
@@ -261,111 +356,38 @@ const SECTIONS = [
   {
     id: 'securityKeys',
     title: 'Security Keys',
+    scope: 'profile',
     settings: [
       {
         key: 'securityKeys',
         label: 'Let sites ask for a security key',
-        description: 'For USB security keys. Nothing shows while a site waits, so touch the key when the site says to. Passkeys don’t work in Lit yet; when this is off, sites offer another way to sign in. Takes effect the next time Lit opens.',
+        description: 'For USB security keys. Nothing shows while a site waits, so touch the key when the site says to. Passkeys don’t work in Lit yet; when this is off, sites offer another way to sign in. Takes effect the next time Lit opens. For every profile.',
         type: 'toggle',
         default: false,
-      },
-    ],
-  },
-  {
-    id: 'tabs',
-    title: 'Tabs',
-    settings: [
-      {
-        key: 'newTabPosition',
-        label: 'New tab position',
-        description: 'For ⌘T. The + button always adds the tab at the end.',
-        type: 'choice',
-        options: [{ value: 'end', label: 'At the end' }, { value: 'next', label: 'Next to current' }],
-        default: 'end',
-      },
-      {
-        key: 'switchToNewTabs',
-        label: 'Switch to ⌘-clicked links',
-        description: 'Otherwise they open in the background.',
-        type: 'toggle',
-        default: false,
-      },
-      {
-        key: 'tabAudio',
-        label: 'Show sound on tabs',
-        description: 'A speaker on tabs that are playing sound or muted; click it to mute or unmute the tab.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'verticalTabs',
-        label: 'Vertical tabs',
-        description: 'Tabs in a sidebar down the left of the window, with their full titles, instead of across the top.',
-        type: 'toggle',
-        default: false,
-      },
-      {
-        key: 'tabSidebar',
-        label: 'Show tab sidebar',
-        description: 'With vertical tabs. Hide it to give pages the whole width; the tab shortcuts still work.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'sidebarWidth',
-        label: 'Tab sidebar width',
-        description: 'Drag the sidebar’s right edge to change it. At its narrowest it shows only the tabs’ icons, as it does in a narrow window.',
-        type: 'size',
-        min: SIDEBAR.rail,
-        max: SIDEBAR.most,
-        minLabel: 'Icons only',
-        default: SIDEBAR.standard,
-      },
-      {
-        key: 'sleepTabsAfter',
-        label: 'Sleep tabs',
-        description: 'Tabs you haven’t looked at for this long close their page to save memory, keeping their title, icon and back and forward history, and load again when you click them. Never a tab playing sound, using your camera, microphone or screen, or on a site allowed to show notifications.',
-        type: 'choice',
-        options: [
-          { value: 0, label: 'Never' },
-          { value: 15, label: '15 min' },
-          { value: 30, label: '30 min' },
-          { value: 60, label: '1 hour' },
-          { value: 120, label: '2 hours' },
-        ],
-        default: 30,
-      },
-      {
-        key: 'keepLastWindow',
-        label: 'Keep the last window open',
-        description: 'Closing the last tab of your only window leaves a new tab instead of closing the window. Other windows still close with their last tab.',
-        type: 'toggle',
-        default: false,
-      },
-      {
-        key: 'restoreSession',
-        label: 'Reopen windows from last time',
-        description: 'Lit opens with the windows and tabs that were open when it quit.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'closedTabsLimit',
-        label: 'Closed tabs to remember',
-        description: 'For Reopen Closed Tab; a closed window counts each of its tabs. Kept in memory only, and forgotten when Lit quits.',
-        type: 'choice',
-        options: [10, 25, 50, 100].map((value) => ({ value, label: String(value) })),
-        default: 50,
+        // Set as Lit starts, for all of its pages at once.
+        shared: true,
       },
     ],
   },
   {
     id: 'profiles',
     title: 'Profiles',
-    // Only the profiles themselves (src/profiles.js), to manage.
+    scope: 'profile',
+    // Also the profiles themselves (src/profiles.js), to manage, after the
+    // settings.
     list: 'profiles',
     listWords: 'Manage profiles name color new delete',
-    settings: [],
+    settings: [
+      {
+        key: 'profilePicker',
+        label: 'Choose a profile at start',
+        description: 'When Lit opens with no windows to reopen, or you click its Dock icon with none open, it asks who’s browsing. Only with more than one profile. For every profile.',
+        type: 'toggle',
+        default: true,
+        // Read before any profile is chosen.
+        shared: true,
+      },
+    ],
   },
   {
     id: 'shortcuts',
@@ -420,8 +442,8 @@ const SECTIONS = [
     ],
   },
   {
-    id: 'others',
-    title: 'Others',
+    id: 'import',
+    title: 'Import',
     // Only importing from Chrome (src/chrome.js), into the window's profile.
     list: 'importChrome',
     listWords: 'Import from Chrome Google bookmarks history passwords browser',
@@ -430,7 +452,7 @@ const SECTIONS = [
 ]
 
 const SETTINGS = SECTIONS.flatMap((section) => section.settings)
-const PROFILE_KEYS = new Set(SECTIONS.filter((section) => section.scope === 'profile').flatMap((section) => section.settings.map((setting) => setting.key)))
+const PROFILE_KEYS = new Set(SECTIONS.filter((section) => section.scope === 'profile').flatMap((section) => section.settings.filter((setting) => !setting.shared).map((setting) => setting.key)))
 // Whether each profile has its own value for a setting.
 const isProfile = (key) => PROFILE_KEYS.has(key)
 
@@ -499,13 +521,29 @@ function clean(given = {}) {
   return values
 }
 
+// Settings every profile shared before each had its own. The first
+// profile's file has always held them; the others' did not.
+const ONCE_SHARED = [
+  'newTabPosition', 'switchToNewTabs', 'tabAudio', 'verticalTabs', 'tabSidebar', 'sidebarWidth', 'sleepTabsAfter',
+  'keepLastWindow', 'restoreSession', 'closedTabsLimit', 'externalLinks', 'quickSearch', 'quickSearchPrefix',
+]
+
 // A missing or unreadable file means every setting is at its default.
-function load(file) {
+// Given `first`, the first profile's settings, a file without one of
+// ONCE_SHARED takes the first profile's value for it and is saved with it
+// at once, so each profile keeps what everyone shared, and from then on
+// changes it apart. A new profile so starts with the first one's.
+function load(file, first) {
+  let saved
   try {
-    return clean(JSON.parse(fs.readFileSync(file, 'utf8')))
-  } catch {
-    return clean()
-  }
+    saved = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {}
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = {}
+  const missing = first ? ONCE_SHARED.filter((key) => !Object.hasOwn(saved, key)) : []
+  const values = clean({ ...saved, ...Object.fromEntries(missing.map((key) => [key, first[key]])) })
+  // Unsaved, the next launch takes them again.
+  if (missing.length) try { save(file, ownOf(values)) } catch {}
+  return values
 }
 
 // { values } with the change made, or { values, error } unchanged.

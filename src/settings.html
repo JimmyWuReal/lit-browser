@@ -98,8 +98,8 @@
     .nav.is-searching .nav-thumb { opacity: 0; }
     .nav button:not(.is-active):hover { color: #e6e6e6; }
     .nav button.is-active { color: #ededed; }
-    /* Whose settings the sections after it are: this profile's, or every
-       profile's. Only there while there is more than one. */
+    /* Which kind the sections after it are: Profile, this profile's own
+       (named once there is more than one), or General, every profile's. */
     .nav-group {
       overflow: hidden;
       flex: none;
@@ -110,7 +110,6 @@
       text-overflow: ellipsis;
     }
     .nav-group:first-of-type { padding-top: 0; }
-    .nav-group[hidden] { display: none; }
 
     /* The kit's search field, at the sidebar's height. */
     .search-field { position: relative; }
@@ -1088,7 +1087,7 @@
     lists.profiles = () => {
       const element = el('div', 'profiles-list')
       const text = el('div', 'control-text')
-      text.append(el('span', '', 'Each profile has its own sign-ins, history, bookmarks, saved passwords, site permissions, cookies and settings for General, Downloads, Passwords, Privacy and Cookies. Everything else is shared.'))
+      text.append(el('span', '', 'Each profile has its own sign-ins, history, bookmarks, saved passwords, site permissions, cookies, extensions and Profile settings. Keyboard shortcuts are the same for every profile.'))
       const error = el('span', 'error')
       error.setAttribute('role', 'alert')
       text.append(error)
@@ -1958,18 +1957,17 @@
     })
     searchClear.addEventListener('click', clearSearch)
 
-    // The labels over the profile's sections and the shared ones.
-    const groups = { profile: el('span', 'nav-group'), shared: el('span', 'nav-group', 'All profiles') }
+    // The labels over the Profile sections and the General ones.
+    const groups = { profile: el('span', 'nav-group', 'Profile'), shared: el('span', 'nav-group', 'General') }
     function drawGroups() {
-      const several = state.profiles.length > 1
-      groups.profile.textContent = state.profiles.find((profile) => profile.id === state.profileId)?.name ?? ''
-      for (const label of Object.values(groups)) label.hidden = !several
+      const name = state.profiles.length > 1 ? state.profiles.find((profile) => profile.id === state.profileId)?.name : null
+      groups.profile.textContent = name ? `Profile · ${name}` : 'Profile'
       if (navButtons.size) placeThumb(nav, navThumb, navButtons.get(sectionId), true)
     }
 
     // Each section's icon (Lucide's), drawn before its title.
     const SECTION_ICONS = {
-      general: '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
+      browsing: '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
       downloads: '<path d="M12 15V3"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
       passwords: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
       privacy: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
@@ -1980,7 +1978,7 @@
       securityKeys: '<circle cx="10" cy="7" r="1"/><circle cx="4" cy="20" r="1"/><path d="M4.7 19.3 19 5"/><path d="m21 3-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/><path d="m18 12 1-1 1 1-1 1Z"/>',
       tabs: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>',
       profiles: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
-      others: '<circle cx="12" cy="12" r="10"/><path d="M17 12h.01"/><path d="M12 12h.01"/><path d="M7 12h.01"/>',
+      import: '<path d="M12 3v12"/><path d="m8 11 4 4 4-4"/><path d="M8 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-4"/>',
       shortcuts: '<path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect x="2" y="4" width="20" height="16" rx="2"/>',
     }
     function sectionIcon(id) {

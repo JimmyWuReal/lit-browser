@@ -1,5 +1,5 @@
 // The only bridge between Lit's own pages (the toolbar, the address bar's
-// suggestions, the command palette, and the Settings, History and Downloads popups) and the
+// suggestions, the command palette, the profile picker, and the Settings, History and Downloads popups) and the
 // main process. Web pages get src/page.js instead.
 const { contextBridge, ipcRenderer } = require('electron')
 
@@ -287,6 +287,16 @@ contextBridge.exposeInMainWorld('lit', {
     run: (id) => ipcRenderer.send('palette-run', id),
     close: () => ipcRenderer.send('palette-close'),
     onOpen: (callback) => on('palette-open', callback),
+  },
+  // For the profile picker only (src/picker.html). State is { profiles,
+  // lastId, showAtStart, error? } (see pickerState in main). Opening a
+  // profile closes the picker; adding one opens its window too, to name it,
+  // and answers with the state only if it couldn't.
+  picker: {
+    get: () => ipcRenderer.invoke('picker-get'),
+    open: (id) => ipcRenderer.send('picker-open', id),
+    add: () => ipcRenderer.invoke('picker-add'),
+    showAtStart: (on) => ipcRenderer.invoke('picker-show-at-start', on),
   },
   // For the screen sharing picker only. State is { id, site, audio, allowed,
   // tabs, windows, screens } (see shareState in main), or null once it is over.

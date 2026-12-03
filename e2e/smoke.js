@@ -712,6 +712,41 @@ Promise.all([
 
 // The runner: each test in a new window, with a time limit, then Lit quits
 // with the result.
+// Last, as it leaves a second profile behind.
+test('with two profiles, the Dock icon opens the profile picker, which opens the one picked', async (win) => {
+  clickMenu('New Profile…', win)
+  const profilesFile = path.join(userData, 'profiles.json')
+  await waitFor(() => fs.existsSync(profilesFile) && JSON.parse(fs.readFileSync(profilesFile, 'utf8')).profiles.length === 2, 'a second profile')
+  await closeWindow(win)
+  // The picker, a window of its own, drawn with each profile and Add.
+  const openPicker = async () => {
+    app.emit('activate')
+    const page = await pageAt(`file://${path.join(__dirname, '..', 'src', 'picker.html')}`)
+    await waitFor(async () => (await page.executeJavaScript("document.querySelectorAll('.card').length")) === 3, 'the picker\'s cards')
+    return page
+  }
+  let page = await openPicker()
+  assert.deepEqual(await page.executeJavaScript("[...document.querySelectorAll('.card .name')].map((name) => name.textContent)"), ['Personal', 'Profile 2', 'Add profile'])
+  assert.equal(await page.executeJavaScript("document.getElementById('at-start').checked"), true)
+  // Picking the second opens a window in its session, and closes the picker.
+  const picked = await newWindowFrom(() => page.executeJavaScript("document.querySelectorAll('.card')[1].click()"))
+  try {
+    assert.notEqual(picked.webContents.session, session.defaultSession)
+    await waitFor(() => page.isDestroyed(), 'the picker to close')
+  } finally {
+    await closeWindow(picked)
+  }
+  // Show at start off: ⌘W closes the picker, and the Dock icon then opens
+  // a window, in the profile used last.
+  page = await openPicker()
+  await page.executeJavaScript("document.getElementById('at-start').click()")
+  await waitFor(() => page.executeJavaScript("!document.getElementById('at-start').checked"), 'Show at start off')
+  clickMenu('Close Window', BrowserWindow.fromWebContents(page))
+  await waitFor(() => page.isDestroyed(), 'the picker to close')
+  const plain = await newWindowFrom(() => app.emit('activate'))
+  await closeWindow(plain)
+})
+
 async function main() {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${server.address().port}`

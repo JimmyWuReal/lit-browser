@@ -156,7 +156,9 @@ function openProfile({ id, name, color }) {
   const folder = profileStore.folder(app.getPath('userData'), id)
   const partition = profileStore.partition(id)
   const files = Object.fromEntries(['settings', 'zoom', 'permissions', 'passwords', 'history', 'bookmarks', 'tiles', 'extension-shortcuts'].map((file) => [file, path.join(folder, `${file}.json`)]))
-  const own = settingsStore.load(files.settings)
+  // A profile other than the first takes the first's for settings that
+  // were once shared (see load in src/settings.js).
+  const own = settingsStore.load(files.settings, profiles[0]?.settings)
   const profile = {
     id, name, color, files, folder,
     session: partition ? session.fromPartition(partition) : session.defaultSession,
@@ -184,7 +186,8 @@ function openProfile({ id, name, color }) {
 }
 
 const windowsOf = (profile) => [...openWindows].filter((controls) => controls.profile === profile)
-// Settings every profile shares.
+// Settings every profile shares: Keyboard Shortcuts, and those marked
+// `shared` in src/settings.js.
 const shared = () => profiles[0].settings
 
 // Saves a changed list of profiles; returns whether it was saved. Names and
@@ -226,6 +229,44 @@ function switchProfile(profile) {
   controls.win.focus()
   return controls
 }
+
+// The profile picker (src/picker.html), a window of its own that asks whose
+// window to open. One at a time; it closes as soon as any profile's window
+// opens (see createWindow).
+let picker = null
+
+// With no window open, at launch or on a click of the Dock icon: the
+// picker, while there is more than one profile to pick from and the Choose
+// a profile at start setting is on, else a window in the profile used last.
+function openFirstWindow() {
+  if (profiles.length < 2 || !shared().profilePicker) return createWindow()
+  if (picker) return picker.focus()
+  picker = new BrowserWindow({
+    width: 880,
+    height: 640,
+    minWidth: 520,
+    minHeight: 480,
+    // See src/quiet.js.
+    show: !quiet,
+    fullscreenable: !quiet,
+    title: 'Lit',
+    backgroundColor: '#090909',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 16, y: 12 },
+    webPreferences: { preload: PRELOAD },
+  })
+  picker.on('closed', () => { picker = null })
+  picker.loadFile(path.join(__dirname, 'picker.html'))
+}
+
+// What the picker draws: every profile with its color as CSS, and which was
+// used last.
+const pickerState = (error) => ({
+  profiles: profileList.profiles.map(({ id, name, color }) => ({ id, name, color: profileStore.colorOf(color).value })),
+  lastId: currentProfile.id,
+  showAtStart: shared().profilePicker,
+  ...(error && { error }),
+})
 
 // Returns why it couldn't, if so. A saved ad blocking engine is in use before
 // the profile can be opened, as at launch.
@@ -1372,8 +1413,10 @@ function saveSession() {
   sessionSave = null
   if (!sessionFile) return
   try {
-    if (!shared().restoreSession) return sessionStore.forget(sessionFile)
-    sessionStore.save(sessionFile, [...openWindows].map((controls) => controls.snapshot()).filter(Boolean))
+    // Only the windows of profiles that reopen theirs.
+    const windows = [...openWindows].filter((controls) => controls.profile.settings.restoreSession).map((controls) => controls.snapshot()).filter(Boolean)
+    if (!windows.length) return sessionStore.forget(sessionFile)
+    sessionStore.save(sessionFile, windows)
   } catch {
     // Unsaved, the session saved last reopens instead.
   }
@@ -1680,7 +1723,7 @@ function makeDefaultBrowser() {
   }, 1000)
 }
 
-// Import from Chrome (src/chrome.js), for Settings' Others section. What
+// Import from Chrome (src/chrome.js), for Settings' Import section. What
 // there is: { profiles: [{ id, name, bookmarks, history: { week, month,
 // quarter, all }, passwords: { logins, never } }], ranges, limit, room },
 // each count null when it can't be read, `ranges` the history choices,
@@ -1790,7 +1833,7 @@ function openExternalLink(url) {
   if (waitingLinks) return waitingLinks.push(url)
   // In the profile used last, and never in a private window.
   const controls = windowsOf(currentProfile).filter((each) => !each.isPrivate).at(-1)
-  if (!controls || shared().externalLinks === 'window') return createWindow({ url })
+  if (!controls || currentProfile.settings.externalLinks === 'window') return createWindow({ url })
   if (controls.win.isMinimized()) controls.win.restore()
   controls.win.focus()
   controls.openLink(url)
@@ -1975,6 +2018,8 @@ function toggleTabSidebar(profile) {
 // zoom; only the sites' saved Blocks reach it. What changes in it goes when
 // it closes.
 function createWindow({ key = nextWindowKey++, profile = currentProfile, isPrivate = false, url, tabs: restored = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit } = {}) {
+  // A profile is chosen, by the picker or otherwise.
+  picker?.close()
   // A private window's own permission choices, kept in memory, under the
   // saved Blocks, which always win (choosePermission settles its prompts too).
   const permissionStore = isPrivate
@@ -3814,6 +3859,8 @@ const inFocused = (action) => (_item, win) => {
   const controls = controlsOf(win)
   if (controls) action(controls)
 }
+// Closing a tab or window closes the profile picker when it is in front.
+const orPicker = (click) => (item, win) => (win && win === picker ? picker.close() : click(item, win))
 
 // Settings, History and the command palette open in the focused window, or
 // a new one, and the same command closes them again.
@@ -3891,8 +3938,8 @@ function buildMenu() {
         { label: 'Open Location…', accelerator: key('openLocation'), click: inFocused((c) => { c.closePopup(); c.focusAddress() }) },
         { type: 'separator' },
         // With a popup open, Close Tab closes the popup instead.
-        { label: 'Close Tab', accelerator: key('closeTab'), click: inFocused((c) => (c.popupOpen() ? c.closePopup() : c.closeTab())) },
-        { label: 'Close Window', accelerator: key('closeWindow'), click: inFocused((c) => c.win.close()) },
+        { label: 'Close Tab', accelerator: key('closeTab'), click: orPicker(inFocused((c) => (c.popupOpen() ? c.closePopup() : c.closeTab()))) },
+        { label: 'Close Window', accelerator: key('closeWindow'), click: orPicker(inFocused((c) => c.win.close())) },
         { label: 'Close Other Tabs', accelerator: key('closeOtherTabs'), click: inFocused((c) => { c.closePopup(); c.closeOtherTabs() }) },
         { label: 'Close Tabs to the Right', accelerator: key('closeTabsToRight'), click: inFocused((c) => { c.closePopup(); c.closeTabsToRight() }) },
         { type: 'separator' },
@@ -4101,6 +4148,22 @@ ipcMain.handle('settings-get', fromSettings((c) => popupState('settings', c)))
 ipcMain.handle('settings-set', fromSettings((c, key, value) => settingsState(c.profile, changeSetting(c.profile, key, value))))
 ipcMain.handle('background-choose', fromSettings(async (c) => settingsState(c.profile, await chooseBackground(c))))
 ipcMain.handle('background-remove', fromSettings((c) => settingsState(c.profile, setBackground(c.profile, null))))
+// The profile picker. Adding a profile opens its window at Settings'
+// Profiles section, to name it, as New Profile does.
+const fromPicker = (handler) => (event, ...args) => {
+  if (picker && event.sender === picker.webContents) return handler(...args)
+}
+ipcMain.handle('picker-get', fromPicker(() => pickerState()))
+ipcMain.on('picker-open', fromPicker((id) => {
+  const profile = profiles.find((each) => each.id === id)
+  if (profile) switchProfile(profile)
+}))
+ipcMain.handle('picker-add', fromPicker(async () => {
+  const error = await addProfile()
+  if (error) return pickerState(error)
+  createWindow({ profile: profiles.at(-1) }).openPopup('settings', 'profiles')
+}))
+ipcMain.handle('picker-show-at-start', fromPicker((on) => pickerState(changeSetting(profiles[0], 'profilePicker', on))))
 // Profiles: adding, changing and deleting answer with the state.
 ipcMain.handle('profiles-add', fromSettings(async (c) => settingsState(c.profile, await addProfile())))
 ipcMain.handle('profiles-update', fromSettings((c, id, changes) => settingsState(c.profile, updateProfile(id, { name: changes?.name, color: changes?.color }))))
@@ -4307,10 +4370,11 @@ app.on('open-file', (event, file) => {
 // Every minute, tabs out of sight for longer than the Sleep tabs setting
 // go to sleep (sleepIdle in createWindow).
 function sleepIdleTabs() {
-  const minutes = shared().sleepTabsAfter
-  if (!minutes) return
   const now = Date.now()
-  for (const controls of openWindows) controls.sleepIdle(now, minutes)
+  for (const controls of openWindows) {
+    const minutes = controls.profile.settings.sleepTabsAfter
+    if (minutes) controls.sleepIdle(now, minutes)
+  }
 }
 
 app.whenReady().then(async () => {
@@ -4334,22 +4398,24 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(buildMenu())
   sessionFile = path.join(app.getPath('userData'), 'session.json')
   // The windows open when Lit last quit, the one in front opened last.
-  // Windows of a profile since deleted don't.
-  const restored = (shared().restoreSession ? sessionStore.load(sessionFile) : [])
+  // Windows of a profile since deleted don't, nor those of a profile that
+  // no longer reopens them.
+  const restored = sessionStore.load(sessionFile)
     .map((saved) => ({ ...saved, profile: profiles.find(({ id }) => id === (saved.profile ?? profileStore.DEFAULT)) }))
-    .filter(({ profile }) => profile)
+    .filter(({ profile }) => profile?.settings.restoreSession)
   if (restored.length) for (const saved of restored) createWindow(saved)
   // A link that launched Lit opens in a window of its own, if none reopened.
-  else if (!waitingLinks.length) createWindow()
+  else if (!waitingLinks.length) openFirstWindow()
   const links = waitingLinks
   waitingLinks = null
   links.forEach(openExternalLink)
   lastDefaultBrowser = defaultBrowser()
   app.on('did-become-active', checkDefaultBrowser)
   // Like other Mac browsers, Lit keeps running with no windows open;
-  // clicking the Dock icon opens a fresh one. Registered after the first
-  // window so a launch-time activate cannot open a second.
-  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow() })
+  // clicking the Dock icon opens a fresh one, or the profile picker.
+  // Registered after the first window so a launch-time activate cannot open
+  // a second.
+  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) openFirstWindow() })
 })
 
 // The session is saved as the quit begins, before windows start closing.
