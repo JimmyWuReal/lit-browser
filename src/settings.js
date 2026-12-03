@@ -380,8 +380,8 @@ const SECTIONS = [
     settings: [
       {
         key: 'profilePicker',
-        label: 'Choose a profile at start',
-        description: 'When Lit opens with no windows to reopen, or you click its Dock icon with none open, it asks who’s browsing. Only with more than one profile. For every profile.',
+        label: 'Choose a profile for new windows',
+        description: 'A new window asks who’s browsing first: New Window, and Lit opening or its Dock icon clicked with no windows open. Only with more than one profile. For every profile.',
         type: 'toggle',
         default: true,
         // Read before any profile is chosen.
