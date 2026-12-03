@@ -2404,9 +2404,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (win.isDestroyed()) return
     if (!tab.asleep) win.contentView.removeChildView(tab.view)
     // Closing the last tab closes the window, as in Chrome and Safari,
-    // unless Settings says to keep it open with a new tab. Then the window
-    // is what reopens.
-    const closesWindow = nextId === null && profile.settings.closeWindowWithLastTab
+    // unless it is the only window left and Settings says to keep that one
+    // open with a new tab. A closed window is what reopens.
+    const closesWindow = nextId === null && !(profile.settings.keepLastWindow && openWindows.size === 1)
     if (tab.closedByUser && !isPrivate) rememberClosed(profile, closesWindow ? closedWindow([history], 0) : { windowKey: key, index, history })
     // A page gone while full screen never leaves it, so its window does here.
     if (!closesWindow) pageFullScreenDone(tab)
