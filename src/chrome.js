@@ -107,7 +107,8 @@ function arcBookmarks(file, profile) {
   const items = new Map(objects(container.items).map((item) => [item.id, item]))
   // A space's or favorites' profile: { default: true } or { custom: { _0: {
   // directoryBasename } } }.
-  const isMine = (owner) => (profile === 'Default' && owner?.default === true) || owner?.custom?._0?.directoryBasename === profile
+  // (`default` has also been seen as an empty object.)
+  const isMine = (owner) => (profile === 'Default' && (owner?.default === true || (typeof owner?.default === 'object' && owner.default !== null))) || owner?.custom?._0?.directoryBasename === profile
   const seen = new Set()
   const toNode = (id) => {
     const item = items.get(id)
@@ -210,22 +211,37 @@ function keychainKey(service) {
   })
 }
 
+// The key from the first of `services` that gives one. An item that isn't
+// there fails at once, without asking, so trying the next costs nothing.
+async function firstKey(services, read = keychainKey) {
+  let failure = new Error('No key.')
+  for (const service of services) {
+    try {
+      return await read(service)
+    } catch (error) {
+      failure = error
+    }
+  }
+  throw failure
+}
+
 // One browser built on Chromium, as src/import.js uses them: its `root`
-// under Application Support and the Keychain item its key is in. `sidebar`
-// is Arc's sidebar file, where its bookmarks are.
-function browser({ id, name, root, service = `${name} Safe Storage`, sidebar = null }) {
+// under Application Support and the Keychain items its key may be in, by
+// their service. `sidebar` is Arc's sidebar file, where its bookmarks are.
+function browser({ id, name, root, services = [`${name} Safe Storage`], sidebar = null }) {
   const folder = (profile) => path.join(SUPPORT, root, profile)
   return {
     id,
     name,
     keychain: true,
+    services,
     profiles: () => profiles(path.join(SUPPORT, root)),
     bookmarks: (profile) => (sidebar ? arcBookmarks(path.join(SUPPORT, sidebar), profile) : readBookmarks(folder(profile))),
     history: (profile, from) => readHistory(folder(profile), from),
     countHistory: (profile, now) => countHistory(folder(profile), now),
     logins: (profile) => readLogins(folder(profile)),
     unlock: async () => {
-      const key = await keychainKey(service)
+      const key = await firstKey(services)
       return (copy) => decrypt(copy, key)
     },
     used: (profile) => share.changed(path.join(folder(profile), 'History')),
@@ -235,7 +251,8 @@ function browser({ id, name, root, service = `${name} Safe Storage`, sidebar = n
 const BROWSERS = [
   browser({ id: 'chrome', name: 'Chrome', root: 'Google/Chrome' }),
   browser({ id: 'arc', name: 'Arc', root: 'Arc/User Data', sidebar: 'Arc/StorableSidebar.json' }),
-  browser({ id: 'brave', name: 'Brave', root: 'BraveSoftware/Brave-Browser' }),
+  // Sources differ on Brave's item's name, so both are tried.
+  browser({ id: 'brave', name: 'Brave', root: 'BraveSoftware/Brave-Browser', services: ['Brave Safe Storage', 'Brave Browser Safe Storage'] }),
   browser({ id: 'edge', name: 'Microsoft Edge', root: 'Microsoft Edge' }),
   browser({ id: 'opera', name: 'Opera', root: 'com.operasoftware.Opera' }),
   browser({ id: 'vivaldi', name: 'Vivaldi', root: 'Vivaldi' }),
@@ -245,5 +262,5 @@ const BROWSERS = [
 module.exports = {
   BROWSERS, isProfileId, profiles,
   readBookmarks, arcBookmarks, readHistory, countHistory,
-  readLogins, deriveKey, decrypt, keychainKey,
+  readLogins, deriveKey, decrypt, keychainKey, firstKey,
 }

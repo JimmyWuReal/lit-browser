@@ -280,7 +280,7 @@ test('arcBookmarks: a profile’s favorites go on the bar, each of its spaces’
     { id: 'blank', title: '  ', containerIDs: ['unpinned', 'unpinned'], profile: mine },
     // Newer Arc names the containers with objects, in any order.
     { id: 'theirs', title: 'Home', newContainerIDs: [{ unpinned: { _0: { shared: {} } } }, 'x', { pinned: {} }, 'otherPinned'], profile: { default: true } },
-  ], [[{ default: true }, 'otherFavs'], [mine, 'favs']])
+  ], [[{ default: {} }, 'otherFavs'], [mine, 'favs']])
   assert.deepEqual(chrome.arcBookmarks(file, 'Profile 3'), [
     { title: 'Mail', url: 'https://mail.com/' },
     { title: 'Calendar', url: 'https://cal.com/' },
@@ -305,4 +305,25 @@ test('arcBookmarks: none without the file, throws on a broken one', () => {
 test('BROWSERS: each built on Chromium, with its own Keychain item', () => {
   assert.deepEqual(chrome.BROWSERS.map((browser) => browser.id), ['chrome', 'arc', 'brave', 'edge', 'opera', 'vivaldi', 'chromium'])
   for (const browser of chrome.BROWSERS) assert.equal(browser.keychain, true, browser.id)
+  assert.deepEqual(Object.fromEntries(chrome.BROWSERS.map((browser) => [browser.id, browser.services])), {
+    chrome: ['Chrome Safe Storage'],
+    arc: ['Arc Safe Storage'],
+    brave: ['Brave Safe Storage', 'Brave Browser Safe Storage'],
+    edge: ['Microsoft Edge Safe Storage'],
+    opera: ['Opera Safe Storage'],
+    vivaldi: ['Vivaldi Safe Storage'],
+    chromium: ['Chromium Safe Storage'],
+  })
+})
+
+test('firstKey takes the first Keychain item that gives a key', async () => {
+  const tried = []
+  const read = async (service) => {
+    tried.push(service)
+    if (service === 'B') return 'key'
+    throw new Error(`No ${service}.`)
+  }
+  assert.equal(await chrome.firstKey(['A', 'B', 'C'], read), 'key')
+  assert.deepEqual(tried, ['A', 'B'])
+  await assert.rejects(chrome.firstKey(['A', 'C'], read), /No C/)
 })
