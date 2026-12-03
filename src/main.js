@@ -4158,10 +4158,20 @@ ipcMain.on('picker-open', fromPicker((id) => {
   const profile = profiles.find((each) => each.id === id)
   if (profile) switchProfile(profile)
 }))
+// One at a time, so a double-click adds one profile. addProfile puts the
+// new one at `index` before it waits for anything.
+let pickerAdding = false
 ipcMain.handle('picker-add', fromPicker(async () => {
-  const error = await addProfile()
-  if (error) return pickerState(error)
-  createWindow({ profile: profiles.at(-1) }).openPopup('settings', 'profiles')
+  if (pickerAdding) return
+  pickerAdding = true
+  try {
+    const index = profiles.length
+    const error = await addProfile()
+    if (error) return pickerState(error)
+    createWindow({ profile: profiles[index] }).openPopup('settings', 'profiles')
+  } finally {
+    pickerAdding = false
+  }
 }))
 ipcMain.handle('picker-show-at-start', fromPicker((on) => pickerState(changeSetting(profiles[0], 'profilePicker', on))))
 // Profiles: adding, changing and deleting answer with the state.
