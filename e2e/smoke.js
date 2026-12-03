@@ -297,6 +297,35 @@ test('an address typed loads its page, which History then suggests', async (win)
   await lit(win, 'closeSuggestions')
 })
 
+test('a wide segmented setting goes under its note, and a toggle stays beside its own', async (win) => {
+  win.setContentSize(1100, 700)
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  // Each row's note, and its control: whether it starts below the note.
+  const below = (label) => settings.executeJavaScript(`(async () => {
+    [...document.querySelectorAll('.nav button')].find((button) => button.textContent.trim() === 'Tabs').click()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const row = [...document.querySelectorAll('.control-row')].find((each) => each.querySelector('strong')?.textContent === ${JSON.stringify(label)})
+    return row.lastElementChild.getBoundingClientRect().top >= row.firstElementChild.getBoundingClientRect().bottom
+  })()`)
+  assert.equal(await below('Sleep tabs'), true)
+  assert.equal(await below('Vertical tabs'), false)
+  clickMenu('Settings…', win)
+})
+
+test('a suggestion marks each typed word once, where it starts a word', async (win) => {
+  await visit(win, 'Cobra Bread')
+  await lit(win, 'suggest', 'br', { x: 0, y: 0, width: 400 })
+  const list = await pageAt(`file://${path.join(__dirname, '..', 'src', 'suggestions.html')}`)
+  // "br" is in Cobra first, but starts Bread.
+  const title = await waitFor(() => list.executeJavaScript(`(() => {
+    const title = document.querySelector('.title')
+    return title && [...title.childNodes].map((node) => node.nodeName === 'MARK' ? [node.textContent] : node.textContent)
+  })()`), 'the marked suggestion')
+  assert.deepEqual(title, ['Cobra ', ['Br'], 'ead'])
+  await lit(win, 'closeSuggestions')
+})
+
 test('Tab completes a quick search shortcut and keeps the address field focused', async (win) => {
   const contents = win.webContents
   await waitFor(() => inToolbar(win, 'quick?.sites.length'), 'the quick search sites')
