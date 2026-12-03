@@ -26,7 +26,9 @@ const background = require('./background')
 // with `listWords`, the words that find it in Settings' search.
 // Each setting: { key, label, description?, group?, type, default, ...type
 // fields }. Settings next to each other with the same `group` get it as a
-// heading.
+// heading. Settings with no group go first, as one after a heading would
+// look like part of it; for the same reason a section's `list` belongs to
+// its last heading, if it has any.
 // Types the popup can draw:
 //   choice    `options` is [{ value, label }]; a segmented control.
 //   toggle    true or false; a switch.
@@ -44,9 +46,13 @@ const group = (name, settings) => settings.map((setting) => ({ ...setting, group
 
 const SECTIONS = [
   {
-    id: 'browsing',
-    title: 'Browsing',
+    id: 'search',
+    title: 'Search',
     scope: 'profile',
+    // Also lists every quick search site and its shortcuts, after the
+    // settings, so under Quick search.
+    list: 'quickSearchSites',
+    listWords: 'Quick search sites shortcuts',
     settings: [
       {
         key: 'searchEngine',
@@ -56,6 +62,37 @@ const SECTIONS = [
         options: Object.entries(SEARCH_ENGINES).map(([value, { name }]) => ({ value, label: name })),
         default: 'google',
       },
+      {
+        key: 'addressSuggestions',
+        label: 'Suggest pages as you type',
+        description: 'In the address bar, show bookmarks and visited pages whose title or address matches.',
+        type: 'toggle',
+        default: true,
+      },
+      ...group('Quick search', [
+        {
+          key: 'quickSearch',
+          label: 'Search sites with shortcuts',
+          description: 'Type a shortcut with your search, such as !yt lofi, to search YouTube instead of your search engine. A shortcut alone opens the site.',
+          type: 'toggle',
+          default: true,
+        },
+        {
+          key: 'quickSearchPrefix',
+          label: 'Shortcut prefix',
+          description: 'The character that starts a shortcut.',
+          type: 'choice',
+          options: quickSearch.PREFIXES.map((value) => ({ value, label: value })),
+          default: '!',
+        },
+      ]),
+    ],
+  },
+  {
+    id: 'newTab',
+    title: 'New Tab Page',
+    scope: 'profile',
+    settings: [
       {
         key: 'newTabPage',
         label: 'New tabs open',
@@ -78,49 +115,53 @@ const SECTIONS = [
         type: 'toggle',
         default: true,
       },
-      {
-        key: 'defaultZoom',
-        label: 'Page zoom',
-        description: 'For sites you have not zoomed yourself.',
-        type: 'choice',
-        options: [0.8, 0.9, 1, 1.1, 1.25, 1.5].map((value) => ({ value, label: zoom.percent(value) })),
-        default: 1,
-      },
-      {
-        key: 'addressSuggestions',
-        label: 'Suggest pages as you type',
-        description: 'In the address bar, show bookmarks and visited pages whose title or address matches.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'navigationButtons',
-        label: 'Show back, forward and reload',
-        description: 'Buttons before the address bar. Their shortcuts work either way.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'bookmarkBar',
-        label: 'Show bookmark bar',
-        description: 'A row of your bookmarks below the address bar. Hidden while there are none.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'framePages',
-        label: 'Frame pages',
-        description: 'Pages sit inside the window with rounded corners. Otherwise they reach its edges.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'fullAddress',
-        label: 'Show full addresses',
-        description: 'Otherwise https:// only shows while you edit the address.',
-        type: 'toggle',
-        default: false,
-      },
+    ],
+  },
+  {
+    id: 'appearance',
+    title: 'Appearance',
+    scope: 'profile',
+    settings: [
+      ...group('Toolbar', [
+        {
+          key: 'navigationButtons',
+          label: 'Show back, forward and reload',
+          description: 'Buttons before the address bar. Their shortcuts work either way.',
+          type: 'toggle',
+          default: true,
+        },
+        {
+          key: 'fullAddress',
+          label: 'Show full addresses',
+          description: 'Otherwise https:// only shows while you edit the address.',
+          type: 'toggle',
+          default: false,
+        },
+        {
+          key: 'bookmarkBar',
+          label: 'Show bookmark bar',
+          description: 'A row of your bookmarks below the address bar. Hidden while there are none.',
+          type: 'toggle',
+          default: true,
+        },
+      ]),
+      ...group('Pages', [
+        {
+          key: 'framePages',
+          label: 'Frame pages',
+          description: 'Pages sit inside the window with rounded corners. Otherwise they reach its edges.',
+          type: 'toggle',
+          default: true,
+        },
+        {
+          key: 'defaultZoom',
+          label: 'Page zoom',
+          description: 'For sites you have not zoomed yourself.',
+          type: 'choice',
+          options: [0.8, 0.9, 1, 1.1, 1.25, 1.5].map((value) => ({ value, label: zoom.percent(value) })),
+          default: 1,
+        },
+      ]),
     ],
   },
   {
@@ -128,95 +169,103 @@ const SECTIONS = [
     title: 'Tabs',
     scope: 'profile',
     settings: [
-      {
-        key: 'newTabPosition',
-        label: 'New tab position',
-        description: 'For ⌘T. The + button always adds the tab at the end.',
-        type: 'choice',
-        options: [{ value: 'end', label: 'At the end' }, { value: 'next', label: 'Next to current' }],
-        default: 'end',
-      },
-      {
-        key: 'switchToNewTabs',
-        label: 'Switch to ⌘-clicked links',
-        description: 'Otherwise they open in the background.',
-        type: 'toggle',
-        default: false,
-      },
-      {
-        key: 'tabAudio',
-        label: 'Show sound on tabs',
-        description: 'A speaker on tabs that are playing sound or muted; click it to mute or unmute the tab.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'autoPictureInPicture',
-        label: 'Picture in picture when you leave a tab',
-        description: 'A video playing with sound keeps playing in a small window over the others when you switch to another tab, and goes back into its page when you come back.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'verticalTabs',
-        label: 'Vertical tabs',
-        description: 'Tabs in a sidebar down the left of the window, with their full titles, instead of across the top.',
-        type: 'toggle',
-        default: false,
-      },
-      {
-        key: 'tabSidebar',
-        label: 'Show tab sidebar',
-        description: 'With vertical tabs. Hide it to give pages the whole width; the tab shortcuts still work.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'sidebarWidth',
-        label: 'Tab sidebar width',
-        description: 'Drag the sidebar’s right edge to change it. At its narrowest it shows only the tabs’ icons, as it does in a narrow window.',
-        type: 'size',
-        min: SIDEBAR.rail,
-        max: SIDEBAR.most,
-        minLabel: 'Icons only',
-        default: SIDEBAR.standard,
-      },
-      {
-        key: 'sleepTabsAfter',
-        label: 'Sleep tabs',
-        description: 'Tabs you haven’t looked at for this long close their page to save memory, keeping their title, icon and back and forward history, and load again when you click them. Never a tab playing sound or a video in picture in picture, using your camera, microphone or screen, or on a site allowed to show notifications.',
-        type: 'choice',
-        options: [
-          { value: 0, label: 'Never' },
-          { value: 15, label: '15 min' },
-          { value: 30, label: '30 min' },
-          { value: 60, label: '1 hour' },
-          { value: 120, label: '2 hours' },
-        ],
-        default: 30,
-      },
-      {
-        key: 'keepLastWindow',
-        label: 'Keep the last window open',
-        description: 'Closing the last tab of your only window leaves a new tab instead of closing the window. Other windows still close with their last tab.',
-        type: 'toggle',
-        default: false,
-      },
-      {
-        key: 'restoreSession',
-        label: 'Reopen windows from last time',
-        description: 'Lit opens with this profile’s windows and tabs that were open when it quit.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'closedTabsLimit',
-        label: 'Closed tabs to remember',
-        description: 'For Reopen Closed Tab; a closed window counts each of its tabs. Kept in memory only, and forgotten when Lit quits.',
-        type: 'choice',
-        options: [10, 25, 50, 100].map((value) => ({ value, label: String(value) })),
-        default: 50,
-      },
+      ...group('Opening tabs', [
+        {
+          key: 'newTabPosition',
+          label: 'New tab position',
+          description: 'For ⌘T. The + button always adds the tab at the end.',
+          type: 'choice',
+          options: [{ value: 'end', label: 'At the end' }, { value: 'next', label: 'Next to current' }],
+          default: 'end',
+        },
+        {
+          key: 'switchToNewTabs',
+          label: 'Switch to ⌘-clicked links',
+          description: 'Otherwise they open in the background.',
+          type: 'toggle',
+          default: false,
+        },
+      ]),
+      ...group('Layout', [
+        {
+          key: 'verticalTabs',
+          label: 'Vertical tabs',
+          description: 'Tabs in a sidebar down the left of the window, with their full titles, instead of across the top.',
+          type: 'toggle',
+          default: false,
+        },
+        {
+          key: 'tabSidebar',
+          label: 'Show tab sidebar',
+          description: 'With vertical tabs. Hide it to give pages the whole width; the tab shortcuts still work.',
+          type: 'toggle',
+          default: true,
+        },
+        {
+          key: 'sidebarWidth',
+          label: 'Tab sidebar width',
+          description: 'Drag the sidebar’s right edge to change it. At its narrowest it shows only the tabs’ icons, as it does in a narrow window.',
+          type: 'size',
+          min: SIDEBAR.rail,
+          max: SIDEBAR.most,
+          minLabel: 'Icons only',
+          default: SIDEBAR.standard,
+        },
+        {
+          key: 'tabAudio',
+          label: 'Show sound on tabs',
+          description: 'A speaker on tabs that are playing sound or muted; click it to mute or unmute the tab.',
+          type: 'toggle',
+          default: true,
+        },
+      ]),
+      ...group('Background tabs', [
+        {
+          key: 'autoPictureInPicture',
+          label: 'Picture in picture when you leave a tab',
+          description: 'A video playing with sound keeps playing in a small window over the others when you switch to another tab, and goes back into its page when you come back.',
+          type: 'toggle',
+          default: true,
+        },
+        {
+          key: 'sleepTabsAfter',
+          label: 'Sleep tabs',
+          description: 'Tabs you haven’t looked at for this long close their page to save memory, keeping their title, icon and back and forward history, and load again when you click them. Never a tab playing sound or a video in picture in picture, using your camera, microphone or screen, or on a site allowed to show notifications.',
+          type: 'choice',
+          options: [
+            { value: 0, label: 'Never' },
+            { value: 15, label: '15 min' },
+            { value: 30, label: '30 min' },
+            { value: 60, label: '1 hour' },
+            { value: 120, label: '2 hours' },
+          ],
+          default: 30,
+        },
+      ]),
+      ...group('Closing and reopening', [
+        {
+          key: 'keepLastWindow',
+          label: 'Keep the last window open',
+          description: 'Closing the last tab of your only window leaves a new tab instead of closing the window. Other windows still close with their last tab.',
+          type: 'toggle',
+          default: false,
+        },
+        {
+          key: 'closedTabsLimit',
+          label: 'Closed tabs to remember',
+          description: 'For Reopen Closed Tab; a closed window counts each of its tabs. Kept in memory only, and forgotten when Lit quits.',
+          type: 'choice',
+          options: [10, 25, 50, 100].map((value) => ({ value, label: String(value) })),
+          default: 50,
+        },
+        {
+          key: 'restoreSession',
+          label: 'Reopen windows from last time',
+          description: 'Lit opens with this profile’s windows and tabs that were open when it quit.',
+          type: 'toggle',
+          default: true,
+        },
+      ]),
     ],
   },
   {
@@ -260,41 +309,56 @@ const SECTIONS = [
   },
   {
     id: 'privacy',
-    title: 'Privacy',
+    title: 'Privacy & Security',
     scope: 'profile',
     // Also lists the sites given or refused a permission (see
-    // src/permissions.js), after the settings.
+    // src/permissions.js), after the settings, so under Sites.
     list: 'sitePermissions',
     listWords: 'Site permissions camera microphone location notifications clipboard ads trackers allow block',
     settings: [
-      {
-        key: 'saveHistory',
-        label: 'Save history',
-        description: 'Pages you visit, and closed tabs to reopen. When off, neither is kept, and reopened windows keep only each tab’s page, not its back and forward history or what was typed into it.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'blockAds',
-        label: 'Block ads and trackers',
-        description: 'Stops requests to ad and tracking servers and hides the space ads leave, using Ghostery’s lists, which download the first time and refresh weekly. Reload open pages to show or hide their ads. The shield in the toolbar stops it on a site, for good or until you leave it.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'screenSharing',
-        label: 'Let sites ask to share your screen',
-        description: 'You choose the tab, window or screen each time. When off, sites are refused.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'doNotTrack',
-        label: 'Ask sites not to track me',
-        description: 'Sends Do Not Track and Global Privacy Control with every request.',
-        type: 'toggle',
-        default: false,
-      },
+      ...group('History', [
+        {
+          key: 'saveHistory',
+          label: 'Save history',
+          description: 'Pages you visit, and closed tabs to reopen. When off, neither is kept, and reopened windows keep only each tab’s page, not its back and forward history or what was typed into it.',
+          type: 'toggle',
+          default: true,
+        },
+      ]),
+      ...group('Tracking', [
+        {
+          key: 'blockAds',
+          label: 'Block ads and trackers',
+          description: 'Stops requests to ad and tracking servers and hides the space ads leave, using Ghostery’s lists, which download the first time and refresh weekly. Reload open pages to show or hide their ads. The shield in the toolbar stops it on a site, for good or until you leave it.',
+          type: 'toggle',
+          default: true,
+        },
+        {
+          key: 'doNotTrack',
+          label: 'Ask sites not to track me',
+          description: 'Sends Do Not Track and Global Privacy Control with every request.',
+          type: 'toggle',
+          default: false,
+        },
+      ]),
+      ...group('Sites', [
+        {
+          key: 'screenSharing',
+          label: 'Let sites ask to share your screen',
+          description: 'You choose the tab, window or screen each time. When off, sites are refused.',
+          type: 'toggle',
+          default: true,
+        },
+        {
+          key: 'securityKeys',
+          label: 'Let sites ask for a security key',
+          description: 'For USB security keys. Nothing shows while a site waits, so touch the key when the site says to. Passkeys don’t work in Lit yet; when this is off, sites offer another way to sign in. Takes effect the next time Lit opens. For every profile.',
+          type: 'toggle',
+          default: false,
+          // Set as Lit starts, for all of its pages at once.
+          shared: true,
+        },
+      ]),
     ],
   },
   {
@@ -332,47 +396,6 @@ const SECTIONS = [
         type: 'choice',
         options: [{ value: 'tab', label: 'New tab' }, { value: 'window', label: 'New window' }],
         default: 'tab',
-      },
-    ],
-  },
-  {
-    id: 'quickSearch',
-    title: 'Quick Search',
-    scope: 'profile',
-    // Also lists every site and its shortcuts, after the settings.
-    list: 'quickSearchSites',
-    listWords: 'Search sites shortcuts',
-    settings: [
-      {
-        key: 'quickSearch',
-        label: 'Search sites with shortcuts',
-        description: 'Type a shortcut with your search, such as !yt lofi, to search YouTube instead of your search engine. A shortcut alone opens the site.',
-        type: 'toggle',
-        default: true,
-      },
-      {
-        key: 'quickSearchPrefix',
-        label: 'Shortcut prefix',
-        description: 'The character that starts a shortcut.',
-        type: 'choice',
-        options: quickSearch.PREFIXES.map((value) => ({ value, label: value })),
-        default: '!',
-      },
-    ],
-  },
-  {
-    id: 'securityKeys',
-    title: 'Security Keys',
-    scope: 'profile',
-    settings: [
-      {
-        key: 'securityKeys',
-        label: 'Let sites ask for a security key',
-        description: 'For USB security keys. Nothing shows while a site waits, so touch the key when the site says to. Passkeys don’t work in Lit yet; when this is off, sites offer another way to sign in. Takes effect the next time Lit opens. For every profile.',
-        type: 'toggle',
-        default: false,
-        // Set as Lit starts, for all of its pages at once.
-        shared: true,
       },
     ],
   },

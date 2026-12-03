@@ -132,17 +132,35 @@
     // How the address bar shows an address: without its scheme and www.
     const bare = (url) => url.replace(/^https?:\/\/(www\.)?/, '')
 
-    // `text` with each of the words typed in it marked.
+    // A place in a text where a word of it starts, as history.js counts them
+    // for ranking: the start, or after a space, dot or slash.
+    const startsWord = (text, at) => at === 0 || /[\s./]/u.test(text[at - 1])
+
+    // `text` with each of the words typed in it (longest first) marked once:
+    // where it starts a word if it does anywhere, else where it first
+    // appears. Marking everywhere a short word matched ("e") lit up letters
+    // all over the row.
     function marked(text, words) {
-      if (!words.length) return [text]
-      const pattern = new RegExp(`(${words.map((word) => RegExp.escape(word)).join('|')})`, 'giu')
-      // Splitting on a group puts what matched at the odd places.
-      return text.split(pattern).map((part, i) => {
-        if (i % 2 === 0) return part
+      const spans = []
+      for (const word of words) {
+        const free = [...text.matchAll(new RegExp(RegExp.escape(word), 'giu'))]
+          .map((match) => [match.index, match.index + match[0].length])
+          .filter(([start, end]) => spans.every(([from, to]) => end <= from || start >= to))
+        const span = free.find(([start]) => startsWord(text, start)) ?? free[0]
+        if (span) spans.push(span)
+      }
+      spans.sort((a, b) => a[0] - b[0])
+      const parts = []
+      let at = 0
+      for (const [start, end] of spans) {
+        if (start > at) parts.push(text.slice(at, start))
         const mark = document.createElement('mark')
-        mark.textContent = part
-        return mark
-      })
+        mark.textContent = text.slice(start, end)
+        parts.push(mark)
+        at = end
+      }
+      if (at < text.length) parts.push(text.slice(at))
+      return parts
     }
 
     // Which list main last showed; a click names it.
