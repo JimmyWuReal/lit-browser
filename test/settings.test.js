@@ -127,8 +127,9 @@ test('save and load round-trip, and a bad file loads defaults', () => {
 })
 
 test('a profile has its own search engine, and every profile the same shortcuts', () => {
-  assert.ok(['searchEngine', 'newTabPage', 'downloadLocation', 'saveHistory', 'blockAds'].every(isProfile))
-  assert.ok(['shortcuts.newTab', 'quickSearch', 'restoreSession', 'nope'].every((key) => !isProfile(key)))
+  assert.ok(['searchEngine', 'newTabPage', 'downloadLocation', 'saveHistory', 'blockAds', 'verticalTabs', 'restoreSession', 'quickSearch', 'externalLinks'].every(isProfile))
+  // Shortcuts, and the settings Lit reads before any profile is open.
+  assert.ok(['shortcuts.newTab', 'securityKeys', 'profilePicker', 'nope'].every((key) => !isProfile(key)))
   const own = { ...defaults, searchEngine: 'bing', 'shortcuts.reload': 'F5' }
   const shared = { ...defaults, searchEngine: 'duckduckgo', 'shortcuts.reload': 'F6' }
   const values = combine(own, shared)
@@ -139,4 +140,40 @@ test('a profile has its own search engine, and every profile the same shortcuts'
   assert.equal(ownOf(values).searchEngine, 'bing')
   assert.ok(Object.keys(ownOf(values)).every(isProfile))
   assert.deepEqual(combine(clean(ownOf(values)), shared), values)
+})
+
+test('only keyboard shortcuts and importing are in General sections', () => {
+  const general = SECTIONS.filter((section) => section.scope !== 'profile').map((section) => section.id)
+  assert.deepEqual(general, ['shortcuts', 'import'])
+  // Profile sections come first, so the popup draws two groups.
+  assert.ok(SECTIONS.slice(0, -general.length).every((section) => section.scope === 'profile'))
+  // A shared setting in a Profile section says so.
+  for (const setting of SETTINGS.filter((each) => each.shared)) assert.match(setting.description, /For every profile\.$/, setting.key)
+})
+
+test('a profile without the settings once shared takes the first profile’s, and keeps them', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-settings-'))
+  const file = path.join(dir, 'settings.json')
+  const first = { ...defaults, verticalTabs: true, sleepTabsAfter: 60, searchEngine: 'bing', 'shortcuts.reload': 'F5' }
+  // Saved before: only its own, a search engine.
+  save(file, { searchEngine: 'duckduckgo' })
+  const values = load(file, first)
+  assert.equal(values.verticalTabs, true)
+  assert.equal(values.sleepTabsAfter, 60)
+  // Its own stays; settings that were always its own don't come along.
+  assert.equal(values.searchEngine, 'duckduckgo')
+  assert.equal(values.downloadLocation, defaults.downloadLocation)
+  // Saved, so a later change to the first profile no longer reaches it.
+  const savedNow = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.equal(savedNow.verticalTabs, true)
+  assert.ok(Object.keys(savedNow).every(isProfile))
+  assert.equal(load(file, { ...first, verticalTabs: false }).verticalTabs, true)
+  // One it already has stays.
+  save(file, { ...savedNow, tabAudio: false })
+  assert.equal(load(file, { ...first, tabAudio: true }).tabAudio, false)
+  // Without `first` (the first profile itself), nothing is taken or saved.
+  const own = path.join(dir, 'own.json')
+  assert.deepEqual(load(own), defaults)
+  assert.equal(fs.existsSync(own), false)
+  fs.rmSync(dir, { recursive: true })
 })

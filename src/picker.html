@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'">
+  <title>Lit</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+      --sub: #8c8c8c;
+      --line: rgba(255, 255, 255, .18);
+      --line-hover: rgba(255, 255, 255, .34);
+      --settle: cubic-bezier(.22, 1, .36, 1);
+    }
+    * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .36) transparent; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: flex;
+      flex-direction: column;
+      background: #090909;
+      color: #ededed;
+      user-select: none;
+    }
+    button, input { font: inherit; color: inherit; }
+    button:focus-visible { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 3px; }
+
+    /* The title bar's strip, under the traffic lights, moves the window. */
+    .drag { flex: none; height: 40px; -webkit-app-region: drag; }
+
+    main {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 12px 24px 24px;
+    }
+    .logo { width: 56px; height: 56px; flex: none; }
+    h1 { margin: 18px 0 0; font-size: 22px; font-weight: 500; letter-spacing: -.02em; text-align: center; }
+    .lead { max-width: 420px; margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--sub); text-align: center; }
+
+    /* Every profile, then Add, as cards of one size. */
+    .profiles {
+      width: 100%;
+      max-width: 704px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, 160px);
+      justify-content: center;
+      gap: 16px;
+      margin: 36px 0 0;
+    }
+    /* A card pressed like the kit's outline button. */
+    .card {
+      width: 100%;
+      height: 172px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      padding: 16px 12px;
+      border: 0;
+      border-radius: 14px;
+      background: #111;
+      box-shadow: inset 0 0 0 1px transparent;
+      cursor: pointer;
+      transition: box-shadow 200ms ease, transform 140ms var(--settle);
+    }
+    .card:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .card:active { transform: scale(.97); transition-duration: 55ms; }
+    .avatar {
+      display: grid;
+      place-items: center;
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      color: #0a0a0a;
+      font-size: 28px;
+      font-weight: 500;
+    }
+    .name {
+      max-width: 100%;
+      overflow: hidden;
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: -.01em;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    /* Add: a hairline card around a hairline circle. */
+    .card.add { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+    .card.add:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .card.add .avatar { color: #ededed; box-shadow: inset 0 0 0 1px var(--line); }
+    .error { min-height: 18px; margin: 16px 0 0; font-size: 12.5px; color: #ff6b6b; text-align: center; }
+
+    footer { flex: none; display: flex; justify-content: flex-end; padding: 0 24px 20px; }
+
+    /* The kit's checkbox. */
+    .checkbox-row { display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 12.5px; color: #d6d6d6; }
+    .checkbox-row input { position: absolute; opacity: 0; pointer-events: none; }
+    .checkbox-box {
+      width: 18px;
+      height: 18px;
+      flex: 0 0 auto;
+      display: grid;
+      place-items: center;
+      border-radius: 6px;
+      background: transparent;
+      box-shadow: inset 0 0 0 1px var(--line);
+      transition: background-color 200ms ease, box-shadow 200ms ease;
+    }
+    .checkbox-row:hover .checkbox-box { box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .checkbox-row input:checked + .checkbox-box { background: #fff; box-shadow: inset 0 0 0 1px #fff; }
+    .check-mark {
+      width: 12px;
+      height: 12px;
+      fill: none;
+      stroke: #0b0b0b;
+      stroke-width: 3;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-dasharray: 1;
+      stroke-dashoffset: 1;
+      transition: stroke-dashoffset 240ms cubic-bezier(.65, 0, .35, 1);
+    }
+    .checkbox-row input:checked + .checkbox-box .check-mark { stroke-dashoffset: 0; transition-delay: 70ms; }
+    .checkbox-row input:focus-visible + .checkbox-box { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 3px; }
+    /* The box mounts at its value, without drawing the tick. */
+    .is-mounting * { transition: none !important; }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: .01ms !important;
+        animation-duration: .01ms !important;
+        animation-delay: 0ms !important;
+        animation-iteration-count: 1 !important;
+      }
+    }
+  </style>
+</head>
+<body class="is-mounting">
+  <div class="drag"></div>
+  <main>
+    <!-- Lit's icon, as in build/icon.svg. -->
+    <svg class="logo" viewBox="0 0 100 100" aria-hidden="true">
+      <defs>
+        <path id="flame" d="M50 20 C52 34 68 44 68 60 C68 70 60 78 50 78 C40 78 32 70 32 60 C32 44 48 34 50 20 Z"/>
+        <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2a2c"/><stop offset="1" stop-color="#0c0c0d"/></linearGradient>
+        <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".5" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity=".1"/></linearGradient>
+        <radialGradient id="cast" cx="50%" cy="68%" r="58%"><stop offset="0" stop-color="#ff7a2a" stop-opacity=".3"/><stop offset="1" stop-color="#ff7a2a" stop-opacity="0"/></radialGradient>
+        <linearGradient id="fire" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff3a1a"/><stop offset=".38" stop-color="#ff8a2a"/><stop offset=".72" stop-color="#ffd27a"/><stop offset="1" stop-color="#fff"/></linearGradient>
+        <radialGradient id="heart" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+        <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="7"/></filter>
+      </defs>
+      <rect x="10" y="10" width="80" height="80" rx="18" fill="url(#tile)"/>
+      <rect x="10.25" y="10.25" width="79.5" height="79.5" rx="17.75" fill="none" stroke="url(#rim)" stroke-width=".5"/>
+      <rect x="10" y="10" width="80" height="80" rx="18" fill="url(#cast)"/>
+      <g transform="translate(50 50) scale(.62) translate(-50 -50)">
+        <use href="#flame" fill="#ff5a1f" opacity=".85" filter="url(#glow)"/>
+        <use href="#flame" fill="url(#fire)"/>
+        <ellipse cx="50" cy="66" rx="12" ry="11" fill="url(#heart)"/>
+      </g>
+    </svg>
+    <h1>Who’s using Lit?</h1>
+    <p class="lead">Each profile has its own sign-ins, history, bookmarks and settings, so work and home, or two people, stay apart.</p>
+    <div class="profiles" id="profiles" role="list"></div>
+    <p class="error" id="error" role="alert"></p>
+  </main>
+  <footer>
+    <label class="checkbox-row">
+      <input type="checkbox" id="at-start">
+      <span class="checkbox-box"><svg class="check-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7" pathLength="1"/></svg></span>
+      <span>Show at start</span>
+    </label>
+  </footer>
+  <script>
+    // The profile picker: main shows it in place of a window when none is
+    // open, at launch or on a click of the Dock icon, while there is more
+    // than one profile. Picking a profile opens its window, and that closes
+    // the picker. State is { profiles: [{ id, name, color }], lastId,
+    // showAtStart, error? } (see pickerState in main), `color` a CSS color.
+    const { picker } = window.lit
+    const list = document.getElementById('profiles')
+    const error = document.getElementById('error')
+    const atStart = document.getElementById('at-start')
+
+    const el = (tag, className, text) => {
+      const element = document.createElement(tag)
+      if (className) element.className = className
+      if (text !== undefined) element.textContent = text
+      return element
+    }
+
+    function card(className, label, avatar, onClick) {
+      const item = el('div')
+      item.setAttribute('role', 'listitem')
+      const button = el('button', `card ${className}`)
+      button.type = 'button'
+      button.append(avatar, el('span', 'name', label))
+      button.addEventListener('click', onClick)
+      item.append(button)
+      return item
+    }
+
+    function draw(state) {
+      error.textContent = state.error || ''
+      atStart.checked = state.showAtStart
+      const items = state.profiles.map((profile) => {
+        const avatar = el('span', 'avatar', [...profile.name][0].toUpperCase())
+        avatar.style.background = profile.color
+        avatar.setAttribute('aria-hidden', 'true')
+        const item = card('', profile.name, avatar, () => picker.open(profile.id))
+        item.firstChild.dataset.id = profile.id
+        item.firstChild.setAttribute('aria-label', `Open ${profile.name}`)
+        return item
+      })
+      const plus = el('span', 'avatar')
+      plus.setAttribute('aria-hidden', 'true')
+      plus.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>'
+      const add = card('add', 'Add profile', plus, () => picker.add().then((next) => next && draw(next)))
+      list.replaceChildren(...items, add)
+    }
+
+    atStart.addEventListener('change', () => picker.showAtStart(atStart.checked).then(draw))
+
+    picker.get().then((state) => {
+      draw(state)
+      // Enter opens the profile used last.
+      list.querySelector(`[data-id="${CSS.escape(state.lastId)}"]`)?.focus()
+      requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('is-mounting')))
+    })
+  </script>
+</body>
+</html>
