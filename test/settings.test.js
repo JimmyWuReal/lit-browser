@@ -16,7 +16,15 @@ test('each heading in a section covers one run of its settings', () => {
   for (const { id, settings } of SECTIONS) {
     const headings = settings.map(({ group }) => group).filter((group, i, all) => group !== all[i - 1])
     assert.equal(new Set(headings).size, headings.length, id)
+    // Ungrouped settings come first, or they would show under a heading.
+    assert.ok(!settings.some(({ group }, i) => !group && settings[i - 1]?.group), id)
   }
+})
+
+test('every section has an icon in the popup', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../src/settings.html'), 'utf8')
+  const icons = html.slice(html.indexOf('const SECTION_ICONS = {'), html.indexOf('function sectionIcon'))
+  for (const { id } of SECTIONS) assert.match(icons, new RegExp(`\\n\\s+${id}: '<`), id)
 })
 
 test('each list has words to find it by', () => {
