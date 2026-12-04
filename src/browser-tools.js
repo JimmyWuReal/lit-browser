@@ -380,7 +380,11 @@ function createBrowserTools(agent) {
       const tabs = agent.tabs().filter((tab) => tab.id !== close)
       if (!tabs.length) return reply('You have no tabs. Use open to start one.')
       const now = agent.current()
-      return reply(tabs.map((tab) => `- ${tab.id}: ${tab.title || 'Untitled'} — ${tab.url || 'about:blank'}${tab === now ? ' (current)' : ''}`).join('\n'))
+      // A tab off the web says nothing of where it is.
+      const line = (tab) => (WEB_PAGE.test((!tab.page.isDestroyed() && tab.page.getURL()) || tab.url || 'about:blank')
+        ? `${tab.title || 'Untitled'} — ${tab.url || 'about:blank'}`
+        : 'A page that isn’t on the web, which agents can’t use')
+      return reply(tabs.map((tab) => `- ${tab.id}: ${line(tab)}${tab === now ? ' (current)' : ''}`).join('\n'))
     },
     async open({ url }) {
       const tab = agent.open(address(url))

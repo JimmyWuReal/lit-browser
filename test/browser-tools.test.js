@@ -297,6 +297,9 @@ test('a tab gone off the web is no longer the agent’s to read or use', async (
     assert.match(result.content[0].text, /isn’t on the web/)
   }
   assert.deepEqual(agent.list[0].page.sent('Input.dispatchMouseEvent'), [])
+  // Its tab is listed without its title or address.
+  agent.list[0].url = agent.list[0].page.url
+  assert.equal(text(await tools.call('tabs')), '- 1: A page that isn’t on the web, which agents can’t use (current)')
   // It can still leave it.
   text(await tools.call('navigate', { url: 'https://example.com/' }))
 })

@@ -38,6 +38,9 @@ test('initialize answers the version asked for, if Lit speaks it, else its newes
   assert.deepEqual(result.serverInfo, { name: 'lit', version: '1' })
   assert.equal(result.instructions, 'Use it.')
   assert.deepEqual(clients, [{ name: 'claude-code', version: '2' }])
+  // Once only: who it is can't change mid-session.
+  assert.equal((await ask({ ...initialize(), id: 2, params: { clientInfo: { name: 'other' } } })).error.code, -32600)
+  assert.equal(clients.length, 1)
   assert.equal((await session().ask(initialize('1999-01-01'))).result.protocolVersion, VERSIONS[0])
 })
 

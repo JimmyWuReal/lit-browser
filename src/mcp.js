@@ -51,6 +51,8 @@ function createSession({ send, serverInfo, instructions, tools, call, initialize
 
   async function handle(method, params) {
     if (method === 'initialize') {
+      // Once: who the client is can't change in the middle of its session.
+      if (ready) throw new RpcError(-32600, 'Already initialized.')
       const client = params.clientInfo && typeof params.clientInfo === 'object' ? params.clientInfo : {}
       ready = true
       initialized(client)

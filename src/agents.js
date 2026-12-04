@@ -87,7 +87,8 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
   }
 
   // Lets the agent in, as the profile it was let in as before, or as the
-  // person answers; throws a refusal for the agent to read.
+  // person answers; throws a refusal for the agent to read. `agent.key` is
+  // the name it was let in by, which Stop forgets.
   async function admit(agent) {
     if (agent.profile && !agent.profile.deleted) return
     if (agent.profile) throw new Error('The Lit profile you were using was deleted.')
@@ -95,6 +96,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     const saved = key && profiles().find((profile) => profile.id === allowedNow()[key] && !profile.deleted)
     if (saved) {
       agent.profile = saved
+      agent.key = key
       return
     }
     const answer = asking.then(() => (agent.ended ? null : ask(agent.name)))
@@ -103,13 +105,14 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     if (agent.ended) throw new Error('Lit stopped you.')
     if (!profile || profile.deleted) throw new Error(`The person using Lit didn’t let ${agent.name} control it.`)
     agent.profile = profile
+    agent.key = key
     if (key) setAllowed({ ...allowedNow(), [key]: profile.id })
   }
 
   // An agent, connected on `socket`: what browser-tools needs of it (see
   // there), kept to its own window and the tabs it opened there.
   function connect(socket) {
-    const agent = { id: ++count, name: nameOf(null), client: {}, profile: null, window: null, last: null, ended: false, refused: null, socket }
+    const agent = { id: ++count, name: nameOf(null), client: {}, profile: null, window: null, last: null, ended: false, refused: null, key: '', socket }
     const windowOpen = () => Boolean(agent.window) && isOpen(agent.window)
     agent.tabs = () => (windowOpen() ? agent.window.agentTabs(agent) : [])
     // The tab on show in its window, if it is the agent's; else the one it
@@ -197,8 +200,8 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     live.delete(agent)
     agent.release()
     if (agent.window && isOpen(agent.window)) agent.window.releaseAgent(agent)
-    const key = agent.client.name
-    if (forget && typeof key === 'string' && Object.hasOwn(allowedNow(), key)) {
+    const { key } = agent
+    if (forget && key && Object.hasOwn(allowedNow(), key)) {
       const { [key]: _gone, ...rest } = allowedNow()
       setAllowed(rest)
     }
