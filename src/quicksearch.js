@@ -183,9 +183,15 @@ function entryOf(values) {
   if (wrong) return { error: `“${wrong}” can’t be a shortcut. Use up to ${MAX_ALIAS} letters, numbers, dots, dashes or underscores.` }
   const search = text(values.search)
   if (!search.includes('%s')) return { error: 'Put %s in the address where the search goes, as in https://example.com/search?q=%s.' }
-  let url
-  try { url = new URL(search.replaceAll('%s', 'x')) } catch {}
+  // The site stays the same whatever is searched: %s goes after it, never
+  // in it (`https://%s/` would be no site at all with nothing searched).
+  let url, bare
+  try {
+    url = new URL(search.replaceAll('%s', 'x'))
+    bare = new URL(search.replaceAll('%s', ''))
+  } catch {}
   if (!url || !/^https?:$/.test(url.protocol) || search.length > 2048) return { error: 'Use a web address that starts with https://.' }
+  if (url.origin !== bare?.origin) return { error: 'Put %s after the site’s address, as in https://example.com/search?q=%s.' }
   return { entry: { name, aliases, search } }
 }
 

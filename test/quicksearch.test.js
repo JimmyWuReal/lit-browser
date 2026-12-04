@@ -149,6 +149,12 @@ test('what Settings sends is checked', () => {
   assert.match(error({ ...MDN, search: 'https://developer.mozilla.org/' }), /Put %s/)
   assert.match(error({ ...MDN, search: 'javascript:alert(%s)' }), /https:\/\//)
   assert.match(error({ ...MDN, search: 'not a url %s' }), /https:\/\//)
+  // %s in the site itself would leave no site to open.
+  for (const search of ['https://%s/?q=1', 'https://%s.example.com/?q=%s']) {
+    assert.match(error({ ...MDN, search }), /after the site’s address/, search)
+  }
+  assert.match(error({ ...MDN, search: 'https://example.com:%s/' }), /https:\/\//)
+  assert.deepEqual(clean({ sites: [{ id: 'a', name: 'A', aliases: ['a'], search: 'https://%s/?q=1' }] }), EMPTY)
   assert.equal(error(MDN, 'gone'), 'That site was removed.')
   assert.equal(error(null), 'Give the site a name.')
   // A site keeps its own shortcuts when changed.
