@@ -53,9 +53,13 @@ const { print } = require('./app-menu')
 // The preload of Lit's own pages: the toolbar, its popups and the picker.
 const PRELOAD = path.join(__dirname, 'preload.js')
 
-// Keep in sync with .strip and .bar heights in index.html.
+// Keep in sync with .strip and .bar heights in index.html. With vertical
+// tabs the address row sits in the strip, a little taller, so the pages
+// start just under it.
 const STRIP_HEIGHT = 38
 const BAR_HEIGHT = STRIP_HEIGHT + 44
+const SIDE_BAR_HEIGHT = 42
+const barHeight = (settings) => (tabsPlace(settings) === 'top' ? BAR_HEIGHT : SIDE_BAR_HEIGHT)
 // The permission prompt's row under the address row; keep in sync with
 // .prompt in index.html. Pages move down by this while their tab asks.
 const PROMPT_HEIGHT = 44
@@ -217,7 +221,7 @@ function createWindows({
     // How far down the pages start: lower with the bookmark bar, and while the
     // active tab has a prompt; at the very top, over the toolbar, while the
     // active page is full screen.
-    let pageTop = BAR_HEIGHT
+    let pageTop = barHeight(profile.settings)
     // Whether the pages start right of the tab sidebar: while it shows, and
     // not while the active page is full screen. `sidebarShown` is how much of
     // the sidebar's width they start right of, 0 to 1, between the two while
@@ -263,7 +267,7 @@ function createWindows({
       if (win.isDestroyed()) return
       const current = active()
       if (heldTop?.tab !== current) heldTop = null
-      const top = current?.fullScreen === 'on' ? 0 : heldTop ? heldTop.top : BAR_HEIGHT + (showsBookmarks() ? BOOKMARKS_HEIGHT : 0) + promptHeight(current)
+      const top = current?.fullScreen === 'on' ? 0 : heldTop ? heldTop.top : barHeight(profile.settings) + (showsBookmarks() ? BOOKMARKS_HEIGHT : 0) + promptHeight(current)
       const pair = paneTabs()
       const panes = pair ? JSON.stringify(split) : ''
       const frame = current?.fullScreen !== 'on' && (profile.settings.framePages || Boolean(pair))
@@ -1045,7 +1049,7 @@ function createWindows({
 
     // Where the bookmark form goes when the pointer didn't say: under the star.
     function underStar() {
-      return { x: win.getContentBounds().width, y: BAR_HEIGHT }
+      return { x: win.getContentBounds().width, y: barHeight(profile.settings) }
     }
 
     // A page picked in History opens in the current tab, or with ⌘ in a

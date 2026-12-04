@@ -24,10 +24,11 @@
     button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
     /* The tab strip is the window's title bar, so it drags the window.
-       Its height matches STRIP_HEIGHT in window.js; 80px clears the macOS
-       window buttons. */
+       Its height, --strip-height, matches STRIP_HEIGHT in window.js (with
+       vertical tabs, SIDE_BAR_HEIGHT); 80px clears the macOS window buttons. */
+    body { --strip-height: 38px; }
     .strip {
-      height: 38px;
+      height: var(--strip-height);
       display: flex;
       align-items: center;
       gap: 4px;
@@ -374,20 +375,24 @@
     @media (max-width: 699px) { body.vertical { --rail: 48px; } }
     body.vertical.no-tabs { --side: 0px; }
     body.sliding { transition: --side 260ms var(--settle); }
-    .vertical .strip { margin-left: calc(-1 * var(--side)); }
+    /* The address row moves up into the strip (see .bar-slot), which is a
+       little taller so the row keeps a gap above the pages while the
+       strip's buttons stay level with the window's. */
+    body.vertical { --strip-height: 42px; }
+    .vertical .strip { margin-left: calc(-1 * var(--side)); padding-bottom: 4px; }
     .no-tabs .tabs { display: none; }
     /* Hidden, not gone, so it can slide out; it hides once it has. */
     .vertical.no-tabs .tabs { display: flex; visibility: hidden; }
     .sliding.no-tabs .tabs { transition: visibility 0s 260ms; }
     .vertical .tabs {
       position: fixed;
-      top: 38px;
+      top: calc(var(--strip-height) - 2px);
       bottom: 0;
       left: 0;
       width: var(--rail);
       transform: translateX(calc(var(--side) - var(--rail)));
       flex-direction: column;
-      /* Level with the address field; framed, the page's card keeps its
+      /* Level with the page's top; framed, the page's card keeps its
          own inset from the tabs, unframed they keep it themselves. */
       padding: 2px calc(var(--edge) - 6px) var(--edge) var(--edge);
       overflow: hidden auto;
@@ -417,7 +422,7 @@
     .sidebar-edge { display: none; }
     .vertical:not(.no-tabs) .sidebar-edge {
       position: fixed;
-      top: 38px;
+      top: var(--strip-height);
       bottom: 0;
       left: calc(var(--side) - 4px);
       width: 8px;
@@ -452,6 +457,21 @@
          which the tab sidebar takes from the window's. */
       container-type: inline-size;
     }
+    /* With vertical tabs, off home, the row sits in the strip instead, over
+       .bar-slot: the room between the strip's buttons at its two ends, and
+       right of the sidebar while that shows, so it lines up with the page.
+       Its fields sit over the strip's drag region, so they opt out of it. */
+    .bar-slot { display: none; }
+    .vertical .bar-slot { display: block; flex: 1; align-self: stretch; anchor-name: --bar-slot; }
+    .vertical:not(.home) .bar {
+      position: fixed;
+      top: 0;
+      left: max(var(--side), anchor(--bar-slot left));
+      right: anchor(--bar-slot right);
+      height: 38px;
+      padding: 0 4px 0 var(--edge);
+    }
+    .address, .find { -webkit-app-region: no-drag; }
 
     /* Back, forward and reload, before the address; not on home, where
        there is no page to move from. */
@@ -601,10 +621,10 @@
     /* Home: a tab that has not loaded anything shows the address as a
        centered search box (the search field) filling the window. */
     /* Above the middle, where it looks centered and its suggestions fit. */
-    .home .bar { height: calc(100vh - 38px); justify-content: center; padding: 0 16px 20vh; }
+    .home .bar { height: calc(100vh - var(--strip-height)); justify-content: center; padding: 0 16px 20vh; }
     /* Framed, home is the card a page would be, with the search box in it. */
-    .home.framed .bar { height: calc(100vh - 38px - 6px); margin: 0 6px; border-radius: var(--round-card); background-color: var(--card); }
-    .home.framed:has(.bookmarks.is-open) .bar { height: calc(100vh - 38px - 34px - 6px); margin-top: 34px; }
+    .home.framed .bar { height: calc(100vh - var(--strip-height) - 6px); margin: 0 6px; border-radius: var(--round-card); background-color: var(--card); }
+    .home.framed:has(.bookmarks.is-open) .bar { height: calc(100vh - var(--strip-height) - 34px - 6px); margin-top: 34px; }
     /* The New tab background setting's image (--home-image, from main) fills
        the card, or unframed the window below the strip and bookmark bar,
        under a shade so the search box and the note under it read on any
@@ -614,7 +634,7 @@
       background-position: center;
       background-size: cover;
     }
-    .home.has-background:not(.framed):has(.bookmarks.is-open) .bar { height: calc(100vh - 38px - 34px); margin-top: 34px; }
+    .home.has-background:not(.framed):has(.bookmarks.is-open) .bar { height: calc(100vh - var(--strip-height) - 34px); margin-top: 34px; }
     .home.has-background .address input { background: var(--frost); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
     /* The blur paints the field over what comes before it, so lift those. */
     .home.has-background .address > svg,
@@ -777,7 +797,7 @@
        doesn't fit is listed by the button at its end. */
     .bookmarks { display: none; height: 34px; align-items: center; gap: 2px; padding: 0 var(--edge) 6px; }
     .bookmarks.is-open { display: flex; }
-    .home .bookmarks { position: absolute; top: 38px; left: var(--side); right: 0; z-index: 1; }
+    .home .bookmarks { position: absolute; top: var(--strip-height); left: var(--side); right: 0; z-index: 1; }
     .bookmark-list { position: relative; flex: 1; min-width: 0; height: 28px; display: flex; gap: 2px; overflow: hidden; }
     .bookmark {
       position: relative;
@@ -1131,6 +1151,7 @@
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
     </button>
+    <div class="bar-slot" aria-hidden="true"></div>
     <span class="private-badge" title="Lit keeps nothing from this window once it closes">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
