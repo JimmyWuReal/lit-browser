@@ -265,6 +265,42 @@
     .control-text span { font-size: 12px; line-height: 1.55; color: var(--sub); }
     .control-text .error { color: var(--danger); }
     .control-text .error:empty { display: none; }
+    /* A long note moves behind an info icon after the label, and shows in
+       the tip on hover or focus. */
+    .control-label { display: flex; align-items: center; gap: 6px; }
+    .info-button {
+      display: grid;
+      place-items: center;
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--dim);
+      cursor: help;
+      transition: color 160ms ease-out, background-color 200ms ease;
+    }
+    .info-button:hover, .info-button:focus-visible { color: var(--strong); background: var(--hover); }
+    .info-button:focus-visible { outline-offset: 1px; }
+    /* In the top layer, so the content's scrolling never clips it. */
+    .tip {
+      inset: auto;
+      width: max-content;
+      max-width: 320px;
+      margin: 0;
+      padding: 10px 12px;
+      border: 0;
+      border-radius: var(--round-card);
+      background: var(--raised);
+      box-shadow: var(--shadow), inset 0 0 0 1px var(--line);
+      color: var(--soft);
+      font-size: 12px;
+      line-height: 1.55;
+      pointer-events: none;
+    }
+    .tip:popover-open { animation: tip-in 120ms ease-out; }
+    @keyframes tip-in { from { opacity: 0; } }
     .control { display: flex; align-items: center; gap: 6px; }
 
     /* The segmented control. */
@@ -756,6 +792,14 @@
     </div>
   </div>
 
+  <div class="tip" id="tip" popover="manual" role="tooltip"></div>
+
+  <template id="info-icon">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path>
+    </svg>
+  </template>
   <template id="remove-icon">
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25"
       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
@@ -2171,11 +2215,63 @@
       else recorder.pressed(accelerator)
     })
 
+    // Notes longer than this go behind an info icon instead of under the
+    // label, so a few long ones don't crowd the page.
+    const LONG_NOTE = 140
+    const tip = document.getElementById('tip')
+    // The info icon the tip is showing for, if any.
+    let tipAnchor = null
+    // Puts the tip under its icon, or over it if there's no room below,
+    // kept inside the window.
+    function placeTip() {
+      const at = tipAnchor.getBoundingClientRect()
+      const size = tip.getBoundingClientRect()
+      const gap = 8
+      const below = at.bottom + gap
+      const top = below + size.height <= innerHeight - gap ? below : Math.max(gap, at.top - gap - size.height)
+      const left = Math.min(Math.max(gap, at.left + at.width / 2 - 24), innerWidth - gap - size.width)
+      tip.style.top = `${top}px`
+      tip.style.left = `${left}px`
+    }
+    function showTip(anchor, words) {
+      tipAnchor = anchor
+      tip.textContent = words
+      if (!tip.matches(':popover-open')) tip.showPopover()
+      placeTip()
+    }
+    function hideTip() {
+      tipAnchor = null
+      if (tip.matches(':popover-open')) tip.hidePopover()
+    }
+    // Follows its icon as the settings scroll, as when Tab scrolls to it.
+    content.addEventListener('scroll', () => { if (tipAnchor) placeTip() }, true)
+
+    function infoButton(setting) {
+      const button = el('button', 'info-button')
+      button.type = 'button'
+      button.setAttribute('aria-label', `About ${setting.label}`)
+      button.setAttribute('aria-description', setting.description)
+      button.append(document.getElementById('info-icon').content.cloneNode(true))
+      const show = () => showTip(button, setting.description)
+      button.addEventListener('pointerenter', show)
+      button.addEventListener('focus', show)
+      button.addEventListener('pointerleave', hideTip)
+      button.addEventListener('blur', hideTip)
+      return button
+    }
+
     function row(setting) {
       const element = el('div', 'control-row')
       const text = el('div', 'control-text')
-      text.append(el('strong', '', setting.label))
-      if (setting.description) text.append(el('span', '', setting.description))
+      const long = setting.description?.length > LONG_NOTE
+      if (long) {
+        const label = el('div', 'control-label')
+        label.append(el('strong', '', setting.label), infoButton(setting))
+        text.append(label)
+      } else {
+        text.append(el('strong', '', setting.label))
+        if (setting.description) text.append(el('span', '', setting.description))
+      }
       const error = el('span', 'error')
       error.setAttribute('role', 'alert')
       text.append(error)
@@ -2188,6 +2284,7 @@
     // returns the elements holding them.
     function showContent(className, fill) {
       recorder?.stop()
+      hideTip()
       for (const item of rows) item.stop?.()
       rows = []
       content.className = `content ${className} is-mounting`
@@ -2365,6 +2462,7 @@
     // Each open replays the popup's keyframes and shows the latest values.
     function open(next) {
       recorder?.stop()
+      hideTip()
       readLayout()
       clearErrors()
       for (const item of rows) item.hide?.()

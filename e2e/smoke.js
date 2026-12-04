@@ -444,6 +444,36 @@ test('a wide segmented setting goes under its note, and a toggle stays beside it
   clickMenu('Settings…', win)
 })
 
+test('a long note hides behind an info icon that shows it in a tip', async (win) => {
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  const shown = await settings.executeJavaScript(`(async () => {
+    [...document.querySelectorAll('.nav button')].find((button) => button.textContent.trim() === 'Tabs').click()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const row = (label) => [...document.querySelectorAll('.control-row')].find((each) => each.querySelector('strong')?.textContent === label)
+    const sleep = row('Sleep tabs')
+    const tip = document.getElementById('tip')
+    const before = tip.matches(':popover-open')
+    sleep.querySelector('.info-button').focus()
+    const words = tip.matches(':popover-open') && tip.textContent
+    sleep.querySelector('.info-button').blur()
+    return {
+      before,
+      words,
+      after: tip.matches(':popover-open'),
+      sleepNote: sleep.querySelector('.control-text > span:not(.error)')?.textContent,
+      verticalNote: row('Vertical tabs').querySelector('.info-button') ? null : row('Vertical tabs').querySelector('.control-text > span')?.textContent,
+    }
+  })()`)
+  assert.equal(shown.before, false)
+  assert.match(shown.words, /^Tabs you haven’t looked at/)
+  assert.equal(shown.after, false)
+  // Only the long note moves; a short one stays under its label.
+  assert.equal(shown.sleepNote, undefined)
+  assert.ok(shown.verticalNote)
+  clickMenu('Settings…', win)
+})
+
 test('a suggestion marks each typed word once, where it starts a word', async (win) => {
   await visit(win, 'Cobra Bread')
   await lit(win, 'suggest', 'br', { x: 0, y: 0, width: 400 })
