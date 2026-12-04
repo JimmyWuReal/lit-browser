@@ -15,10 +15,12 @@ const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
 
-// A fresh data folder, with ad blocking off so no lists download.
+// A fresh data folder, with ad blocking off so no lists download, and
+// search suggestions off so typing asks no search engine (one test turns
+// them on, answering for the engine).
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-e2e-'))
 app.setPath('userData', userData)
-fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ blockAds: false }))
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ blockAds: false, searchSuggestions: false }))
 
 // A Chrome extension, as the Web Store would have installed it into the
 // default profile's Extensions folder (<id>/<version>_0, its manifest
@@ -424,6 +426,56 @@ test('a suggestion marks each typed word once, where it starts a word', async (w
   })()`), 'the marked suggestion')
   assert.deepEqual(title, ['Cobra ', ['Br'], 'ead'])
   await lit(win, 'closeSuggestions')
+})
+
+test('the search engine\'s suggestions follow the pages, and arrow keys reach them', async (win) => {
+  await visit(win, 'Kiwi Tart')
+  // Google, the default engine, answering for itself.
+  const asked = []
+  session.defaultSession.protocol.handle('https', (request) => {
+    if (!request.url.startsWith('https://suggestqueries.google.com/')) return new Response(null, { status: 404 })
+    asked.push(request.url)
+    return new Response(JSON.stringify(['kiwi', ['kiwi', 'Kiwi fruit', 'kiwi bird']]))
+  })
+  const searchSuggestions = async (on) => {
+    await lit(win, 'openSettings')
+    const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+    await settings.executeJavaScript(`window.lit.settings.set('searchSuggestions', ${on})`)
+    clickMenu('Settings…', win)
+  }
+  await searchSuggestions(true)
+  const contents = win.webContents
+  const press = (keyCode) => {
+    contents.sendInputEvent({ type: 'keyDown', keyCode })
+    contents.sendInputEvent({ type: 'keyUp', keyCode })
+  }
+  try {
+    contents.focus()
+    await inToolbar(win, 'address.focus()')
+    await contents.insertText('kiwi')
+    const list = await pageAt(`file://${path.join(__dirname, '..', 'src', 'suggestions.html')}`)
+    const rows = () => list.executeJavaScript("[...document.querySelectorAll('.row')].map((row) => row.textContent.trim().replace(/\\s+/g, ' '))")
+    // The page first; then the searches, without the one typed.
+    const shown = await waitFor(async () => { const now = await rows(); return now.length === 3 && now }, 'the searches after the page')
+    assert.match(shown[0], /^Kiwi Tart/)
+    assert.deepEqual(shown.slice(1), ['Kiwi fruit', 'kiwi bird'])
+    assert.equal(asked.at(-1), 'https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=kiwi')
+    press('Down')
+    press('Down')
+    assert.equal(await waitFor(() => inToolbar(win, "address.value === 'Kiwi fruit' && address.value"), 'the search in the field'), 'Kiwi fruit')
+    await waitFor(() => list.executeJavaScript("document.querySelector('.row.is-selected')?.textContent.trim() === 'Kiwi fruit'"), 'the search selected in the list')
+    // An address being typed is not sent. Escape puts back what was typed.
+    press('Escape')
+    const count = asked.length
+    await contents.insertText('.com')
+    assert.equal(await inToolbar(win, 'address.value'), 'kiwi.com')
+    await sleep(300)
+    assert.equal(asked.length, count)
+  } finally {
+    press('Escape')
+    session.defaultSession.protocol.unhandle('https')
+    await searchSuggestions(false)
+  }
 })
 
 test('Tab completes a quick search shortcut and keeps the address field focused', async (win) => {

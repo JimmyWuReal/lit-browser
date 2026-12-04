@@ -122,7 +122,11 @@ contextBridge.exposeInMainWorld('lit', {
   // shortcut, [{ kind: 'site', id, name, alias, icon, shortcut }], else bookmarks and
   // pages from history, [{ url, title, bookmarked? }] ([] when none match or both are off); `rect` is { x, y, width },
   // where the list goes. `selectSuggestion` highlights one (-1 for none).
+  // onSuggestionsGrown is the search engine's suggestions arriving after,
+  // { text, items }: the whole list for `text`, its searches, { kind:
+  // 'search', text }, added at the end.
   suggest: (text, rect) => ipcRenderer.invoke('suggest', text, rect),
+  onSuggestionsGrown: (callback) => on('suggestions-grown', callback),
   selectSuggestion: (index) => ipcRenderer.send('suggestions-select', index),
   // `blur` when the field lost focus, maybe to a click on the list.
   closeSuggestions: (blur = false) => ipcRenderer.send('suggestions-close', blur),

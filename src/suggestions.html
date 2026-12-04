@@ -99,7 +99,7 @@
       <span class="url"></span>
     </div>
   </template>
-  <!-- A clock for a visited page, a star for a bookmark. -->
+  <!-- A clock for a visited page, a star for a bookmark, a magnifier for a search. -->
   <template id="history-icon">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -110,6 +110,13 @@
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="m12 2.5 2.9 6.1 6.6.9-4.8 4.6 1.2 6.6-5.9-3.2-5.9 3.2 1.2-6.6L2.5 9.5l6.6-.9z"></path>
+    </svg>
+  </template>
+
+  <template id="search-icon">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path>
     </svg>
   </template>
 
@@ -127,6 +134,7 @@
     const rowTemplate = document.getElementById('row-template')
     const historyIcon = document.getElementById('history-icon')
     const bookmarkIcon = document.getElementById('bookmark-icon')
+    const searchIcon = document.getElementById('search-icon')
     const siteTemplate = document.getElementById('site-template')
 
     // How the address bar shows an address: without its scheme and www.
@@ -163,9 +171,13 @@
       return parts
     }
 
-    // Which list main last showed; a click names it.
+    // Which list main last showed; a click names it. The same list again
+    // has grown (the search engine's suggestions added after it), so the
+    // row the toolbar selected stays selected.
     let generation = 0
+    let selected = -1
     function draw(list) {
+      if (list.generation !== generation) selected = -1
       generation = list.generation
       const items = list.items
       // As history.js matches them; longest first, so a longer one is marked whole.
@@ -184,6 +196,12 @@
           row.querySelector('.site-name').textContent = item.name
           row.querySelector('.shortcut').replaceChildren(...marked(item.shortcut, words))
           row.setAttribute('aria-label', `Search ${item.name}, ${item.shortcut}`)
+        } else if (item.kind === 'search') {
+          row = rowTemplate.content.firstElementChild.cloneNode(true)
+          row.querySelector('.kind').replaceWith(searchIcon.content.cloneNode(true))
+          row.setAttribute('aria-description', 'Search')
+          row.querySelector('.title').replaceChildren(...marked(item.text, words))
+          row.querySelector('.url').remove()
         } else {
           row = rowTemplate.content.firstElementChild.cloneNode(true)
           row.querySelector('.kind').replaceWith((item.bookmarked ? bookmarkIcon : historyIcon).content.cloneNode(true))
@@ -198,11 +216,13 @@
         })
         return row
       }))
+      select(selected)
       // Opens from its closed state, so it eases in each time it appears.
       if (!menu.classList.contains('is-open')) requestAnimationFrame(() => menu.classList.add('is-open'))
     }
 
     function select(index) {
+      selected = index
       for (const [i, row] of [...menu.children].entries()) {
         row.classList.toggle('is-selected', i === index)
         row.setAttribute('aria-selected', String(i === index))
