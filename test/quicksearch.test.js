@@ -165,6 +165,12 @@ test('what Settings sends is checked', () => {
   assert.equal(error({ ...MDN, name: 'Other' }, null, store), '“mdn” is already a shortcut for MDN.')
   // Letters of any script make a shortcut.
   assert.deepEqual(added(put(EMPTY, null, { ...MDN, aliases: '維基 café' }).store).aliases, ['維基', 'café'])
+  // Marks too, matched however the text is composed.
+  const hindi = put(EMPTY, null, { ...MDN, aliases: 'हिन्दी cafe\u0301' }).store
+  assert.deepEqual(added(hindi).aliases, ['हिन्दी', 'café'])
+  assert.equal(resolve('!café x', '!', hindi), 'https://developer.mozilla.org/search?q=x')
+  assert.equal(resolve('!हिन्दी x', '!', hindi), 'https://developer.mozilla.org/search?q=x')
+  assert.match(error({ ...MDN, aliases: '\u0301a' }), /can’t be a shortcut/)
 })
 
 test('a shortcut given to a site is taken from a built-in one left as it comes', () => {

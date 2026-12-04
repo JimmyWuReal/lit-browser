@@ -50,7 +50,10 @@ const EMPTY = Object.freeze({ sites: Object.freeze([]), off: Object.freeze([]) }
 const MAX_NAME = 40
 const MAX_ALIASES = 5
 const MAX_ALIAS = 24
-const ALIAS = /^[\p{L}\p{N}._-]+$/u
+// Letters may carry marks (Devanagari's vowel signs, say); shortcuts are
+// kept and matched in NFC, as typed text may come either way.
+const ALIAS = /^[\p{L}\p{N}._-][\p{L}\p{M}\p{N}._-]*$/u
+const aliasOf = (text) => text.normalize('NFC').toLowerCase()
 
 // Each built-in site's icon as a data: URL, so Lit's pages can show it
 // under their content security policies. Read once, on first use.
@@ -107,7 +110,7 @@ function sitesOf(store = EMPTY) {
 }
 // The sites a shortcut can reach.
 const active = (store) => sitesOf(store).filter((site) => site.on && site.aliases.length)
-const siteFor = (alias, store) => active(store).find((site) => site.aliases.includes(alias.toLowerCase()))
+const siteFor = (alias, store) => active(store).find((site) => site.aliases.includes(aliasOf(alias)))
 
 // The site's search for `query`, or its home page when there is none.
 // toWellFormed keeps half an emoji from throwing, as in src/url.js.
@@ -129,7 +132,7 @@ function parse(input, prefix = '!', store = EMPTY) {
   // The search keeps its own spacing.
   for (const [word, query] of [[first, text.slice(first.length)], [last, text.slice(0, text.length - last.length)]]) {
     const site = shortcut(word)
-    if (site) return { site, alias: word.slice(prefix.length).toLowerCase(), query: query.trim() }
+    if (site) return { site, alias: aliasOf(word.slice(prefix.length)), query: query.trim() }
   }
   return null
 }
@@ -146,7 +149,7 @@ function resolve(input, prefix = '!', store = EMPTY) {
 // fits.
 function complete(input, prefix = '!', store = EMPTY, limit = 6) {
   if (typeof input !== 'string' || !PREFIXES.includes(prefix) || !input.startsWith(prefix)) return []
-  const typed = input.slice(prefix.length).toLowerCase()
+  const typed = aliasOf(input.slice(prefix.length))
   if (/\s/.test(typed)) return []
   const found = []
   for (const site of active(store)) {
@@ -176,11 +179,11 @@ function entryOf(values) {
   if (!name) return { error: 'Give the site a name.' }
   if (name.length > MAX_NAME) return { error: `Use a name of up to ${MAX_NAME} characters.` }
   const typed = Array.isArray(values.aliases) ? values.aliases.join(' ') : text(values.aliases)
-  const aliases = [...new Set(typed.split(/[\s,]+/).filter(Boolean).map((alias) => alias.replace(/^[!@#:/]+/, '').toLowerCase()).filter(Boolean))]
+  const aliases = [...new Set(typed.split(/[\s,]+/).filter(Boolean).map((alias) => aliasOf(alias.replace(/^[!@#:/]+/, ''))).filter(Boolean))]
   if (!aliases.length) return { error: 'Give the site a shortcut, such as mdn.' }
   if (aliases.length > MAX_ALIASES) return { error: `Use up to ${MAX_ALIASES} shortcuts.` }
   const wrong = aliases.find((alias) => !ALIAS.test(alias) || alias.length > MAX_ALIAS)
-  if (wrong) return { error: `“${wrong}” can’t be a shortcut. Use up to ${MAX_ALIAS} letters, numbers, dots, dashes or underscores.` }
+  if (wrong) return { error: `“${wrong}” can’t be a shortcut. Use up to ${MAX_ALIAS} letters, numbers, dots, dashes or underscores, starting with a letter or number.` }
   const search = text(values.search)
   if (!search.includes('%s')) return { error: 'Put %s in the address where the search goes, as in https://example.com/search?q=%s.' }
   // The site stays the same whatever is searched: %s goes after it, never

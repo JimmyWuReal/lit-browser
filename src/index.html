@@ -2722,7 +2722,9 @@
     // { site, alias } while the chip shows.
     let chip = null
     const chipBox = document.getElementById('chip')
-    const siteFor = (alias) => quick?.sites.find((site) => site.aliases.includes(alias.toLowerCase()))
+    // Shortcuts are kept in NFC, lowercase (see src/quicksearch.js).
+    const aliasOf = (text) => text.normalize('NFC').toLowerCase()
+    const siteFor = (alias) => quick?.sites.find((site) => site.aliases.includes(aliasOf(alias)))
     const shortcutOf = (alias) => `${quick?.prefix ?? ''}${alias}`
 
     function measureChip() {
@@ -2756,7 +2758,7 @@
       if (!match || !match[1].startsWith(quick.prefix)) return null
       const alias = match[1].slice(quick.prefix.length)
       const site = siteFor(alias)
-      return site && { site, alias: alias.toLowerCase(), search: match[2], end: match[1].length + 1 }
+      return site && { site, alias: aliasOf(alias), search: match[2], end: match[1].length + 1 }
     }
     // The prefix and each site's shortcuts, to tell when they change (sent
     // again with every settings change).
