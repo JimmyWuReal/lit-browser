@@ -20,6 +20,8 @@ on('accent', paintAccent)
 
 contextBridge.exposeInMainWorld('lit', {
   navigate: (input) => ipcRenderer.send('navigate', input),
+  // Searches for `text` with the search engine, even if it looks like an address.
+  search: (text) => ipcRenderer.send('search', text),
   newTab: () => ipcRenderer.send('new-tab'),
   // `focus: false` keeps keyboard focus in the toolbar.
   closeTab: (id, focus = true) => ipcRenderer.send('close-tab', id, focus),
@@ -135,7 +137,11 @@ contextBridge.exposeInMainWorld('lit', {
   // shortcut, [{ kind: 'site', id, name, alias, icon, shortcut }], else bookmarks and
   // pages from history, [{ url, title, bookmarked? }] ([] when none match or both are off); `rect` is { x, y, width },
   // where the list goes. `selectSuggestion` highlights one (-1 for none).
+  // onSuggestionsGrown is the search engine's suggestions arriving after,
+  // { text, items }: the whole list for `text`, its searches, { kind:
+  // 'search', text }, added at the end.
   suggest: (text, rect) => ipcRenderer.invoke('suggest', text, rect),
+  onSuggestionsGrown: (callback) => on('suggestions-grown', callback),
   selectSuggestion: (index) => ipcRenderer.send('suggestions-select', index),
   // `blur` when the field lost focus, maybe to a click on the list.
   closeSuggestions: (blur = false) => ipcRenderer.send('suggestions-close', blur),
@@ -166,7 +172,7 @@ contextBridge.exposeInMainWorld('lit', {
   // Lists what is in a folder, or (an array of ids) the bookmarks that do
   // not fit the bar, at `at`.
   listBookmarks: (folderOrIds, at) => ipcRenderer.send('bookmark-list', folderOrIds, at),
-  // The new tab's shortcuts: { visible, room, items } (see sendTiles in main).
+  // The new tab's shortcuts: { visible, room, items } (see sendTiles in src/window.js).
   onTiles: (callback) => on('tiles', callback),
   // Opens one here, or (`newTab`) in a new tab.
   openTile: (id, newTab = false) => ipcRenderer.send('tile-open', id, newTab),
@@ -177,7 +183,7 @@ contextBridge.exposeInMainWorld('lit', {
   // Moves one before `beforeId`, or (null) last.
   moveTile: (id, beforeId) => ipcRenderer.send('tile-move', id, beforeId),
   // For the Bookmarks popup only: a list of bookmarks, or the form that
-  // edits one (see bookmarksState in main).
+  // edits one (see bookmarksState in src/bookmark-popup.js).
   bookmarks: {
     get: () => ipcRenderer.invoke('bookmarks-get'),
     // { title, url?, folderId? }; answers { error } when it can't be saved.
@@ -188,7 +194,7 @@ contextBridge.exposeInMainWorld('lit', {
     onChanged: (callback) => on('bookmarks-changed', callback),
   },
   // For the Settings popup only; main ignores these from anywhere else.
-  // State is { sections, values, labels, previews, sitePermissions, passwords, extensions, quickSearchSites,
+  // State is { sections, values, labels, previews, sitePermissions, passwords, autofill, extensions, quickSearchSites,
   // profileId, profiles, profileColors, defaultBrowser, error? } (see settingsState in main),
   // for the window's profile, with the `section` to show as it opens, if any.
   settings: {
@@ -203,6 +209,14 @@ contextBridge.exposeInMainWorld('lit', {
     askAgain: (site) => ipcRenderer.invoke('passwords-ask-again', site),
     revealPassword: (id) => ipcRenderer.invoke('passwords-reveal', id),
     copyPassword: (id) => ipcRenderer.invoke('passwords-copy', id),
+    // Saved addresses and cards (state.autofill, see list in
+    // src/autofill.js). Saving takes the id of the one to change, or null to
+    // add one, and what the form holds: an address's fields, or a card's {
+    // number, name, month, year }, `number` empty to keep it. Each answers
+    // with the state, with `error` if nothing changed.
+    saveAddress: (id, values) => ipcRenderer.invoke('autofill-save-address', id, values),
+    saveCard: (id, values) => ipcRenderer.invoke('autofill-save-card', id, values),
+    removeAutofill: (id) => ipcRenderer.invoke('autofill-remove', id),
     // The profile's cookies, as { domains, error? } (see cookiesState in
     // main). Removing takes { domain } for a domain's, { domain, name, path,
     // hostOnly } for one, or null for all, which asks first and answers null if not.
@@ -228,12 +242,14 @@ contextBridge.exposeInMainWorld('lit', {
     openProfile: (id) => ipcRenderer.send('profiles-open', id),
     // Asks macOS to make Lit the default browser; answers with the state.
     makeDefaultBrowser: () => ipcRenderer.invoke('default-browser-make'),
-    // Import from Chrome: the profiles it has, with how much each holds
-    // (see chromeSources in main), and importing { profile, bookmarks,
+    // Import from other browsers: their profiles, with how much each holds
+    // (see importSources in src/browser-import.js), and importing { source, bookmarks,
     // history, passwords } from one, which answers with the state and
-    // `imported`, the counts added.
-    chromeSources: () => ipcRenderer.invoke('chrome-sources'),
-    importChrome: (choice) => ipcRenderer.invoke('chrome-import', choice),
+    // `imported`, the counts added. Reading Safari takes Full Disk Access,
+    // which openDiskAccess shows in System Settings.
+    importSources: () => ipcRenderer.invoke('import-sources'),
+    importFrom: (choice) => ipcRenderer.invoke('import-run', choice),
+    openDiskAccess: () => ipcRenderer.send('import-disk-access'),
     // The new tab background: choosing asks for an image first. Both
     // answer with the state.
     chooseBackground: () => ipcRenderer.invoke('background-choose'),
@@ -269,14 +285,15 @@ contextBridge.exposeInMainWorld('lit', {
     onSelect: (callback) => on('suggestions-select', callback),
     onHide: (callback) => ipcRenderer.on('suggestions-hide', () => callback()),
   },
-  // For the list of saved logins under a page's login field only: it shows
-  // them (onShow, { logins: [{ id, username }], site, generation }),
-  // highlights the one main selects, and says which was clicked.
-  logins: {
-    pick: (id, generation) => ipcRenderer.send('logins-pick', id, generation),
-    onShow: (callback) => on('logins-show', callback),
-    onSelect: (callback) => on('logins-select', callback),
-    onHide: (callback) => ipcRenderer.on('logins-hide', () => callback()),
+  // For the list under a page's field only (src/fill.html): it shows the
+  // site's logins, or the addresses or cards (onShow, { kind, items: [{ id,
+  // title, detail }], header, generation }, the last item Manage…, id
+  // 'manage'), highlights the one main selects, and says which was clicked.
+  fill: {
+    pick: (id, generation) => ipcRenderer.send('fill-pick', id, generation),
+    onShow: (callback) => on('fill-show', callback),
+    onSelect: (callback) => on('fill-select', callback),
+    onHide: (callback) => ipcRenderer.on('fill-hide', () => callback()),
   },
   // For the Downloads popup only. State is { downloads: [{ id, name, state,
   // progress, status }] }, newest first (see row in src/downloads.js).
@@ -313,7 +330,7 @@ contextBridge.exposeInMainWorld('lit', {
     show: (on) => ipcRenderer.invoke('picker-show', on),
   },
   // For the screen sharing picker only. State is { id, site, audio, allowed,
-  // tabs, windows, screens } (see shareState in main), or null once it is over.
+  // tabs, windows, screens } (see shareState in src/share-picker.js), or null once it is over.
   // Each call names the request it answers, `shareId`.
   share: {
     get: () => ipcRenderer.invoke('share-get'),

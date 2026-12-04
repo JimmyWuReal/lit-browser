@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { toUrl, webAddress, searchUrl, addressParts } = require('../src/url')
+const { toUrl, isAddress, webAddress, searchUrl, addressParts } = require('../src/url')
 
 test('keeps full URLs', () => {
   assert.equal(toUrl(' https://example.com/a '), 'https://example.com/a')
@@ -69,4 +69,11 @@ test('only web addresses are taken from other apps', () => {
   assert.equal(webAddress('https://example.com/a?b=c#d'), 'https://example.com/a?b=c#d')
   assert.equal(webAddress('HTTP://example.com'), 'HTTP://example.com')
   for (const url of ['javascript:alert(1)', 'file:///etc/hosts', 'chrome://gpu', 'example.com', 'http://', '']) assert.equal(webAddress(url), null, url)
+})
+
+test('isAddress tells addresses from searches', () => {
+  assert.equal(isAddress(' example.com/a '), true)
+  assert.equal(isAddress('http://localhost'), true)
+  assert.equal(isAddress('lit browser'), false)
+  assert.equal(isAddress('example.com:99999'), false)
 })

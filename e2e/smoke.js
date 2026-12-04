@@ -7,7 +7,7 @@
 //
 // Each test opens a window of its own and closes it when done. Nothing here
 // needs the network, the Keychain or a window on screen.
-const { app, BrowserWindow, Menu, dialog, session, webContents } = require('electron')
+const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, systemPreferences, webContents } = require('electron')
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
@@ -15,10 +15,12 @@ const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
 
-// A fresh data folder, with ad blocking off so no lists download.
+// A fresh data folder, with ad blocking off so no lists download, and
+// search suggestions off so typing asks no search engine (one test turns
+// them on, answering for the engine).
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-e2e-'))
 app.setPath('userData', userData)
-fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ blockAds: false }))
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ blockAds: false, searchSuggestions: false }))
 
 // A Chrome extension, as the Web Store would have installed it into the
 // default profile's Extensions folder (<id>/<version>_0, its manifest
@@ -56,6 +58,8 @@ for (const [name, content] of Object.entries({
   browser.contextMenus.create({ id: 'lit-elsewhere', title: 'Lit Elsewhere Item', contexts: ['page'], documentUrlPatterns: ['https://elsewhere.example/*'] })
 })
 browser.commands.onCommand.addListener(() => {})
+// Its title says where a new tab was, once it may see (with tabs).
+browser.tabs.onCreated.addListener((tab) => { if (tab.url) browser.action.setTitle({ title: tab.url }) })
 browser.action.setBadgeText({ text: '7' })`,
   'content.js': "document.documentElement.dataset.litTest = 'on'",
   'popup.html': '<!doctype html><title>Lit Test Popup</title><p>Hello</p>',
@@ -77,6 +81,13 @@ dialog.showMessageBox = (...args) => {
   launchQuestion = args.at(-1)
   return Promise.resolve({ response: 1 })
 }
+// Saved card numbers are 'kept:' and the number, not in the Keychain, and
+// there is no Touch ID to ask.
+safeStorage.isEncryptionAvailable = () => true
+safeStorage.encryptString = (text) => Buffer.from(`kept:${text}`)
+safeStorage.decryptString = (buffer) => buffer.toString().slice('kept:'.length)
+systemPreferences.canPromptTouchID = () => false
+
 // Time can be moved ahead, for tabs to fall asleep, and the timer that puts
 // them to sleep (the only one every minute) is kept, to run it at once.
 let skew = 0
@@ -89,7 +100,8 @@ global.setInterval = (callback, ms, ...args) => {
   return realSetInterval(callback, ms, ...args)
 }
 
-// Pages: /page/<title> (with three "needle"s to find), /empty-404 (an HTTP
+// Pages: /page/<title> (with three "needle"s to find), /login and /checkout
+// (forms to sign in, and for an address and a card, sent to /page/Thanks), /empty-404 (an HTTP
 // error with nothing in it), /auth (asks to sign in as user:pass),
 // /script/<name> (a script, for extensions' rules to block) and /video (a
 // video playing, with a sound too quiet to hear; see VIDEO_PAGE). `served`
@@ -106,6 +118,19 @@ const server = http.createServer((request, response) => {
     const title = decodeURIComponent(pathname.slice(6))
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(`<!doctype html><title>${title}</title><p>needle, needle and needle</p>`)
+  }
+  if (pathname === '/login') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end('<!doctype html><title>Sign in</title><form action="/page/Thanks"><input id="user" name="user"><input id="password" name="password" type="password"><button>Sign in</button></form>')
+  }
+  // The first step of a sign-in in two, its email field marked as one.
+  if (pathname === '/login-email') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end('<!doctype html><title>Sign in by email</title><form action="/login"><input id="email" type="email" autocomplete="email"><button>Next</button></form>')
+  }
+  if (pathname === '/checkout') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end(CHECKOUT_PAGE)
   }
   if (pathname === '/video') {
     response.writeHead(200, { 'Content-Type': 'text/html' })
@@ -127,6 +152,21 @@ const server = http.createServer((request, response) => {
   response.end('Not found')
 })
 let base = ''
+// A checkout: a shipping address told by its labels, with a country to pick,
+// then a card named by autocomplete, its expiry in one field.
+const CHECKOUT_PAGE = `<!doctype html><title>Checkout</title>
+<form action="/page/Thanks">
+  <label>Full name <input id="name" name="fullName"></label>
+  <label>Street address <input id="street" name="address1"></label>
+  <label>Apt, suite <input id="street2" name="address2"></label>
+  <label>City <input id="city" name="city"></label>
+  <label>ZIP code <input id="zip" name="zip"></label>
+  <label>Country <select id="country" name="country"><option value="">Choose</option><option value="TW">Taiwan</option><option value="US">United States</option></select></label>
+  <input id="number" name="n" autocomplete="cc-number">
+  <input id="expiry" name="e" autocomplete="cc-exp" placeholder="MM / YY">
+  <input id="csc" name="c" autocomplete="cc-csc">
+  <button>Place order</button>
+</form>`
 // A video drawn from a canvas, with a sound of its own: a 20 Hz hum 60 dB
 // down, which no one hears but makes the tab count as playing sound. The
 // page replaces requestPictureInPicture, as a site could to use the click
@@ -246,6 +286,21 @@ async function visit(win, title) {
   await lit(win, 'navigate', `${base}/page/${title}`)
   return waitForActive(win, loaded(title), `${title} to load`)
 }
+
+// Input events sent to a page in a hidden window never arrive; the DevTools
+// protocol's do, as the page's own, but past main's key handling. Clicks
+// `contents` at x, y in it.
+async function clickAt(contents, x, y) {
+  if (!contents.debugger.isAttached()) contents.debugger.attach()
+  // A press with no move before it goes nowhere.
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+}
+// Where to click what `selector` finds in `contents`: just in from its left.
+const middleOf = (contents, selector) => contents.executeJavaScript(`(({ left, top, height }) => [Math.round(left + 5), Math.round(top + height / 2)])(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`)
+// The list under a page's field (src/fill.html), made the first time it
+// shows, and its rows' text.
+const fillList = () => pageAt(new URL('../src/fill.html', `file://${__filename}`).href)
+const rowsOf = (list) => list.executeJavaScript(`[...document.querySelectorAll('#rows .row')].map((row) => row.textContent.trim().replace(/\\s+/g, ' '))`)
 
 // The tests, run in order; each gets a window of its own.
 
@@ -373,6 +428,62 @@ test('a suggestion marks each typed word once, where it starts a word', async (w
   })()`), 'the marked suggestion')
   assert.deepEqual(title, ['Cobra ', ['Br'], 'ead'])
   await lit(win, 'closeSuggestions')
+})
+
+test('the search engine\'s suggestions follow the pages, and Enter on one searches for it', async (win) => {
+  await visit(win, 'Kiwi Tart')
+  // Google, the default engine, answering for itself.
+  const asked = []
+  session.defaultSession.protocol.handle('https', (request) => {
+    if (!request.url.startsWith('https://suggestqueries.google.com/')) return new Response(null, { status: 404 })
+    asked.push(request.url)
+    return new Response(JSON.stringify(['kiwi', ['kiwi', 'kiwi.com', 'kiwi bird']]))
+  })
+  const searchSuggestions = async (on) => {
+    await lit(win, 'openSettings')
+    const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+    await settings.executeJavaScript(`window.lit.settings.set('searchSuggestions', ${on})`)
+    clickMenu('Settings…', win)
+  }
+  await searchSuggestions(true)
+  const contents = win.webContents
+  const press = (keyCode) => {
+    contents.sendInputEvent({ type: 'keyDown', keyCode })
+    contents.sendInputEvent({ type: 'keyUp', keyCode })
+  }
+  try {
+    contents.focus()
+    await inToolbar(win, 'address.focus()')
+    await contents.insertText('kiwi')
+    const list = await pageAt(`file://${path.join(__dirname, '..', 'src', 'suggestions.html')}`)
+    const rows = () => list.executeJavaScript("[...document.querySelectorAll('.row')].map((row) => row.textContent.trim().replace(/\\s+/g, ' '))")
+    // The page first; then the searches, without the one typed.
+    const shown = await waitFor(async () => { const now = await rows(); return now.length === 3 && now }, 'the searches after the page')
+    assert.match(shown[0], /^Kiwi Tart/)
+    assert.deepEqual(shown.slice(1), ['kiwi.com', 'kiwi bird'])
+    assert.equal(asked.at(-1), 'https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=kiwi')
+    press('Down')
+    press('Down')
+    await waitFor(() => inToolbar(win, "address.value === 'kiwi.com'"), 'the search in the field')
+    await waitFor(() => list.executeJavaScript("document.querySelector('.row.is-selected')?.textContent.trim() === 'kiwi.com'"), 'the search selected in the list')
+    // A search, though it looks like an address.
+    // A form submits on the key's character.
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' })
+    contents.sendInputEvent({ type: 'char', keyCode: '\r' })
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' })
+    await waitForActive(win, (tab) => tab.url === 'https://www.google.com/search?q=kiwi.com', 'the search for kiwi.com')
+    // What starts like an address is not sent, even one that is searched for.
+    await inToolbar(win, 'address.focus(); address.select()')
+    const count = asked.length
+    await contents.insertText('kiwi.com?token=1')
+    await sleep(300)
+    assert.equal(await inToolbar(win, 'address.value'), 'kiwi.com?token=1')
+    assert.equal(asked.length, count)
+  } finally {
+    press('Escape')
+    session.defaultSession.protocol.unhandle('https')
+    await searchSuggestions(false)
+  }
 })
 
 test('Tab completes a quick search shortcut and keeps the address field focused', async (win) => {
@@ -518,6 +629,116 @@ test('a site asking to sign in gets the toolbar\'s prompt', async (win) => {
   assert.equal(asking.signIn.main, true)
   await lit(win, 'answerSignIn', asking.id, asking.signIn.id, { username: 'user', password: 'pass' })
   await waitForActive(win, (tab) => !tab.signIn && loaded('Signed in')(tab), 'the signed-in page')
+})
+
+test('a password used to sign in is offered to be saved, then listed under the login fields and filled', async (win) => {
+  await lit(win, 'navigate', `${base}/login`)
+  let tab = await waitForActive(win, loaded('Sign in'), 'the sign-in page')
+  let page = await pageAt(tab.url)
+  await page.executeJavaScript(`user.value = 'ana'; password.value = 'pw'; document.querySelector('form').requestSubmit()`)
+  const asking = await waitForActive(win, (each) => each.prompt?.kinds[0] === 'password', 'the offer to save the password')
+  assert.equal(asking.prompt.says, '— save password for ana?')
+  await lit(win, 'answerPermission', asking.id, asking.prompt.id, asking.prompt.kinds, 'allow')
+  await waitFor(() => fs.existsSync(path.join(userData, 'passwords.json')), 'the password to be saved')
+  await lit(win, 'navigate', `${base}/login`)
+  tab = await waitForActive(win, (each) => loaded('Sign in')(each) && !each.prompt, 'the sign-in page again')
+  page = await pageAt(tab.url)
+  // The list shows only in a window that has focus.
+  win.isFocused = () => true
+  await clickAt(page, ...await middleOf(page, '#user'))
+  const list = await fillList()
+  await waitFor(async () => (await rowsOf(list)).join() === 'ana,Manage passwords…', 'the saved login under the field')
+  await clickAt(list, ...await middleOf(list, '#rows .row'))
+  await waitFor(async () => (await page.executeJavaScript('[user.value, password.value]')).join() === 'ana,pw', 'the login filled')
+})
+
+test('a sent address and card are offered to be saved, then listed under their fields and filled', async (win) => {
+  await lit(win, 'navigate', `${base}/checkout`)
+  let tab = await waitForActive(win, loaded('Checkout'), 'the checkout')
+  let page = await pageAt(tab.url)
+  await page.executeJavaScript(`{
+    const set = (id, value) => { document.getElementById(id).value = value }
+    set('name', 'Ana Lima'); set('street', '1 Main St'); set('street2', 'Apt 2'); set('city', 'Springfield'); set('zip', '12345'); set('country', 'US')
+    set('number', '4242 4242 4242 4242'); set('expiry', '04 / 30'); set('csc', '123')
+    document.querySelector('form').requestSubmit()
+  }`)
+  // The card comes first, then the address.
+  let asking = await waitForActive(win, (each) => each.prompt?.kinds[0] === 'card', 'the offer to save the card')
+  assert.equal(asking.prompt.says, '— save card Visa •••• 4242?')
+  await lit(win, 'answerPermission', asking.id, asking.prompt.id, asking.prompt.kinds, 'allow')
+  const file = path.join(userData, 'autofill.json')
+  asking = await waitForActive(win, (each) => each.prompt?.kinds[0] === 'address', 'the offer to save the address')
+  assert.equal(asking.prompt.says, '— save address 1 Main St?')
+  await lit(win, 'answerPermission', asking.id, asking.prompt.id, asking.prompt.kinds, 'allow')
+  const saved = await waitFor(() => { const store = JSON.parse(fs.readFileSync(file, 'utf8')); return store.addresses.length && store }, 'the address to be saved')
+  assert.deepEqual(saved.addresses.map(({ name, street, city, postal, country }) => [name, street, city, postal, country]), [['Ana Lima', '1 Main St\nApt 2', 'Springfield', '12345', 'United States']])
+  assert.deepEqual(saved.cards.map(({ brand, last4, month, year }) => [brand, last4, month, year]), [['Visa', '4242', '04', '2030']])
+  assert.equal(JSON.stringify(saved).includes('4242424242424242'), false)
+
+  // An empty checkout: clicking a field lists what is saved, and picking fills its part of the form.
+  await page.executeJavaScript(`location.href = '/checkout'`)
+  tab = await waitForActive(win, (each) => loaded('Checkout')(each) && !each.prompt, 'an empty checkout')
+  page = await pageAt(tab.url)
+  // The list shows only in a window that has focus.
+  win.isFocused = () => true
+  const click = async (id) => clickAt(page, ...await middleOf(page, `#${id}`))
+  const values = (...ids) => page.executeJavaScript(`${JSON.stringify(ids)}.map((id) => document.getElementById(id).value)`)
+  await click('city')
+  const list = await fillList()
+  const listed = () => rowsOf(list)
+  const pick = async () => clickAt(list, ...await middleOf(list, '#rows .row'))
+  await waitFor(async () => (await listed()).join() === 'Ana Lima 1 Main St, Springfield,Manage addresses…', 'the saved address under the field')
+  await pick()
+  await waitFor(async () => (await values('name', 'street', 'street2', 'city', 'zip', 'country')).join('|') === 'Ana Lima|1 Main St|Apt 2|Springfield|12345|US', 'the address filled')
+  // The card's part is left for the card.
+  assert.deepEqual(await values('number', 'expiry'), ['', ''])
+  await click('number')
+  await waitFor(async () => (await listed()).join().startsWith('Visa •••• 4242 Expires 04/30'), 'the saved card under the field')
+  await pick()
+  await waitFor(async () => (await values('number', 'expiry', 'csc')).join('|') === '4242424242424242|04 / 30|', 'the card filled, but for its security code')
+  // A form that would send the card over plain http lists no cards, though
+  // a field named action stands in for its own.
+  const asked = []
+  const listen = (_event, value) => asked.push(value.group)
+  ipcMain.on('autofill-field', listen)
+  await page.executeJavaScript(`{
+    const form = document.querySelector('form')
+    form.setAttribute('action', 'http://shop.example/pay')
+    form.append(Object.assign(document.createElement('input'), { type: 'hidden', name: 'action', value: '/safe' }))
+  }`)
+  await click('expiry')
+  await click('city')
+  await waitFor(() => asked.includes('address'), 'the address field to ask')
+  ipcMain.removeListener('autofill-field', listen)
+  assert.deepEqual(asked, ['address'])
+  await page.executeJavaScript(`document.querySelector('form').setAttribute('action', '/page/Thanks')`)
+  // Manage… opens Settings at Autofill, which lists both.
+  await click('zip')
+  await waitFor(async () => (await listed()).length === 2, 'the address list again')
+  await clickAt(list, ...await middleOf(list, '#rows .row:last-child'))
+  const settings = await pageAt(new URL('../src/settings.html', `file://${__filename}`).href)
+  const shown = () => settings.executeJavaScript(`[document.querySelector('.content h2')?.textContent, ...[...document.querySelectorAll('.autofill-list .site-name')].map((name) => name.textContent)].join()`)
+  await waitFor(async () => (await shown()) === 'Autofill,Ana Lima,Visa •••• 4242', 'Settings at Autofill')
+  // Another address, with no flat: picking it empties what the first filled there.
+  await settings.executeJavaScript(`window.lit.settings.saveAddress(null, { name: 'Bo Chen', street: '9 Elm Rd', city: 'Taipei', postal: '100', country: 'Taiwan' })`)
+  await settings.executeJavaScript('window.lit.settings.close()')
+  // On a fresh page, with a flat and a name already there: the place goes
+  // whole, the name is replaced.
+  await page.executeJavaScript(`location.href = '/checkout'`)
+  tab = await waitForActive(win, (each) => loaded('Checkout')(each) && !each.prompt, 'a fresh checkout')
+  page = await pageAt(tab.url)
+  await page.executeJavaScript(`street2.value = 'Apt 9'; name.value = 'Someone'; country.value = 'US'`)
+  await click('zip')
+  await waitFor(async () => (await listed()).length === 3, 'both addresses')
+  await clickAt(list, ...await middleOf(list, '#rows .row:nth-child(2)'))
+  await waitFor(async () => (await values('name', 'street', 'street2', 'city', 'zip', 'country')).join('|') === 'Bo Chen|9 Elm Rd||Taipei|100|TW', 'the other address filled')
+  // A sign-in's email field, which is an address's too, lists the site's
+  // logins (saved by the test before), whichever list is asked for first.
+  await page.executeJavaScript(`location.href = '/login-email'`)
+  tab = await waitForActive(win, loaded('Sign in by email'), 'the sign-in by email')
+  page = await pageAt(tab.url)
+  await clickAt(page, ...await middleOf(page, '#email'))
+  await waitFor(async () => (await listed()).at(-1) === 'Manage passwords…', 'the logins under the email field')
 })
 
 test('a permission request waits in the toolbar until answered', async (win) => {
@@ -748,6 +969,19 @@ test('an installed extension runs in pages, shows its button and menu item, open
     assert.ok(!fs.existsSync(update))
     dialog.showMessageBox = async () => ({ response: 0 })
     assert.equal((await install()).version, '1.1.0')
+    // Now with tabs, it and its popup see a tab on the new tab page at
+    // Chrome's address: AdBlock's popup says it isn't working when there is none.
+    const { router } = ElectronChromeExtensions.fromSession(session.defaultSession).ctx
+    await waitFor(() => router.listeners.get('tabs.onCreated')?.some((listener) => listener.extensionId === extensionId), 'the update\'s tabs.onCreated listener')
+    clickMenu('New Tab', win)
+    await waitForActive(win, (tab) => !tab.started, 'a new tab')
+    await waitFor(async () => (await button())?.title === 'chrome://newtab/', 'the new tab in tabs.onCreated')
+    for (const each of webContents.getAllWebContents()) if (each.getURL().endsWith('/popup.html')) each.close()
+    await waitFor(() => !webContents.getAllWebContents().some((each) => each.getURL().endsWith('/popup.html')), 'the popup to close')
+    await waitFor(() => button(), 'the updated extension\'s button')
+    await inToolbar(win, "document.querySelector('.extension-action').click()")
+    const reopened = await pageAt(`chrome-extension://${extensionId}/popup.html`)
+    assert.deepEqual(await reopened.executeJavaScript('chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => tabs.map((tab) => tab.url))'), ['chrome://newtab/'])
     const after = await settings.executeJavaScript(`window.lit.settings.removeExtension('${extensionId}')`)
     assert.ok(!after.extensions.some(({ id }) => id === extensionId))
   } finally {

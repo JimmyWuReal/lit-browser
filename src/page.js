@@ -249,7 +249,7 @@ if (typeof window !== 'undefined') {
   // which forgets the edit, so it is told again.
   addEventListener('pageshow', (event) => { if (event.persisted && edited) require('electron').ipcRenderer.send('page-edited') })
   // Main asks the frame to run a script in an isolated world of its own
-  // (see runInFrame in main), for picture in picture (src/pip.js): there
+  // (see runInFrame in src/frames.js), for picture in picture (src/pip.js): there
   // the page can't stand in for the DOM methods it calls. With `gesture` it
   // counts as a click on the page. The answer goes back with its `id`.
   const { ipcRenderer, webFrame } = require('electron')

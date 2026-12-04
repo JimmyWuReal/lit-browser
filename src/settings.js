@@ -22,8 +22,8 @@ const theme = require('./theme')
 // Profile section that can't differ between profiles (one Lit reads before
 // any profile is open) is marked `shared: true` and says so.
 // A section can also name a `list` the popup draws after its settings, from
-// state main sends with them (sitePermissions, passwords, extensions, quickSearchSites, profiles, defaultBrowser)
-// or, for cookies and importing from Chrome, asked for on their own,
+// state main sends with them (sitePermissions, passwords, autofill, extensions, quickSearchSites, profiles, defaultBrowser)
+// or, for cookies and importing from other browsers, asked for on their own,
 // with `listWords`, the words that find it in Settings' search.
 // Each setting: { key, label, description?, group?, type, default, ...type
 // fields }. Settings next to each other with the same `group` get it as a
@@ -70,6 +70,13 @@ const SECTIONS = [
         key: 'addressSuggestions',
         label: 'Suggest pages as you type',
         description: 'In the address bar, show bookmarks and visited pages whose title or address matches.',
+        type: 'toggle',
+        default: true,
+      },
+      {
+        key: 'searchSuggestions',
+        label: 'Suggest searches as you type',
+        description: 'In the address bar, show what your search engine suggests, after bookmarks and visited pages. What you type is sent to it, except addresses. Not in private windows.',
         type: 'toggle',
         default: true,
       },
@@ -334,6 +341,38 @@ const SECTIONS = [
     ],
   },
   {
+    id: 'autofill',
+    title: 'Autofill',
+    scope: 'profile',
+    // Also lists every saved address and card (see src/autofill.js), to
+    // add, change or remove, after the settings.
+    list: 'autofill',
+    listWords: 'Saved addresses cards credit debit payment methods shipping billing',
+    settings: [
+      {
+        key: 'autofillAddresses',
+        label: 'Save and fill addresses',
+        description: 'Lists your addresses when you click a field of an address form, and offers to save a new one you send. Never saved from a private window.',
+        type: 'toggle',
+        default: true,
+      },
+      {
+        key: 'autofillCards',
+        label: 'Save and fill cards',
+        description: 'The same for credit and debit cards. A card’s security code is never saved.',
+        type: 'toggle',
+        default: true,
+      },
+      {
+        key: 'autofillCardTouchID',
+        label: 'Use Touch ID to fill cards',
+        description: 'Asks before a card number goes into a page, on a Mac with Touch ID.',
+        type: 'toggle',
+        default: true,
+      },
+    ],
+  },
+  {
     id: 'privacy',
     title: 'Privacy & Security',
     scope: 'profile',
@@ -501,9 +540,10 @@ const SECTIONS = [
   {
     id: 'import',
     title: 'Import',
-    // Only importing from Chrome (src/chrome.js), into the window's profile.
-    list: 'importChrome',
-    listWords: 'Import from Chrome Google bookmarks history passwords browser',
+    // Only importing from other browsers (src/import.js), into the window's
+    // profile.
+    list: 'importBrowsers',
+    listWords: 'Import from another browser Chrome Google Arc Brave Microsoft Edge Opera Vivaldi Chromium Firefox Safari bookmarks favorites reading list history passwords',
     settings: [],
   },
 ]

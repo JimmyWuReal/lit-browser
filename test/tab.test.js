@@ -104,6 +104,7 @@ function fakeHost({ settings = {}, isPrivate = false } = {}) {
     profile: {
       settings: { defaultZoom: 1, saveHistory: true, savePasswords: true, tabAudio: true, fullAddress: false, blockAds: false, switchToNewTabs: false, ...settings },
       passwords: { logins: [], never: [] },
+      autofill: { addresses: [], cards: [] },
     },
     isPrivate,
     permissionStore: {
@@ -145,8 +146,8 @@ function fakeHost({ settings = {}, isPrivate = false } = {}) {
     pageReleased: () => {},
     contextMenu: () => {},
     popup: () => {},
-    loginsKey: () => false,
-    hideLoginsOf: () => {},
+    fillListKey: () => false,
+    hideFillListOf: () => {},
     pageEnteredFullScreen: () => {},
     pageLeftFullScreen: () => {},
     closePopup: () => {},
@@ -166,6 +167,8 @@ function fakeHost({ settings = {}, isPrivate = false } = {}) {
     encrypt: (password) => `secret:${password}`,
     decrypt: (secret) => secret.slice('secret:'.length),
     setPasswords(next) { host.profile.passwords = next; return true },
+    savesAutofill: () => ({ address: !isPrivate, card: !isPrivate }),
+    setAutofill(next) { host.profile.autofill = next; return true },
     warn: () => {},
     leave: true,
     confirmLeave: () => host.leave,
@@ -585,6 +588,79 @@ test('a sign-in whose next page still asks for a password is not offered', async
   await settled()
   assert.equal(tab.offer, null)
   assert.equal(tab.submitted, null)
+})
+
+test('a form sent with a new card is offered to be saved, its number encrypted', () => {
+  const host = fakeHost()
+  const tab = openTab(host, { url: 'https://shop.test/pay' })
+  host.pages[0].visit('https://shop.test/pay', 'Pay')
+  const sent = { addresses: [{ name: 'Ana', 'street-address': '1 Main St', 'postal-code': '12345' }], card: { 'cc-number': '4242424242424242', 'cc-exp': '04/27' } }
+  tab.autofillSubmitted('https://shop.test', sent)
+  let { prompt } = tab.forToolbar()
+  assert.equal(prompt.says, '— save card Visa •••• 4242?')
+  assert.equal(prompt.block, null)
+  tab.answerPrompt(prompt.id, undefined, 'allow')
+  assert.deepEqual(host.profile.autofill.cards.map(({ last4, month, year, secret }) => [last4, month, year, secret]), [['4242', '04', '2027', 'secret:4242424242424242']])
+  // The form's address comes next.
+  ;({ prompt } = tab.forToolbar())
+  assert.equal(prompt.says, '— save address 1 Main St?')
+  // Dismissed, nothing is saved.
+  tab.answerPrompt(prompt.id, undefined, null)
+  assert.equal(tab.fillOffer, null)
+  assert.equal(host.profile.autofill.addresses.length, 0)
+})
+
+test('a card sent from an insecure page is never offered, but its address is', () => {
+  const host = fakeHost()
+  const tab = openTab(host, { url: 'http://shop.test/pay' })
+  host.pages[0].visit('http://shop.test/pay', 'Pay')
+  tab.autofillSubmitted('http://shop.test', { addresses: [{ 'street-address': '1 Main St', 'postal-code': '12345' }], card: { 'cc-number': '4242424242424242', 'cc-exp': '04/27' } })
+  assert.equal(tab.fillOffer.kind, 'address')
+  // Dismissing a card still offers the address after it.
+  tab.autofillSubmitted('https://shop.test', { addresses: [{ 'street-address': '1 Main St', 'postal-code': '12345' }], card: { 'cc-number': '4242424242424242', 'cc-exp': '04/27' } })
+  assert.equal(tab.fillOffer.kind, 'card')
+  tab.answerPrompt(tab.fillOffer.id, undefined, null)
+  assert.equal(tab.fillOffer.kind, 'address')
+  assert.equal(host.profile.autofill.cards.length, 0)
+})
+
+test('an address offer saved meanwhile elsewhere is not saved twice', () => {
+  const host = fakeHost()
+  const tab = openTab(host, { url: 'https://shop.test/' })
+  host.pages[0].visit('https://shop.test/', 'Shop')
+  const sent = { addresses: [{ 'street-address': '1 Main St', 'address-level2': 'Springfield' }], card: null }
+  tab.autofillSubmitted('https://shop.test', sent)
+  const { prompt } = tab.forToolbar()
+  host.profile.autofill = { addresses: [{ id: 'x', name: '', organization: '', street: '1 Main St', city: 'Springfield', region: '', postal: '', country: '', phone: '', email: '' }], cards: [] }
+  tab.answerPrompt(prompt.id, undefined, 'allow')
+  assert.equal(host.profile.autofill.addresses.length, 1)
+})
+
+test('saving an address saves the one offered, never another sent with it', () => {
+  const host = fakeHost()
+  const tab = openTab(host, { url: 'https://shop.test/' })
+  host.pages[0].visit('https://shop.test/', 'Shop')
+  tab.autofillSubmitted('https://shop.test', { addresses: [{ 'street-address': '1 Main St', 'postal-code': '1' }, { 'street-address': '2 Elm Rd', 'postal-code': '2' }], card: null })
+  const { prompt } = tab.forToolbar()
+  assert.equal(prompt.says, '— save address 1 Main St?')
+  // Saved elsewhere meanwhile.
+  host.profile.autofill = { addresses: [{ id: 'x', name: '', organization: '', street: '1 Main St', city: '', region: '', postal: '1', country: '', phone: '', email: '' }], cards: [] }
+  tab.answerPrompt(prompt.id, undefined, 'allow')
+  assert.deepEqual(host.profile.autofill.addresses.map((each) => each.street), ['1 Main St'])
+})
+
+test('nothing is offered when saving is off, and turning it off drops an offer', () => {
+  const host = fakeHost()
+  const tab = openTab(host, { url: 'https://shop.test/' })
+  host.pages[0].visit('https://shop.test/', 'Shop')
+  const sent = { addresses: [], card: { 'cc-number': '4242424242424242', 'cc-exp': '04/27' } }
+  tab.autofillSubmitted('https://shop.test', sent)
+  assert.equal(tab.fillOffer.kind, 'card')
+  tab.forgetAutofill({ address: true, card: false })
+  assert.equal(tab.fillOffer, null)
+  host.savesAutofill = () => ({ address: true, card: false })
+  tab.autofillSubmitted('https://shop.test', sent)
+  assert.equal(tab.fillOffer, null)
 })
 
 test('Allow saves a site\'s choice, which answers its waiting requests', () => {

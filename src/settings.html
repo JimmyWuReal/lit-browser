@@ -396,6 +396,41 @@
     .secret { display: block; padding: 4px 14px 10px; overflow-wrap: anywhere; font: 400 12px/1.5 'DM Mono', ui-monospace, monospace; color: var(--text); user-select: text; }
     .secret:empty { display: none; }
 
+    /* Saved addresses and cards, in the same boxes, each opening into a form
+       to change it; adding one opens an empty form after them. */
+    .autofill-list { display: flex; flex-direction: column; gap: 14px; }
+    .autofill-list .control-text { flex: none; }
+    .autofill-list > .outline-button { align-self: flex-start; }
+    .autofill-list .site-kind > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .autofill-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .autofill-form > strong { grid-column: 1 / -1; font-size: 12.5px; font-weight: 500; letter-spacing: -.01em; }
+    .autofill-form .text { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--sub); }
+    .autofill-form .text.is-wide { grid-column: 1 / -1; }
+    .autofill-form .text input { width: 100%; height: 32px; }
+    .autofill-form textarea {
+      width: 100%;
+      min-height: 56px;
+      padding: 8px 12px;
+      border: 0;
+      border-radius: 10px;
+      outline: 0;
+      resize: vertical;
+      color: var(--text);
+      background: transparent;
+      font: inherit;
+      font-size: 13px;
+      letter-spacing: -.01em;
+      box-shadow: inset 0 0 0 1px var(--line);
+      transition: box-shadow 200ms ease;
+      user-select: text;
+    }
+    .autofill-form textarea:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .autofill-form textarea:focus { box-shadow: inset 0 0 0 1px var(--line-live); }
+    .autofill-form .error { grid-column: 1 / -1; font-size: 11.5px; color: var(--danger); }
+    .autofill-form .error:empty { display: none; }
+    .autofill-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
+    @media (max-width: 600px) { .autofill-form { grid-template-columns: minmax(0, 1fr); } }
+
     /* Cookies: a filter, then one box per domain that opens to its cookies. */
     .cookie-list { display: flex; flex-direction: column; gap: 14px; }
     .cookie-list .control-text { flex: none; }
@@ -529,16 +564,17 @@
     .accent input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
     .accent:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
 
-    /* Import from Chrome: the row, then, once asked, a box of what to
-       import, each kind with its switch, and the buttons under a line. */
-    .import-chrome { display: flex; flex-direction: column; gap: 14px; }
-    .import-chrome .control-text .import-done { color: var(--text); }
-    .import-chrome .control-text .import-done:empty { display: none; }
+    /* Import from other browsers: the row, then, once asked, a box of what
+       to import, each kind with its switch, and the buttons under a line. */
+    .import-browsers { display: flex; flex-direction: column; gap: 14px; }
+    .import-browsers .control-text .import-done { color: var(--text); }
+    .import-browsers .control-text .import-done:empty { display: none; }
     .import-box { display: flex; flex-direction: column; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); animation: panel-enter 260ms var(--settle); }
     .import-box[hidden] { display: none; }
     .import-lines { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; }
     .import-line { display: flex; align-items: center; gap: 16px; padding: 8px 14px; }
     .import-line .control-text { flex: 1; }
+    .import-line[hidden] { display: none; }
     .import-profile { font-size: 12.5px; color: var(--sub); }
     .import-range { padding: 0 14px 8px; }
     .import-range[hidden] { display: none; }
@@ -1164,7 +1200,7 @@
     lists.profiles = () => {
       const element = el('div', 'profiles-list')
       const text = el('div', 'control-text')
-      text.append(el('span', '', 'Each profile has its own sign-ins, history, bookmarks, saved passwords, site permissions, cookies, extensions and Profile settings. Keyboard shortcuts are the same for every profile.'))
+      text.append(el('span', '', 'Each profile has its own sign-ins, history, bookmarks, saved passwords, addresses and cards, site permissions, cookies, extensions and Profile settings. Keyboard shortcuts are the same for every profile.'))
       const error = el('span', 'error')
       error.setAttribute('role', 'alert')
       text.append(error)
@@ -1515,6 +1551,171 @@
       }
     }
 
+    // Saved addresses and cards, to add, change or remove. Each opens into a
+    // form in its place, and Add… opens an empty one after the others; one
+    // form at a time. Escape or Cancel closes it, as does a save that worked.
+    // A card's number never comes here: changing a card leaves it as it is
+    // unless a new one is typed.
+    lists.autofill = () => {
+      const element = el('div', 'autofill-list')
+      const error = el('span', 'error')
+      error.setAttribute('role', 'alert')
+      const heading = (title, note) => {
+        const text = el('div', 'control-text')
+        text.append(el('strong', '', title))
+        if (note) text.append(el('span', '', note))
+        return text
+      }
+      const addressHead = heading('Addresses')
+      addressHead.append(error)
+      const addresses = el('div', 'sites')
+      const addAddress = el('button', 'outline-button', 'Add address')
+      addAddress.type = 'button'
+      const cards = el('div', 'sites')
+      const addCard = el('button', 'outline-button', 'Add card')
+      addCard.type = 'button'
+      element.append(addressHead, addresses, addAddress, heading('Cards', 'Card numbers are encrypted with a key in the macOS Keychain.'), cards, addCard)
+      // The form open, { kind, id, form } (id null for a new one), or null.
+      let editing = null
+      let shown = null
+
+      function close(focus) {
+        editing = null
+        build()
+        focus?.focus()
+      }
+      function field(label, name, value, { wide = false, lines = false, ...rest } = {}) {
+        const wrap = el('label', `text${wide ? ' is-wide' : ''}`)
+        const input = el(lines ? 'textarea' : 'input')
+        if (!lines) input.type = 'text'
+        input.name = name
+        input.value = value ?? ''
+        input.spellcheck = false
+        // Autofill of its own would fill Settings with what is being edited.
+        input.autocomplete = 'off'
+        Object.assign(input, rest)
+        wrap.append(el('span', '', label), input)
+        return wrap
+      }
+      // `kind` 'address' or 'card'; `item` the saved one, or null for a new one.
+      function form(kind, item) {
+        const box = el('form', 'autofill-form')
+        box.noValidate = true
+        const problem = el('span', 'error')
+        problem.setAttribute('role', 'alert')
+        const card = kind === 'card'
+        box.append(el('strong', '', item ? (card ? `Change ${item.title}` : 'Change address') : (card ? 'Add card' : 'Add address')))
+        if (card) {
+          box.append(
+            field('Card number', 'number', '', { wide: true, inputMode: 'numeric', maxLength: 23, placeholder: item ? `•••• ${item.last4}, unchanged` : '' }),
+            field('Name on card', 'name', item?.name, { wide: true, maxLength: 200 }),
+            field('Expiry month', 'month', item?.month, { inputMode: 'numeric', maxLength: 2, placeholder: 'MM' }),
+            field('Expiry year', 'year', item?.year, { inputMode: 'numeric', maxLength: 4, placeholder: 'YYYY' }),
+          )
+        } else {
+          for (const { key, label, lines } of state.autofill.fields) {
+            box.append(field(label, key, item?.[key], { wide: lines || key === 'name' || key === 'organization', lines, maxLength: lines ? 600 : 200 }))
+          }
+        }
+        const actions = el('div', 'autofill-actions')
+        const cancel = el('button', 'outline-button', 'Cancel')
+        cancel.type = 'button'
+        const submit = el('button', 'primary-button', 'Save')
+        submit.type = 'submit'
+        actions.append(cancel, submit)
+        box.append(problem, actions)
+        const back = () => (item ? null : card ? addCard : addAddress)
+        cancel.addEventListener('click', () => close(back()))
+        box.addEventListener('keydown', (event) => {
+          if (event.key !== 'Escape' || event.isComposing) return
+          event.preventDefault()
+          event.stopPropagation()
+          close(back())
+        })
+        box.addEventListener('submit', async (event) => {
+          event.preventDefault()
+          const values = Object.fromEntries(new FormData(box))
+          const id = ++saves
+          submit.disabled = true
+          const next = await (card ? settings.saveCard(item?.id ?? null, values) : settings.saveAddress(item?.id ?? null, values))
+          submit.disabled = false
+          if (id !== saves || !box.isConnected) return
+          state = next
+          problem.textContent = next.error || ''
+          if (next.error) {
+            actions.scrollIntoView({ block: 'nearest' })
+            return redraw()
+          }
+          editing = null
+          redraw()
+          ;(back() || document.getElementById('panel')).focus()
+        })
+        return box
+      }
+      function edit(kind, item) {
+        editing = { kind, id: item?.id ?? null, form: form(kind, item) }
+        build()
+        editing.form.querySelector('input, textarea').focus({ preventScroll: true })
+        editing.form.scrollIntoView({ block: 'nearest' })
+      }
+      addAddress.addEventListener('click', () => edit('address', null))
+      addCard.addEventListener('click', () => edit('card', null))
+
+      function box(kind, item) {
+        if (editing?.kind === kind && editing.id === item.id) return editing.form
+        const entry = el('div', 'site')
+        const name = el('div', 'site-name', item.title)
+        const line = el('div', 'site-kind')
+        const change = el('button', 'outline-button', 'Edit')
+        change.type = 'button'
+        change.setAttribute('aria-label', `Edit ${item.title}`)
+        change.addEventListener('click', () => edit(kind, item))
+        const remove = el('button', 'icon-button')
+        remove.type = 'button'
+        remove.title = 'Remove'
+        remove.setAttribute('aria-label', `Remove ${item.title}`)
+        remove.append(document.getElementById('remove-icon').content.cloneNode(true))
+        remove.addEventListener('click', async () => {
+          const id = ++saves
+          const next = await settings.removeAutofill(item.id)
+          if (id !== saves) return
+          state = next
+          redraw({ autofill: next.error || '' })
+        })
+        line.append(el('span', '', item.detail || ''), change, remove)
+        entry.append(name, line)
+        return entry
+      }
+      function build() {
+        const hadFocus = element.contains(document.activeElement)
+        const { addresses: savedAddresses, cards: savedCards } = state.autofill
+        // A form for one removed meanwhile closes.
+        if (editing?.id && ![...savedAddresses, ...savedCards].some((item) => item.id === editing.id)) editing = null
+        const fill = (body, kind, items, empty) => {
+          const children = items.map((item) => box(kind, item))
+          if (editing?.kind === kind && !editing.id) children.push(editing.form)
+          body.replaceChildren(...(children.length ? children : [el('p', 'sites-empty', empty)]))
+        }
+        fill(addresses, 'address', savedAddresses, 'No saved addresses.')
+        fill(cards, 'card', savedCards, 'No saved cards.')
+        addAddress.hidden = editing?.kind === 'address' && !editing.id
+        addCard.hidden = editing?.kind === 'card' && !editing.id
+        // A removed row took focus with it; the panel keeps it instead.
+        if (hadFocus && !element.contains(document.activeElement)) document.getElementById('panel').focus()
+      }
+      return {
+        key: 'autofill',
+        error,
+        element,
+        // Reopening Settings drops a form left open.
+        hide: () => { if (editing) { editing = null; shown = null } },
+        draw() {
+          const key = JSON.stringify([state.autofill, editing?.kind, editing?.id])
+          if (key !== shown) { shown = key; build() }
+        },
+      }
+    }
+
     // The profile's cookies by domain, asked for as the list is drawn and as
     // Settings reopens, not sent with the settings. Each domain opens to show
     // its cookies; a domain's or one cookie can be removed, or every one,
@@ -1673,13 +1874,14 @@
       }
     }
 
-    // Import from Chrome, into the window's profile. Import… asks main what
-    // Chrome has, then shows a box to pick a Chrome profile, what to import
-    // (each kind with how much there is) and how far back to go in history.
-    // Main answers the import with the state and the counts added, which
-    // replace the box.
-    lists.importChrome = () => {
-      const element = el('div', 'import-chrome')
+    // Import from other browsers, into the window's profile. Import… asks
+    // main what they have, then shows a box to pick a browser's profile, what
+    // to import (each kind with how much there is) and how far back to go in
+    // history. Main answers the import with the state and the counts added,
+    // which replace the box. Safari needs Full Disk Access first, which its
+    // line offers to open in System Settings instead.
+    lists.importBrowsers = () => {
+      const element = el('div', 'import-browsers')
       const head = el('div', 'control-row')
       const text = el('div', 'control-text')
       const note = el('span')
@@ -1687,10 +1889,10 @@
       done.setAttribute('role', 'status')
       const error = el('span', 'error')
       error.setAttribute('role', 'alert')
-      text.append(el('strong', '', 'Import from Chrome'), note, done, error)
+      text.append(el('strong', '', 'Import from another browser'), note, done, error)
       const start = el('button', 'outline-button', 'Import…')
       start.type = 'button'
-      start.setAttribute('aria-label', 'Import from Chrome')
+      start.setAttribute('aria-label', 'Import from another browser')
       head.append(text, start)
       const box = el('div', 'import-box')
       box.hidden = true
@@ -1698,20 +1900,24 @@
 
       const number = (count) => count.toLocaleString()
       const plural = (count, one, many) => `${number(count)} ${count === 1 ? one : many}`
-      // { profiles, limit } from main while the box is open, else null.
+      // { sources, picked, ranges, limit, room } from main while the box is
+      // open, else null.
       let sources = null
       let busy = false
-      // What is chosen: the Chrome profile's index, each kind on or off, and
-      // the history range.
+      // What is chosen: the source's index, each kind on or off, and the
+      // history range.
       let picked = 0
       let chosen = {}
       let range = 'all'
       let parts = []
 
-      const source = () => sources.profiles[picked]
+      const source = () => sources.sources[picked]
+      // Which browser a source is from: its id's first part.
+      const browserOf = (each) => each.id.split('/')[0]
       const historyOn = () => state.values.saveHistory
       // Each kind can be chosen only when there is some of it to import.
       const available = (kind) => {
+        if (source().denied) return false
         const count = source()[kind]
         if (kind === 'history') return Boolean(count?.all) && historyOn()
         if (kind === 'passwords') return Boolean(count?.logins || count?.never)
@@ -1748,12 +1954,13 @@
         return {
           element: line,
           draw() {
+            line.hidden = source().denied
             const can = available(kind)
             if (!can) chosen[kind] = false
             toggle.disabled = !can || busy
             toggle.classList.toggle('is-on', chosen[kind])
             toggle.setAttribute('aria-checked', String(chosen[kind]))
-            detail.textContent = describe(source()[kind])
+            if (!line.hidden) detail.textContent = describe(source()[kind])
           },
         }
       }
@@ -1766,11 +1973,13 @@
         const fromWords = el('div', 'control-text')
         fromWords.append(el('strong', '', 'From'))
         from.append(fromWords)
-        if (sources.profiles.length > 1) {
+        // A browser with one profile goes by its name, one with more by both.
+        const label = (each) => (sources.sources.filter((other) => other.browser === each.browser).length === 1 ? each.browser : `${each.browser} · ${each.name}`)
+        if (sources.sources.length > 1) {
           const select = el('select', 'select')
-          select.setAttribute('aria-label', 'Chrome profile to import from')
-          select.append(...sources.profiles.map(({ name }, i) => {
-            const option = el('option', '', name)
+          select.setAttribute('aria-label', 'Browser to import from')
+          select.append(...sources.sources.map((each, i) => {
+            const option = el('option', '', label(each))
             option.value = String(i)
             return option
           }))
@@ -1778,11 +1987,31 @@
           from.append(select)
           parts.push({ draw() { select.value = String(picked); select.disabled = busy } })
         } else {
-          from.append(el('span', 'import-profile', sources.profiles[0].name))
+          from.append(el('span', 'import-profile', label(sources.sources[0])))
         }
+        // Safari without Full Disk Access: a button to where macOS grants it.
+        const access = el('div', 'import-line')
+        const accessWords = el('div', 'control-text')
+        const accessNote = el('span')
+        accessWords.append(el('strong', '', 'Full Disk Access'), accessNote)
+        const grant = el('button', 'outline-button', 'Open System Settings')
+        grant.type = 'button'
+        grant.addEventListener('click', () => settings.openDiskAccess())
+        access.append(accessWords, grant)
+        parts.push({
+          draw() {
+            access.hidden = !source().denied
+            accessNote.textContent = `macOS lets Lit read ${source().browser}’s bookmarks and history only with Full Disk Access. Turn on Lit there, then reopen Lit.`
+          },
+        })
+        // Where they go: Arc's are its sidebar, and Safari calls its bar Favorites.
+        const placing = () => ({
+          arc: 'Favorites go on your bookmark bar, and each space’s pinned tabs into a folder with its name.',
+          safari: 'Favorites go on your bookmark bar, and each folder, the Bookmarks Menu and the Reading List into one with its name.',
+        })[browserOf(source())] || 'The bookmark bar’s go on yours, and each folder into one with its name.'
         const bookmarks = kindLine('bookmarks', 'Bookmarks', (count) => count === null
           ? 'Couldn’t read them.'
-          : count ? `${plural(count, 'bookmark', 'bookmarks')}. The bookmark bar’s go on yours, and each folder into one with its name.` : 'None.')
+          : count ? `${plural(count, 'bookmark', 'bookmarks')}. ${placing()}` : 'None.')
         const history = kindLine('history', 'History', (counts) => {
           if (counts === null) return 'Couldn’t read it.'
           if (!historyOn()) return 'Turn on Save history in Privacy to import it.'
@@ -1801,11 +2030,19 @@
         const rangeLine = el('div', 'import-range')
         rangeLine.append(ranges.element)
         const passwordLine = kindLine('passwords', 'Passwords', (count) => {
+          const { browser, keychain } = source()
+          if (count === false) return `${browser} keeps its passwords in the Passwords app, where Lit can’t read them.`
           if (count === null) return 'Couldn’t read them.'
-          const { logins, never } = count
+          const { logins, never, locked, unreadable } = count
           const neverText = never ? plural(never, 'site', 'sites') + ' never to save on' : ''
-          if (!logins) return never ? `No passwords; ${neverText}.` : 'None.'
-          return `${plural(logins, 'password', 'passwords')}${never ? `, and ${neverText}` : ''}. macOS asks first whether Lit may use Chrome’s key in the Keychain. Passwords you have saved in Lit stay as they are.`
+          // Firefox's Primary Password keeps them from Lit, and a missing key
+          // leaves them unreadable.
+          const lockedText = locked ? `${plural(locked, 'password is', 'passwords are')} locked with ${browser}’s Primary Password, which Lit can’t use` : ''
+          const unreadableText = unreadable ? `${plural(unreadable, 'password', 'passwords')} can’t be read` : ''
+          if (!logins) return [lockedText || unreadableText || 'No passwords', lockedText && unreadableText, neverText].filter(Boolean).join('; ') + '.'
+          const asks = keychain ? ` macOS asks first whether Lit may use ${browser}’s key in the Keychain.` : ''
+          const skipped = unreadableText ? ` ${unreadableText[0].toUpperCase()}${unreadableText.slice(1)}.` : ''
+          return `${plural(logins, 'password', 'passwords')}${never ? `, and ${neverText}` : ''}.${skipped}${asks} Passwords you have saved in Lit stay as they are.`
         })
         const actions = el('div', 'import-actions')
         const cancel = el('button', 'outline-button', 'Cancel')
@@ -1815,18 +2052,18 @@
         go.type = 'button'
         go.addEventListener('click', run)
         actions.append(cancel, go)
-        lines.append(from, bookmarks.element, history.element, rangeLine, passwordLine.element)
+        lines.append(from, access, bookmarks.element, history.element, rangeLine, passwordLine.element)
         box.replaceChildren(lines, actions)
         box.hidden = false
         parts.push(bookmarks, history, passwordLine, ranges, {
           draw() {
-            rangeLine.hidden = !chosen.history
+            rangeLine.hidden = !chosen.history || source().denied
             cancel.disabled = busy
             go.disabled = busy || !Object.values(chosen).some(Boolean)
             go.textContent = busy ? 'Importing…' : 'Import'
           },
         })
-        pick(0)
+        pick(sources.picked)
         box.querySelector('select, button:not(:disabled)')?.focus()
       }
 
@@ -1840,7 +2077,7 @@
         done.textContent = ''
         busy = true
         start.disabled = true
-        const answer = await settings.chromeSources()
+        const answer = await settings.importSources()
         busy = false
         start.disabled = false
         if (!element.isConnected) return
@@ -1849,12 +2086,12 @@
       })
 
       async function run() {
-        const choice = { profile: source().id, bookmarks: chosen.bookmarks, history: chosen.history ? range : null, passwords: chosen.passwords }
+        const choice = { source: source().id, bookmarks: chosen.bookmarks, history: chosen.history ? range : null, passwords: chosen.passwords }
         busy = true
         error.textContent = ''
         draw()
         const id = ++saves
-        const next = await settings.importChrome(choice)
+        const next = await settings.importFrom(choice)
         busy = false
         if (id === saves) state = next
         if (!element.isConnected) return
@@ -1871,19 +2108,19 @@
         } else {
           draw()
         }
-        redraw({ importChrome: next.error || '' })
+        redraw({ importBrowsers: next.error || '' })
       }
 
       return {
-        key: 'importChrome',
+        key: 'importBrowsers',
         error,
         element,
         stop: () => parts.forEach((part) => part.stop?.()),
-        // Settings closing or opening again: Chrome may have changed meanwhile.
+        // Settings closing or opening again: the browsers may have changed meanwhile.
         hide() { if (!busy) close() },
         draw() {
           const name = state.profiles.length > 1 ? state.profiles.find((profile) => profile.id === state.profileId)?.name : ''
-          note.textContent = `Bookmarks, history and saved passwords from one of Chrome’s profiles, into ${name ? `the ${name} profile` : 'Lit'}. Importing again adds only what is new.`
+          note.textContent = `Bookmarks, history and saved passwords from Chrome, Arc, Brave, Edge, Firefox, Opera, Safari or Vivaldi, into ${name ? `the ${name} profile` : 'Lit'}. Importing again adds only what is new.`
           draw()
         },
       }
@@ -2050,6 +2287,7 @@
       tabs: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>',
       downloads: '<path d="M12 15V3"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
       passwords: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+      autofill: '<rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/>',
       privacy: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
       cookies: '<path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><path d="M8.5 8.5v.01"/><path d="M16 15.5v.01"/><path d="M12 12v.01"/><path d="M11 17v.01"/><path d="M7 14v.01"/>',
       extensions: '<path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/>',
