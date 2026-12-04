@@ -10,6 +10,7 @@ const shortcuts = require('./shortcuts')
 const quickSearch = require('./quicksearch')
 const { SIDEBAR } = require('./tabs')
 const background = require('./background')
+const theme = require('./theme')
 
 // Settings has two kinds of section, Profile and General. A Profile one
 // (`scope: 'profile'`) holds each profile's own values, and the popup says
@@ -41,6 +42,9 @@ const background = require('./background')
 //   image     '' for none, or the name of a picture chosen from disk and
 //             copied into the profile's folder (src/background.js); main
 //             picks it and sends the popup a small preview.
+//   color     one of `options` ({ value, label, color }, color null for
+//             one with none of its own), or any color as #rrggbb; swatches,
+//             and one more to pick any color.
 const shortcut = (command, label, accelerator) => ({ key: `shortcuts.${command}`, label, type: 'shortcut', default: accelerator })
 const group = (name, settings) => settings.map((setting) => ({ ...setting, group: name }))
 
@@ -122,6 +126,28 @@ const SECTIONS = [
     title: 'Appearance',
     scope: 'profile',
     settings: [
+      // For every profile, as Lit sets them for the whole app (the profile
+      // picker too, which no profile owns).
+      ...group('Theme', [
+        {
+          key: 'theme',
+          label: 'Mode',
+          description: 'A light or dark theme, for Lit and the sites that offer both. System follows macOS. For every profile.',
+          type: 'choice',
+          options: theme.MODES,
+          default: 'system',
+          shared: true,
+        },
+        {
+          key: 'accentColor',
+          label: 'Accent color',
+          description: 'For focus, switches, buttons and progress. Graphite is black or white. For every profile.',
+          type: 'color',
+          options: theme.ACCENTS,
+          default: theme.DEFAULT_ACCENT,
+          shared: true,
+        },
+      ]),
       ...group('Toolbar', [
         {
           key: 'navigationButtons',
@@ -505,6 +531,8 @@ function problem(setting, value, values) {
       return typeof value === 'string' && value.length <= 2048 ? null : 'Too long.'
     case 'image':
       return value === '' || background.isName(value) ? null : 'Not a background image.'
+    case 'color':
+      return setting.options.some((option) => option.value === value) || /^#[0-9a-f]{6}$/i.test(value) ? null : 'Not a color.'
     case 'size':
       return Number.isInteger(value) && value >= setting.min && value <= setting.max ? null : `Not from ${setting.min} to ${setting.max}.`
     case 'shortcut': {

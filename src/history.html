@@ -6,25 +6,20 @@
     content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'">
   <title>History</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400&family=Inter:wght@400;500&display=swap">
+  <link rel="stylesheet" href="theme.css">
   <style>
     :root {
-      color-scheme: dark;
       font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-      --dim: #848484;
-      --sub: #8c8c8c;
-      --line: rgba(255, 255, 255, .18);
-      --line-hover: rgba(255, 255, 255, .34);
-      --line-live: rgba(255, 255, 255, .72);
+      --sub: var(--muted);
       --settle: cubic-bezier(.22, 1, .36, 1);
     }
-    * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .36) transparent; }
-    ::selection { color: #fff; background: rgba(255, 255, 255, .24); }
+    * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
     /* The page is a transparent layer over the browser window; only the
        backdrop and the panel draw anything. */
-    html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; color: #ededed; }
+    html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; color: var(--text); }
     body { user-select: none; }
     button, input { font: inherit; color: inherit; }
-    button:focus-visible { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 3px; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
     /* The popup, as in Settings: replays its keyframes on each open. */
     .backdrop {
@@ -33,7 +28,7 @@
       display: grid;
       place-items: center;
       padding: 16px;
-      background: rgba(0, 0, 0, .5);
+      background: var(--scrim);
       opacity: 0;
     }
     .is-open .backdrop { opacity: 1; animation: popup-fade 160ms ease-out; }
@@ -44,8 +39,8 @@
       display: flex;
       flex-direction: column;
       border-radius: 16px;
-      background: #1c1c1c;
-      box-shadow: inset 0 0 0 1px var(--line), 0 24px 60px rgba(0, 0, 0, .45);
+      background: var(--raised);
+      box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
       overflow: hidden;
     }
     .is-open .panel { animation: popup-in 240ms var(--settle); }
@@ -58,7 +53,7 @@
     .tools { display: flex; flex-direction: column; gap: 10px; padding: 14px 24px 6px; }
     .note { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--sub); }
     .note[hidden] { display: none; }
-    .note.error { color: #ff8a80; }
+    .note.error { color: var(--danger); }
 
     /* The outline button, small. */
     .outline-button {
@@ -66,7 +61,7 @@
       padding: 0 12px;
       border: 0;
       border-radius: 10px;
-      color: #fff;
+      color: var(--strong);
       background: transparent;
       box-shadow: inset 0 0 0 1px var(--line);
       cursor: pointer;
@@ -90,12 +85,12 @@
       border: 0;
       border-radius: 8px;
       background: transparent;
-      color: #bdbdbd;
+      color: var(--soft);
       box-shadow: inset 0 0 0 1px transparent;
       cursor: pointer;
       transition: color 180ms ease-out, box-shadow 200ms ease, opacity 160ms ease-out, transform 140ms var(--settle);
     }
-    .icon-button:hover { color: #fff; box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .icon-button:hover { color: var(--strong); box-shadow: inset 0 0 0 1px var(--line-hover); }
     .icon-button:active { transform: scale(.94); }
 
     /* The search field, at a compact height. */
@@ -107,9 +102,9 @@
       height: 40px;
       padding: 0 40px 0 38px;
       border: 0;
-      border-radius: 10px;
+      border-radius: 999px;
       outline: 0;
-      color: #ededed;
+      color: var(--text);
       background: transparent;
       font-size: 13px;
       letter-spacing: -.01em;
@@ -122,7 +117,7 @@
     .search-field input:focus { box-shadow: inset 0 0 0 1px var(--line-live); }
     .search-field input::-webkit-search-cancel-button { display: none; }
     .search-icon { position: absolute; top: 50%; left: 14px; color: var(--dim); transform: translateY(-50%); pointer-events: none; transition: color 200ms ease; }
-    .search-field:focus-within .search-icon { color: #fff; }
+    .search-field:focus-within .search-icon { color: var(--accent); }
     .search-clear {
       position: absolute;
       top: 7px;
@@ -133,9 +128,9 @@
       place-items: center;
       padding: 0;
       border: 0;
-      border-radius: 7px;
-      color: #cfcfcf;
-      background: rgba(255, 255, 255, .08);
+      border-radius: 999px;
+      color: var(--soft);
+      background: var(--hover-strong);
       cursor: pointer;
       opacity: 0;
       visibility: hidden;
@@ -143,7 +138,7 @@
       transition: opacity 160ms ease-out, transform 200ms var(--settle), visibility 0s 200ms, background-color 140ms ease-out;
     }
     .search-field.has-value .search-clear { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
-    .search-clear:hover { color: #fff; background: rgba(255, 255, 255, .14); }
+    .search-clear:hover { color: var(--strong); background: var(--press); }
 
     /* Pages, grouped by day. A row opens its page; its remove button shows
        on hover or keyboard focus, and always on touch. */
@@ -155,7 +150,7 @@
       z-index: 1;
       margin: 0;
       padding: 12px 0 6px;
-      background: #1c1c1c;
+      background: var(--raised);
       font-size: 12px;
       font-weight: 500;
       color: var(--sub);
@@ -188,7 +183,7 @@
       font-size: 13px;
       font-weight: 400;
       letter-spacing: -.01em;
-      color: #d6d6d6;
+      color: var(--soft);
       transition: color 200ms ease;
     }
     .page small {
@@ -204,8 +199,8 @@
       color: var(--sub);
       transition: color 200ms ease;
     }
-    .page:hover strong { color: #fff; }
-    .page:hover small { color: #bdbdbd; }
+    .page:hover strong { color: var(--strong); }
+    .page:hover small { color: var(--soft); }
     .time { flex: 0 0 auto; font: 400 11px/1 'DM Mono', ui-monospace, monospace; color: var(--sub); font-variant-numeric: tabular-nums; }
     @media (hover: hover) {
       .row .remove { opacity: 0; }
@@ -215,7 +210,7 @@
 
     /* The empty state. */
     .empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 64px 24px; text-align: center; }
-    .empty-state strong { font-size: 14px; font-weight: 500; color: #fff; }
+    .empty-state strong { font-size: 14px; font-weight: 500; color: var(--strong); }
     .empty-state p { max-width: 36ch; margin: 0; font-size: 12.5px; line-height: 1.7; color: var(--sub); }
     .empty-state .outline-button { margin-top: 12px; }
 
@@ -227,7 +222,7 @@
       display: grid;
       place-items: center;
       padding: 16px;
-      background: rgba(0, 0, 0, .5);
+      background: var(--scrim);
       animation: popup-fade 160ms ease-out;
     }
     .confirm-backdrop[hidden] { display: none; }
@@ -238,15 +233,15 @@
       gap: 6px;
       padding: 20px;
       border-radius: 16px;
-      background: #1c1c1c;
-      box-shadow: inset 0 0 0 1px var(--line), 0 16px 40px rgba(0, 0, 0, .4);
+      background: var(--raised);
+      box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
       animation: popup-in 240ms var(--settle);
     }
     .confirm strong { font-size: 13px; font-weight: 500; letter-spacing: -.01em; }
     .confirm p { margin: 0; font-size: 12.5px; line-height: 1.7; color: var(--sub); }
     .confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
     .confirm-actions .outline-button { height: 40px; }
-    .confirm-actions .outline-button.is-danger { background: #e5484d; box-shadow: none; transition: background-color 200ms ease, transform 140ms var(--settle); }
+    .confirm-actions .outline-button.is-danger { color: #fff; background: var(--danger-fill); box-shadow: none; transition: background-color 200ms ease, transform 140ms var(--settle); }
     .confirm-actions .outline-button.is-danger:hover { background: #ec5d61; }
 
     @media (max-width: 600px) {

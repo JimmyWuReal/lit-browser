@@ -7,27 +7,23 @@
     content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src https: http: data:; script-src 'self' 'unsafe-inline'">
   <title>Share your screen</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
+  <link rel="stylesheet" href="theme.css">
   <style>
     :root {
-      color-scheme: dark;
       font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-      --dim: #848484;
-      --sub: #8c8c8c;
-      --line: rgba(255, 255, 255, .18);
-      --line-hover: rgba(255, 255, 255, .34);
-      --line-live: rgba(255, 255, 255, .72);
+      --sub: var(--muted);
       --settle: cubic-bezier(.22, 1, .36, 1);
     }
-    * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .36) transparent; }
+    * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
     [hidden] { display: none !important; }
-    html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; color: #ededed; user-select: none; }
+    html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; color: var(--text); user-select: none; }
     button { font: inherit; color: inherit; }
-    button:focus-visible { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 3px; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     /* Native radios and checkbox, drawn by what follows them. */
     input { position: absolute; opacity: 0; pointer-events: none; }
 
     /* The popup, as in settings.html. */
-    .backdrop { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .5); opacity: 0; }
+    .backdrop { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: var(--scrim); opacity: 0; }
     .is-open .backdrop { opacity: 1; animation: popup-fade 160ms ease-out; }
     .panel {
       width: min(640px, 100%);
@@ -37,8 +33,8 @@
       gap: 16px;
       padding: 20px;
       border-radius: 16px;
-      background: #1c1c1c;
-      box-shadow: inset 0 0 0 1px var(--line), 0 24px 60px rgba(0, 0, 0, .45);
+      background: var(--raised);
+      box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
     }
     .is-open .panel { animation: popup-in 240ms var(--settle); }
     .panel:focus { outline: 0; }
@@ -55,7 +51,7 @@
       left: 4px;
       width: calc((100% - 8px) / 3);
       border-radius: 8px;
-      background: #fff;
+      background: var(--accent);
       transform: translateX(calc(var(--index, 0) * 100%));
       transition: transform 320ms var(--settle);
     }
@@ -66,15 +62,15 @@
       place-items: center;
       height: 30px;
       border-radius: 8px;
-      color: #8a8a8a;
+      color: var(--muted);
       font-size: 12.5px;
       font-weight: 500;
       letter-spacing: -.01em;
       transition: color 260ms ease;
     }
-    .segmented label:hover input:not(:checked) + span { color: #e6e6e6; }
-    .segmented input:checked + span { color: #0a0a0a; }
-    .segmented input:focus-visible + span { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 5px; }
+    .segmented label:hover input:not(:checked) + span { color: var(--text); }
+    .segmented input:checked + span { color: var(--on-accent); }
+    .segmented input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 5px; }
 
     .choices { position: relative; flex: 1; min-height: 0; overflow: auto; margin: 0 -8px; padding: 2px 8px; }
     .options { animation: panel-enter 260ms var(--settle); }
@@ -94,16 +90,16 @@
     .is-list .option-body { height: 40px; padding: 0 12px; }
     .is-grid .option-body { flex-wrap: wrap; gap: 8px; padding: 8px; box-shadow: inset 0 0 0 1px var(--line); }
     .option:hover .option-body { box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .option input:checked + .option-body { box-shadow: inset 0 0 0 1.5px #fff; }
-    .option input:focus-visible + .option-body { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 1px; }
-    .picture { flex: 0 0 100%; aspect-ratio: 16 / 10; border-radius: 6px; overflow: hidden; background: #0a0a0a; }
+    .option input:checked + .option-body { box-shadow: inset 0 0 0 1.5px var(--accent); }
+    .option input:focus-visible + .option-body { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .picture { flex: 0 0 100%; aspect-ratio: 16 / 10; border-radius: 6px; overflow: hidden; background: var(--bg); }
     .picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
     .icon { flex: none; width: 16px; height: 16px; }
     .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; line-height: 1.4; letter-spacing: -.01em; }
 
     /* The empty state, small. */
     .empty-state { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; }
-    .empty-state strong { font-size: 13px; font-weight: 500; color: #fff; }
+    .empty-state strong { font-size: 13px; font-weight: 500; color: var(--strong); }
     .empty-state p { max-width: 44ch; margin: 0; font-size: 12px; line-height: 1.7; color: var(--sub); }
     .empty-state .outline-button { margin-top: 10px; }
 
@@ -113,9 +109,9 @@
     .checkbox-row { position: relative; display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 12.5px; letter-spacing: -.01em; }
     .checkbox-box { width: 18px; height: 18px; flex: none; display: grid; place-items: center; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line); transition: background-color 200ms ease, box-shadow 200ms ease; }
     .checkbox-row:hover .checkbox-box { box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .checkbox-row input:checked + .checkbox-box { background: #fff; box-shadow: inset 0 0 0 1px #fff; }
-    .checkbox-row input:focus-visible + .checkbox-box { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: 3px; }
-    .check-mark { width: 12px; height: 12px; fill: none; stroke: #0b0b0b; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 240ms cubic-bezier(.65, 0, .35, 1); }
+    .checkbox-row input:checked + .checkbox-box { background: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+    .checkbox-row input:focus-visible + .checkbox-box { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .check-mark { width: 12px; height: 12px; fill: none; stroke: var(--on-accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 240ms cubic-bezier(.65, 0, .35, 1); }
     .checkbox-row input:checked + .checkbox-box .check-mark { stroke-dashoffset: 0; transition-delay: 70ms; }
 
     /* The outline button. */
@@ -124,7 +120,7 @@
       padding: 0 16px;
       border: 0;
       border-radius: 10px;
-      color: #fff;
+      color: var(--strong);
       background: transparent;
       box-shadow: inset 0 0 0 1px var(--line);
       cursor: pointer;
@@ -172,7 +168,7 @@
 
   <!-- A tab without a favicon, as in the tab strip. -->
   <template id="globe">
-    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#848484" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="color: var(--dim)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
   </template>
 
   <script>

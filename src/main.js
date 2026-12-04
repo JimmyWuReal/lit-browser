@@ -15,7 +15,7 @@
 // A private window (⇧⌘N) browses in an in-memory session of its own and
 // keeps nothing once it closes (see privateSession), except the bookmarks
 // someone adds in it. Every window belongs to one profile (see openProfile).
-const { app, BrowserWindow, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage, screen, session, shell, systemPreferences, webContents, webFrameMain } = require('electron')
+const { app, BrowserWindow, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, screen, session, shell, systemPreferences, webContents, webFrameMain } = require('electron')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const fs = require('node:fs')
@@ -24,6 +24,7 @@ const { toUrl, webAddress, searchUrl, engineOf } = require('./url')
 const quickSearch = require('./quicksearch')
 const { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit } = require('./tabs')
 const settingsStore = require('./settings')
+const theme = require('./theme')
 const historyStore = require('./history')
 const bookmarkStore = require('./bookmarks')
 const tileStore = require('./tiles')
@@ -191,6 +192,26 @@ const windowsOf = (profile) => [...openWindows].filter((controls) => controls.pr
 // `shared` in src/settings.js.
 const shared = () => profiles[0].settings
 
+// The Theme and Accent color settings (see src/theme.js). Light or dark is
+// set for the whole app, so Lit's pages and web pages alike follow it; the
+// accent goes to each of Lit's own pages, which src/preload.js paints with.
+const LIT_PAGES = `${pathToFileURL(__dirname).href}/`
+const litPages = () => webContents.getAllWebContents().filter((each) => !each.isDestroyed() && each.getURL().startsWith(LIT_PAGES))
+const accentStyle = () => theme.accentStyle(shared().accentColor)
+let sentAccent = ''
+function applyTheme() {
+  nativeTheme.themeSource = shared().theme
+  const accent = JSON.stringify(accentStyle())
+  if (accent === sentAccent) return
+  sentAccent = accent
+  for (const page of litPages()) page.send('accent', accentStyle())
+}
+// A window's color shows before its page draws, and while it resizes.
+const windowColor = (isPrivate = false) => theme.windowColor(nativeTheme.shouldUseDarkColors, isPrivate)
+nativeTheme.on('updated', () => {
+  for (const win of BrowserWindow.getAllWindows()) win.setBackgroundColor(windowColor(controlsOf(win)?.isPrivate))
+})
+
 // Saves a changed list of profiles; returns whether it was saved. Names and
 // colors reach every window.
 function setProfileList(next) {
@@ -253,7 +274,7 @@ function newWindow(profile) {
     show: !quiet,
     fullscreenable: !quiet,
     title: 'Lit',
-    backgroundColor: '#000',
+    backgroundColor: windowColor(),
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 12 },
     webPreferences: { preload: PRELOAD },
@@ -1875,6 +1896,7 @@ function reopenClosed(focused) {
 // After a change: rebuild the menu for new shortcuts, and tell every window.
 function applySettings() {
   Menu.setApplicationMenu(buildMenu())
+  applyTheme()
   for (const profile of profiles) {
     for (const ses of sessionsOf(profile)) {
       applyDoNotTrack(ses, profile)
@@ -2025,8 +2047,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     fullscreenable: !quiet,
     minWidth: 480,
     minHeight: 320,
-    // Matches body's background in index.html.
-    backgroundColor: isPrivate ? '#0c0a12' : '#000',
+    // Matches the toolbar's --bg (src/theme.css).
+    backgroundColor: windowColor(isPrivate),
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 12 },
     // A private window's own pages (toolbar, popups, suggestions) use its
@@ -4083,6 +4105,10 @@ function buildMenu() {
   ])
 }
 
+// The accent, asked for by each of Lit's pages as it loads (src/preload.js).
+// Nothing private, so whoever asks is answered.
+ipcMain.on('accent', (event) => { event.returnValue = accentStyle() })
+
 // Toolbar messages, each checked against the window that sent it.
 const fromToolbar = (handler) => (event, ...args) => {
   const controls = windowsByToolbar.get(event.sender)
@@ -4440,6 +4466,7 @@ app.whenReady().then(async () => {
   if (swept !== profileList) setProfileList(swept)
   for (const profile of profileList.profiles) openProfile(profile)
   currentProfile = profiles.find((profile) => profile.id === profileList.last)
+  applyTheme()
   if (!shared().securityKeys) turnAwayPasskeys()
   adblock = createAdblock(path.join(root, 'adblock.bin'), { spares: sparesAds })
   // A saved engine is in use before any tab loads; first-time lists

@@ -6,24 +6,19 @@
     content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; script-src 'self' 'unsafe-inline'">
   <title>Bookmarks</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
+  <link rel="stylesheet" href="theme.css">
   <style>
     :root {
-      color-scheme: dark;
       font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-      --dim: #848484;
-      --line: rgba(255, 255, 255, .18);
-      --line-hover: rgba(255, 255, 255, .34);
-      --line-live: rgba(255, 255, 255, .72);
       --settle: cubic-bezier(.22, 1, .36, 1);
     }
     * { box-sizing: border-box; }
-    ::selection { color: #fff; background: rgba(255, 255, 255, .24); }
     /* A transparent layer over the whole window, so a click anywhere outside
        the panel closes it, as a menu would. */
-    html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; color: #ededed; }
+    html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; color: var(--text); }
     body { user-select: none; }
     button { font: inherit; color: inherit; }
-    button:focus-visible { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: -2px; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
     /* Opens like the Downloads panel, where main says (--x, --y). */
     .backdrop { position: fixed; inset: 0; }
@@ -36,8 +31,8 @@
       overflow: hidden auto;
       scrollbar-width: none;
       border-radius: 12px;
-      background: #1c1c1c;
-      box-shadow: inset 0 0 0 1px var(--line), 0 16px 40px rgba(0, 0, 0, .4);
+      background: var(--raised);
+      box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
       transform-origin: top;
     }
     .panel[hidden] { display: none; }
@@ -57,17 +52,17 @@
       border: 0;
       border-radius: 8px;
       background: transparent;
-      color: #d6d6d6;
+      color: var(--soft);
       font-size: 12.5px;
       letter-spacing: -.01em;
       text-align: left;
       transition: background-color 140ms ease-out, color 140ms ease-out;
     }
-    .row:hover, .row:focus-visible { color: #fff; background: rgba(255, 255, 255, .07); }
+    .row:hover, .row:focus-visible { color: var(--strong); background: var(--hover-strong); }
     .row span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     .row img { width: 14px; height: 14px; flex: 0 0 auto; border-radius: 3px; }
     .row svg { flex: 0 0 auto; color: var(--dim); }
-    .row.is-target { color: #fff; background: rgba(255, 255, 255, .07); }
+    .row.is-target { color: var(--strong); background: var(--hover-strong); }
     .row.is-dragged { opacity: .4; }
     /* Where a dragged bookmark would land. */
     .drop-mark {
@@ -77,7 +72,7 @@
       right: 10px;
       height: 2px;
       border-radius: 1px;
-      background: #fff;
+      background: var(--accent);
       opacity: 0;
       pointer-events: none;
       transform: translateY(var(--drop-y, 0));
@@ -102,7 +97,7 @@
       border: 0;
       border-radius: 8px;
       outline: 0;
-      color: #ededed;
+      color: var(--text);
       background: transparent;
       font: inherit;
       font-size: 13px;
@@ -121,7 +116,7 @@
     .select-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 9px 0 10px; text-align: left; cursor: pointer; }
     .select-trigger span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     .select-trigger svg { flex: 0 0 auto; color: var(--dim); transition: transform 320ms var(--settle), color 200ms ease; }
-    .select.is-open .select-trigger svg { transform: rotate(180deg); color: #fff; }
+    .select.is-open .select-trigger svg { transform: rotate(180deg); color: var(--strong); }
     .select-menu {
       position: fixed;
       z-index: 5;
@@ -135,8 +130,8 @@
       scrollbar-width: none;
       padding: 5px;
       border-radius: 12px;
-      background: #1c1c1c;
-      box-shadow: inset 0 0 0 1px var(--line), 0 16px 40px rgba(0, 0, 0, .4);
+      background: var(--raised);
+      box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
       opacity: 0;
       visibility: hidden;
       transform: translateY(-4px) scale(.98);
@@ -155,7 +150,7 @@
       border: 0;
       border-radius: 8px;
       background: transparent;
-      color: #a8a8a8;
+      color: var(--faint);
       font-size: 12.5px;
       letter-spacing: -.01em;
       text-align: left;
@@ -164,9 +159,9 @@
     }
     .select-menu button span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     .select-menu button svg { flex: 0 0 auto; }
-    .select-menu button:is(:hover, :focus-visible) { outline: 0; color: #fff; background: rgba(255, 255, 255, .07); }
-    .select-menu button[aria-selected='true'] { color: #fff; }
-    .error { margin: 0 0 10px; color: #ff8f8f; font-size: 12px; }
+    .select-menu button:is(:hover, :focus-visible) { outline: 0; color: var(--strong); background: var(--hover-strong); }
+    .select-menu button[aria-selected='true'] { color: var(--strong); }
+    .error { margin: 0 0 10px; color: var(--danger); font-size: 12px; }
     .error:empty { display: none; }
     .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
     .button {
@@ -185,8 +180,8 @@
     .button:active { transform: scale(.97); transition-duration: 55ms; }
     .button:focus-visible { outline-offset: 2px; }
     .button[hidden] { display: none; }
-    .button.is-primary { background: #ededed; color: #0a0a0a; box-shadow: none; }
-    .button.is-primary:hover { background: #fff; }
+    .button.is-primary { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+    .button.is-primary:hover { filter: brightness(1.08); }
 
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {

@@ -5,6 +5,19 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 const on = (channel, callback) => ipcRenderer.on(channel, (_event, value) => callback(value))
 
+// The accent color (src/theme.js) on :root, for src/theme.css: asked for
+// at once, so a page never draws in the wrong one, and again on a change.
+function paintAccent({ accent, onAccent }) {
+  const paint = () => {
+    document.documentElement.style.setProperty('--accent', accent)
+    document.documentElement.style.setProperty('--on-accent', onAccent)
+  }
+  if (document.documentElement) paint()
+  else document.addEventListener('DOMContentLoaded', paint, { once: true })
+}
+paintAccent(ipcRenderer.sendSync('accent'))
+on('accent', paintAccent)
+
 contextBridge.exposeInMainWorld('lit', {
   navigate: (input) => ipcRenderer.send('navigate', input),
   newTab: () => ipcRenderer.send('new-tab'),
