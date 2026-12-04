@@ -473,7 +473,8 @@
       pointer-events: none;
       transition: color 200ms ease;
     }
-    .address:focus-within svg { color: var(--accent); }
+    /* :has(:focus), not :focus-within, which stays lit while the window is in the background. */
+    .address:has(:focus) svg { color: var(--accent); }
     /* Room for the star, and for the zoom button while it shows. */
     .address.has-star { --end: 38px; }
     .address.is-zoomed { --end: 92px; }
@@ -711,7 +712,8 @@
     }
     .find.is-open { display: flex; animation: find-in 240ms var(--settle); }
     .find:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .find:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-glow); }
+    /* :has(:focus), not :focus-within, which stays lit while the window is in the background. */
+    .find:has(:focus) { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-glow); }
     .home .find { display: none; }
     @keyframes find-in { from { opacity: 0; transform: translateX(8px); } }
     .find input {
