@@ -119,6 +119,11 @@ const server = http.createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end('<!doctype html><title>Sign in</title><form action="/page/Thanks"><input id="user" name="user"><input id="password" name="password" type="password"><button>Sign in</button></form>')
   }
+  // The first step of a sign-in in two, its email field marked as one.
+  if (pathname === '/login-email') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end('<!doctype html><title>Sign in by email</title><form action="/login"><input id="email" type="email" autocomplete="email"><button>Next</button></form>')
+  }
   if (pathname === '/checkout') {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(CHECKOUT_PAGE)
@@ -648,6 +653,20 @@ test('a sent address and card are offered to be saved, then listed under their f
   const settings = await pageAt(new URL('../src/settings.html', `file://${__filename}`).href)
   const shown = () => settings.executeJavaScript(`[document.querySelector('.content h2')?.textContent, ...[...document.querySelectorAll('.autofill-list .site-name')].map((name) => name.textContent)].join()`)
   await waitFor(async () => (await shown()) === 'Autofill,Ana Lima,Visa •••• 4242', 'Settings at Autofill')
+  // Another address, with no flat: picking it empties what the first filled there.
+  await settings.executeJavaScript(`window.lit.settings.saveAddress(null, { name: 'Bo Chen', street: '9 Elm Rd', city: 'Taipei', postal: '100', country: 'Taiwan' })`)
+  await settings.executeJavaScript('window.lit.settings.close()')
+  await click('zip')
+  await waitFor(async () => (await listed()).length === 3, 'both addresses')
+  await clickAt(list, ...await middleOf(list, '#rows .row:nth-child(2)'))
+  await waitFor(async () => (await values('name', 'street', 'street2', 'city', 'zip', 'country')).join('|') === 'Bo Chen|9 Elm Rd||Taipei|100|TW', 'the other address filled')
+  // A sign-in's email field, which is an address's too, lists the site's
+  // logins (saved by the test before), whichever list is asked for first.
+  await page.executeJavaScript(`location.href = '/login-email'`)
+  tab = await waitForActive(win, loaded('Sign in by email'), 'the sign-in by email')
+  page = await pageAt(tab.url)
+  await clickAt(page, ...await middleOf(page, '#email'))
+  await waitFor(async () => (await listed()).at(-1) === 'Manage passwords…', 'the logins under the email field')
 })
 
 test('a permission request waits in the toolbar until answered', async (win) => {

@@ -155,9 +155,18 @@ function readSent(value) {
   return addresses.length || card?.['cc-number'] ? { addresses, card: card?.['cc-number'] ? card : null } : null
 }
 
-// Whether two addresses are the same place, however it was typed.
+// Whether two addresses are the same place, however it was typed: the
+// same street, every line of it, and a postal code or city the same in both,
+// with neither differing.
 const loose = (value) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
-const sameAddress = (a, b) => loose(lines(a.street)[0] || '') === loose(lines(b.street)[0] || '') && (loose(a.postal) === loose(b.postal) || loose(a.city) === loose(b.city))
+function sameAddress(a, b) {
+  if (loose(a.street) !== loose(b.street)) return false
+  // 1 the same, -1 different, 0 missing from either.
+  const agree = (key) => (loose(a[key]) && loose(b[key]) ? (loose(a[key]) === loose(b[key]) ? 1 : -1) : 0)
+  const postal = agree('postal')
+  const city = agree('city')
+  return postal >= 0 && city >= 0 && postal + city > 0
+}
 
 // What to offer to save from a form just sent, { addresses, card } as
 // src/forms.js sends them (by autocomplete name): the first of them not saved

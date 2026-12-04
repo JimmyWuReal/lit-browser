@@ -102,6 +102,14 @@ test('offerFor offers what is new: a card first, then an address', () => {
   // The same place, typed another way, is not new.
   assert.equal(a.offerFor(store, { addresses: [{ ...address, 'street-address': '1 main st.', 'postal-code': '12345 ' }] }, hide), null)
   assert.equal(a.offerFor(store, { addresses: [{ ...address, 'street-address': '2 Main St' }] }, hide).address.street, '2 Main St')
+  // Another flat in the building is another address.
+  assert.equal(a.offerFor(store, { addresses: [{ ...address, 'street-address': '1 Main St\nApt 3' }] }, hide).address.street, '1 Main St\nApt 3')
+  // As is the same street in another city, and one whose postal code differs.
+  store = a.putAddress(empty, a.addressFrom({ 'street-address': '1 Main St', 'address-level2': 'Springfield' })).store
+  assert.equal(a.offerFor(store, { addresses: [{ 'street-address': '1 Main St', 'address-level2': 'Shelbyville' }] }, hide).kind, 'address')
+  assert.equal(a.offerFor(store, { addresses: [{ 'street-address': '1 Main St', 'address-level2': 'Springfield', 'postal-code': '1' }] }, hide), null)
+  store = a.putAddress(empty, a.addressFrom({ 'street-address': '1 Main St', 'address-level2': 'Springfield', 'postal-code': '2' })).store
+  assert.equal(a.offerFor(store, { addresses: [{ 'street-address': '1 Main St', 'address-level2': 'Springfield', 'postal-code': '1' }] }, hide).kind, 'address')
 })
 
 test('describe names addresses and cards for lists', () => {

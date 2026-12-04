@@ -2495,8 +2495,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // cards ('address', 'card', for src/forms.js), then Manage…. In a view of
   // its own like the suggestions; the page keeps focus, and main handles the
   // keys. `fillList` is the list on show, or null: { kind, tab, frame, site,
-  // request, needsPassword, items, selected }. A click on it takes focus
-  // from the page, which closes it, so it lasts until it has faded.
+  // at, request, needsPassword, items, selected }, `at` being where its field
+  // is. A click on it takes focus from the page, which closes it, so it lasts
+  // until it has faded.
   let fillView = null
   let fillList = null
   let fillFading = null
@@ -2513,8 +2514,12 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
 
   function showFillList(kind, tab, frame, site, { request, x, top: fieldTop, y, width, needsPassword = false }) {
     const items = fillItems(kind, site)
-    // Nothing to list leaves another kind's list for the same click.
+    // Nothing to list leaves another kind's list for the same click. A field
+    // that is both a login's and an address's (an email, in a sign-in of two
+    // steps) keeps its logins, which src/page.js asks for first.
+    const at = `${x},${fieldTop}`
     if (!items.length) return (fillList?.kind === kind || fillList?.tab !== tab) && hideFillList()
+    if (kind !== 'login' && fillList?.kind === 'login' && fillList.tab === tab && fillList.at === at) return
     if (tab.id !== activeId || tab.error || popupOpen || !win.isFocused()) return hideFillList()
     if (!fillView) {
       fillView = new WebContentsView({ webPreferences: { preload: PRELOAD, session: ses } })
@@ -2528,7 +2533,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     clearTimeout(fillHide)
     fillFading = null
     items.push({ id: 'manage', title: MANAGE[kind], detail: '' })
-    fillList = { kind, tab, frame, site, request, needsPassword, items, selected: -1 }
+    fillList = { kind, tab, frame, site, at, request, needsPassword, items, selected: -1 }
     fillGeneration++
     const bounds = win.getContentBounds()
     const listWidth = Math.min(Math.max(Math.round(width * tab.zoom), kind === 'login' ? FILL_WIDTH : FILL_WIDE), bounds.width)

@@ -290,8 +290,9 @@ function start({ ipcRenderer }) {
     return true
   }
   // Fills the part `target` is in from `values`, but for what is already
-  // typed. A box of a number split in several gets its share. Answers the
-  // kinds of the selects it couldn't fill.
+  // typed, and empties what it filled before that `values` has nothing for.
+  // A box of a number split in several gets its share. Answers the kinds of
+  // the selects it couldn't fill.
   function fill(target, group, values, only = null) {
     const part = partAt(target)
     if (part?.group !== group) return new Set()
@@ -301,7 +302,13 @@ function start({ ipcRenderer }) {
       if (only && !only.has(kind)) continue
       const empty = field instanceof HTMLSelectElement || !field.value || filled.has(field) || field === target
       const value = valueFor(kind, values, { tag: field.localName, maxLength: field.maxLength, placeholder: field.getAttribute('placeholder') || '' }, kinds)
-      if (!empty || !value) continue
+      if (!value) {
+        // What the last one picked filled and this one has nothing for goes.
+        if (!only && filled.has(field) && !(field instanceof HTMLSelectElement) && field.value) put(field, kind, '')
+        filled.delete(field)
+        continue
+      }
+      if (!empty) continue
       // A split number: this box's share is what the boxes before it left.
       const run = fields.slice(0, i).reverse()
       const before = run.findIndex((each) => each.kind !== kind)
