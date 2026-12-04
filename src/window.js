@@ -176,6 +176,8 @@ function createWindows({
     const ids = () => tabs.map((tab) => tab.id)
     // The tab showing the page in `contents`, if one of this window's does.
     const tabOf = (contents) => tabs.find((tab) => tab.page === contents)
+    // Each page's tab, from the moment the page is made (see newView).
+    const pageTabs = new WeakMap()
     // Split view: two to SPLIT_MOST tabs laid out as a tree of rows and
     // columns (see src/tabs.js), or null. It shows while any of them is the
     // active tab, which the toolbar is for; clicking another page makes that
@@ -640,6 +642,10 @@ function createWindows({
       tab.page.loadURL(destination(input, profile.settings)).catch(() => {})
     }
 
+    // Searches for `text` with the chosen engine, even one that looks like
+    // an address: a search suggestion such as python.org.
+    const search = (text) => navigate(searchUrl(text, profile.settings.searchEngine))
+
     // Pops up a right-click menu of items from src/menus.js, at `at` ({ x, y },
     // in the window) or the pointer; `run` gets each chosen item's command and
     // arg. Shortcuts are only shown, since the application menu already answers
@@ -1031,7 +1037,7 @@ function createWindows({
     }
 
     // Address bar suggestions (src/suggestion-list.js).
-    const { suggest, pickSuggestion, selectSuggestion, hideSuggestions, suggestionsPage, closeSuggestions } = createSuggestionList({ win, profile, isPrivate, overlay, popupOpen: () => popupOpen, active, show, navigate })
+    const { suggest, pickSuggestion, selectSuggestion, hideSuggestions, suggestionsPage, closeSuggestions } = createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen: () => popupOpen, active, show, navigate, search })
 
     // Bookmarks and the new tab's shortcuts, in the bookmarks popup (src/bookmark-popup.js).
     const { bookmarksState, bookmarkPage, saveBookmark, openBookmark, showBookmarkMenu, listBookmarks, moveBookmark, removeBookmark, bookmarkListChanged, addTile, openTile, showTileMenu, moveTile } = createBookmarkPopup({ win, ses, profile, isPrivate, tabs, popups, active, popupOpen: () => popupOpen, openPopup, closePopup, navigate, addTab, popup, createWindow, underStar, changeSetting, toggleBookmarkBar, setBookmarks, setTiles, changeBookmarks, changeTiles, addIcon, findTileIcon })
@@ -1078,12 +1084,15 @@ function createWindows({
         win.webContents.focus()
         win.webContents.send(message)
       },
-      newView(webContents) {
+      newView(webContents, tab) {
         const view = new WebContentsView(webContents
           ? { webContents, webPreferences: PAGE_PREFERENCES }
           : { webPreferences: { ...PAGE_PREFERENCES, session: ses, devTools: !isPrivate } })
         // Extensions see each page as a tab (chrome.tabs), until it closes.
+        // The tab doesn't hold the page yet, so the library's taking a new
+        // page as the active one selects nothing; pageTabs says whose it is.
         if (!isPrivate) {
+          pageTabs.set(view.webContents, tab)
           profile.extensions.addTab(view.webContents, win)
           const tabId = view.webContents.id
           view.webContents.once('destroyed', () => profile.extensionRequests.tabClosed(tabId))
@@ -1179,6 +1188,7 @@ function createWindows({
       // Every tab but the active one, for the command palette.
       otherTabs: () => tabs.filter((tab) => tab.id !== activeId).map((tab) => ({ id: tab.id, title: tab.title, url: tab.pageUrl() })),
       navigate,
+      search,
       focusAddress,
       step: (delta) => activate(step(ids(), activeId, delta)),
       byNumber: (number) => activate(byNumber(ids(), number)),
@@ -1272,6 +1282,9 @@ function createWindows({
         if (tab) closeTab(tab.id)
       },
       indexOfPage: (page) => tabs.findIndex((tab) => tab.page === page),
+      // Whether the tab of `page` is on the new tab page, its page having
+      // loaded nothing; known as the page is made (see newView).
+      isBlankPage: (page) => pageTabs.get(page)?.started === false,
       pageAt: (index) => tabs[index]?.page,
       // chrome.tabs.duplicate and move, and search.query in a tab.
       duplicatePage(page) {

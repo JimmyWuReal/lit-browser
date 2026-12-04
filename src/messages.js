@@ -52,6 +52,7 @@ function registerMessages({
     if (controls) handler(controls, ...args)
   }
   ipcMain.on('navigate', fromToolbar((c, input) => typeof input === 'string' && c.navigate(input)))
+  ipcMain.on('search', fromToolbar((c, text) => typeof text === 'string' && c.search(text)))
   // The + button, which always adds the tab at the end.
   ipcMain.on('new-tab', fromToolbar((c) => c.newTab(true)))
   ipcMain.on('close-tab', fromToolbar((c, id, focus) => c.closeTab(id, focus !== false)))

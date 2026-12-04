@@ -15,10 +15,12 @@ const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
 
-// A fresh data folder, with ad blocking off so no lists download.
+// A fresh data folder, with ad blocking off so no lists download, and
+// search suggestions off so typing asks no search engine (one test turns
+// them on, answering for the engine).
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-e2e-'))
 app.setPath('userData', userData)
-fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ blockAds: false }))
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ blockAds: false, searchSuggestions: false }))
 
 // A Chrome extension, as the Web Store would have installed it into the
 // default profile's Extensions folder (<id>/<version>_0, its manifest
@@ -56,6 +58,8 @@ for (const [name, content] of Object.entries({
   browser.contextMenus.create({ id: 'lit-elsewhere', title: 'Lit Elsewhere Item', contexts: ['page'], documentUrlPatterns: ['https://elsewhere.example/*'] })
 })
 browser.commands.onCommand.addListener(() => {})
+// Its title says where a new tab was, once it may see (with tabs).
+browser.tabs.onCreated.addListener((tab) => { if (tab.url) browser.action.setTitle({ title: tab.url }) })
 browser.action.setBadgeText({ text: '7' })`,
   'content.js': "document.documentElement.dataset.litTest = 'on'",
   'popup.html': '<!doctype html><title>Lit Test Popup</title><p>Hello</p>',
@@ -424,6 +428,62 @@ test('a suggestion marks each typed word once, where it starts a word', async (w
   })()`), 'the marked suggestion')
   assert.deepEqual(title, ['Cobra ', ['Br'], 'ead'])
   await lit(win, 'closeSuggestions')
+})
+
+test('the search engine\'s suggestions follow the pages, and Enter on one searches for it', async (win) => {
+  await visit(win, 'Kiwi Tart')
+  // Google, the default engine, answering for itself.
+  const asked = []
+  session.defaultSession.protocol.handle('https', (request) => {
+    if (!request.url.startsWith('https://suggestqueries.google.com/')) return new Response(null, { status: 404 })
+    asked.push(request.url)
+    return new Response(JSON.stringify(['kiwi', ['kiwi', 'kiwi.com', 'kiwi bird']]))
+  })
+  const searchSuggestions = async (on) => {
+    await lit(win, 'openSettings')
+    const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+    await settings.executeJavaScript(`window.lit.settings.set('searchSuggestions', ${on})`)
+    clickMenu('Settings…', win)
+  }
+  await searchSuggestions(true)
+  const contents = win.webContents
+  const press = (keyCode) => {
+    contents.sendInputEvent({ type: 'keyDown', keyCode })
+    contents.sendInputEvent({ type: 'keyUp', keyCode })
+  }
+  try {
+    contents.focus()
+    await inToolbar(win, 'address.focus()')
+    await contents.insertText('kiwi')
+    const list = await pageAt(`file://${path.join(__dirname, '..', 'src', 'suggestions.html')}`)
+    const rows = () => list.executeJavaScript("[...document.querySelectorAll('.row')].map((row) => row.textContent.trim().replace(/\\s+/g, ' '))")
+    // The page first; then the searches, without the one typed.
+    const shown = await waitFor(async () => { const now = await rows(); return now.length === 3 && now }, 'the searches after the page')
+    assert.match(shown[0], /^Kiwi Tart/)
+    assert.deepEqual(shown.slice(1), ['kiwi.com', 'kiwi bird'])
+    assert.equal(asked.at(-1), 'https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=kiwi')
+    press('Down')
+    press('Down')
+    await waitFor(() => inToolbar(win, "address.value === 'kiwi.com'"), 'the search in the field')
+    await waitFor(() => list.executeJavaScript("document.querySelector('.row.is-selected')?.textContent.trim() === 'kiwi.com'"), 'the search selected in the list')
+    // A search, though it looks like an address.
+    // A form submits on the key's character.
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' })
+    contents.sendInputEvent({ type: 'char', keyCode: '\r' })
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' })
+    await waitForActive(win, (tab) => tab.url === 'https://www.google.com/search?q=kiwi.com', 'the search for kiwi.com')
+    // What starts like an address is not sent, even one that is searched for.
+    await inToolbar(win, 'address.focus(); address.select()')
+    const count = asked.length
+    await contents.insertText('kiwi.com?token=1')
+    await sleep(300)
+    assert.equal(await inToolbar(win, 'address.value'), 'kiwi.com?token=1')
+    assert.equal(asked.length, count)
+  } finally {
+    press('Escape')
+    session.defaultSession.protocol.unhandle('https')
+    await searchSuggestions(false)
+  }
 })
 
 test('Tab completes a quick search shortcut and keeps the address field focused', async (win) => {
@@ -909,6 +969,19 @@ test('an installed extension runs in pages, shows its button and menu item, open
     assert.ok(!fs.existsSync(update))
     dialog.showMessageBox = async () => ({ response: 0 })
     assert.equal((await install()).version, '1.1.0')
+    // Now with tabs, it and its popup see a tab on the new tab page at
+    // Chrome's address: AdBlock's popup says it isn't working when there is none.
+    const { router } = ElectronChromeExtensions.fromSession(session.defaultSession).ctx
+    await waitFor(() => router.listeners.get('tabs.onCreated')?.some((listener) => listener.extensionId === extensionId), 'the update\'s tabs.onCreated listener')
+    clickMenu('New Tab', win)
+    await waitForActive(win, (tab) => !tab.started, 'a new tab')
+    await waitFor(async () => (await button())?.title === 'chrome://newtab/', 'the new tab in tabs.onCreated')
+    for (const each of webContents.getAllWebContents()) if (each.getURL().endsWith('/popup.html')) each.close()
+    await waitFor(() => !webContents.getAllWebContents().some((each) => each.getURL().endsWith('/popup.html')), 'the popup to close')
+    await waitFor(() => button(), 'the updated extension\'s button')
+    await inToolbar(win, "document.querySelector('.extension-action').click()")
+    const reopened = await pageAt(`chrome-extension://${extensionId}/popup.html`)
+    assert.deepEqual(await reopened.executeJavaScript('chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => tabs.map((tab) => tab.url))'), ['chrome://newtab/'])
     const after = await settings.executeJavaScript(`window.lit.settings.removeExtension('${extensionId}')`)
     assert.ok(!after.extensions.some(({ id }) => id === extensionId))
   } finally {

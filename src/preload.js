@@ -7,6 +7,8 @@ const on = (channel, callback) => ipcRenderer.on(channel, (_event, value) => cal
 
 contextBridge.exposeInMainWorld('lit', {
   navigate: (input) => ipcRenderer.send('navigate', input),
+  // Searches for `text` with the search engine, even if it looks like an address.
+  search: (text) => ipcRenderer.send('search', text),
   newTab: () => ipcRenderer.send('new-tab'),
   // `focus: false` keeps keyboard focus in the toolbar.
   closeTab: (id, focus = true) => ipcRenderer.send('close-tab', id, focus),
@@ -122,7 +124,11 @@ contextBridge.exposeInMainWorld('lit', {
   // shortcut, [{ kind: 'site', id, name, alias, icon, shortcut }], else bookmarks and
   // pages from history, [{ url, title, bookmarked? }] ([] when none match or both are off); `rect` is { x, y, width },
   // where the list goes. `selectSuggestion` highlights one (-1 for none).
+  // onSuggestionsGrown is the search engine's suggestions arriving after,
+  // { text, items }: the whole list for `text`, its searches, { kind:
+  // 'search', text }, added at the end.
   suggest: (text, rect) => ipcRenderer.invoke('suggest', text, rect),
+  onSuggestionsGrown: (callback) => on('suggestions-grown', callback),
   selectSuggestion: (index) => ipcRenderer.send('suggestions-select', index),
   // `blur` when the field lost focus, maybe to a click on the list.
   closeSuggestions: (blur = false) => ipcRenderer.send('suggestions-close', blur),

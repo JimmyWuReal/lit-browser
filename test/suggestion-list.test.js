@@ -3,23 +3,33 @@ const assert = require('node:assert/strict')
 const { createSuggestionList, SUGGESTION_ROW, SUGGESTIONS_PAD, SUGGESTIONS_FADE } = require('../src/suggestion-list')
 const { fakeWindow, fakeOverlays } = require('./fake-window')
 
-function listOf({ isPrivate = false, settings = {}, popup = null } = {}) {
+// `answer` is what the search engine says to a suggestions request (or a
+// function of the request's URL), as fetched through the session.
+function listOf({ isPrivate = false, settings = {}, popup = null, answer = '[]' } = {}) {
   const win = fakeWindow()
   const { views, overlay } = fakeOverlays()
   const profile = {
-    settings: { quickSearch: true, quickSearchPrefix: '!', addressSuggestions: true, ...settings },
+    settings: { quickSearch: true, quickSearchPrefix: '!', addressSuggestions: true, searchSuggestions: true, searchEngine: 'google', ...settings },
     bookmarks: [{ id: 'b', title: 'Apples', url: 'https://apples.com/' }],
     visited: [{ url: 'https://apricots.com/', title: 'Apricots', time: 1 }],
   }
   const did = []
+  const fetched = []
+  const ses = {
+    fetch: async (url, options) => {
+      fetched.push({ url, options })
+      return { ok: true, text: async () => (typeof answer === 'function' ? answer(url) : answer) }
+    },
+  }
   const list = createSuggestionList({
-    win, profile, isPrivate, overlay,
+    win, ses, profile, isPrivate, overlay,
     popupOpen: () => popup,
     active: () => ({ id: 1 }),
     show: (tab) => did.push(['show', tab.id]),
     navigate: (url) => did.push(['navigate', url]),
+    search: (text) => did.push(['search', text]),
   })
-  return { list, win, views, did }
+  return { list, win, views, did, fetched }
 }
 const at = { x: 100, y: 40, width: 400 }
 
@@ -83,4 +93,45 @@ test('a list closed otherwise takes no more clicks, and gives back focus it took
   assert.deepEqual(did, [['show', 1]])
   list.closeSuggestions()
   assert.equal(views.suggestions.webContents.closed, true)
+})
+
+// Lets the engine's answer arrive.
+const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+test('the engine’s searches are added after the pages, without cookies, and searched when picked', async () => {
+  const { list, win, views, did, fetched } = listOf({ answer: '["ap", ["ap", "apple pie", "Apple Pie", "apricot jam"]]' })
+  list.suggest('ap', at)
+  const { generation } = views.suggestions.webContents.last('suggestions-show')[0]
+  assert.equal(fetched.length, 1)
+  assert.equal(fetched[0].options.credentials, 'omit')
+  await settle()
+  const shown = views.suggestions.webContents.last('suggestions-show')[0]
+  assert.deepEqual(shown.items.slice(2), [{ kind: 'search', text: 'apple pie' }, { kind: 'search', text: 'apricot jam' }])
+  // The same list, grown: a click on it still counts.
+  assert.equal(shown.generation, generation)
+  assert.equal(win.webContents.last('suggestions-grown')[0].items.length, 4)
+  list.pickSuggestion(2, generation)
+  assert.deepEqual(did, [['search', 'apple pie']])
+})
+
+test('no searches are asked for in a private window, for an address, or with the setting off', () => {
+  for (const [options, text] of [[{ isPrivate: true }, 'ap'], [{}, 'example.com/a'], [{ settings: { searchSuggestions: false } }, 'ap']]) {
+    const { list, fetched } = listOf(options)
+    list.suggest(text, at)
+    assert.deepEqual(fetched, [], text)
+  }
+})
+
+test('an answer for text since changed, or a list since closed, is dropped', async () => {
+  const { list, views, fetched } = listOf({ answer: (url) => `["", ["${decodeURIComponent(url.split('q=')[1].split('&')[0])} pie"]]` })
+  list.suggest('ap', at)
+  list.suggest('apr', at)
+  assert.equal(fetched[0].options.signal.aborted, true)
+  await settle()
+  assert.deepEqual(views.suggestions.webContents.last('suggestions-show')[0].items.at(-1), { kind: 'search', text: 'apr pie' })
+  list.suggest('apri', at)
+  list.hideSuggestions()
+  await settle()
+  // The list for apri, sent before it closed, never grows.
+  assert.deepEqual(views.suggestions.webContents.last('suggestions-show')[0].items.map((item) => item.url), ['https://apricots.com/'])
 })
