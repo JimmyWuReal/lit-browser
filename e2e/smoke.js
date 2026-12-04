@@ -562,10 +562,28 @@ test('a quick search site added in Settings searches from the address bar, until
   clickMenu('Settings…', win)
   await lit(win, 'navigate', '!lp Beta')
   await waitForActive(win, loaded('Beta'), 'Beta to load')
-  // Turned off, the toolbar no longer has it.
-  await lit(win, 'openSettings')
-  await inSettings(`document.querySelector('.quick-site[data-id] .toggle[aria-label="Search Local pages"]').click()`)
+  // Turned off in another window's Settings, the toolbar no longer has it,
+  // and a chip for it open meanwhile goes back to being text.
+  const contents = win.webContents
+  contents.focus()
+  await inToolbar(win, 'address.focus(); address.select()')
+  await contents.insertText('!lp')
+  await contents.insertText(' ')
+  await contents.insertText('Gamma')
+  await waitFor(() => inToolbar(win, `chip?.site.name === 'Local pages'`), 'a chip for the site')
+  const other = await openWindow()
+  await lit(other, 'openSettings')
+  const otherSettings = await waitFor(() => webContents.getAllWebContents().find((each) => each !== settings && each.getURL().endsWith('/settings.html')), 'the other Settings')
+  await waitFor(() => otherSettings.executeJavaScript(`(async () => {
+    [...document.querySelectorAll('.nav button')].find((button) => button.textContent.trim() === 'Search').click()
+    const toggle = document.querySelector('.toggle[aria-label="Search Local pages"]')
+    toggle?.click()
+    return Boolean(toggle)
+  })()`), 'the site\'s switch')
   await waitFor(() => inToolbar(win, `!quick.sites.some((site) => site.name === 'Local pages')`), 'the toolbar to drop the site')
+  assert.deepEqual(await inToolbar(win, '[Boolean(chip), address.value]'), [false, '!lp Gamma'])
+  await closeWindow(other)
+  await lit(win, 'openSettings')
   // Removed, it is gone from Settings too.
   await inSettings(`document.querySelector('[aria-label="Edit Local pages"]').click()
     ;[...document.querySelectorAll('.quick-list .edit-form button')].find((button) => button.textContent === 'Remove').click()`)

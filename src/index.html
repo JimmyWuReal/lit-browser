@@ -2758,12 +2758,19 @@
       const site = siteFor(alias)
       return site && { site, alias: alias.toLowerCase(), search: match[2], end: match[1].length + 1 }
     }
+    // The prefix and each site's shortcuts, to tell when they change (sent
+    // again with every settings change).
+    const shortcutsOf = (value) => JSON.stringify(value && [value.prefix, value.sites.map((site) => [site.id, site.aliases])])
     window.lit.onQuickSearch((next) => {
-      // Turned off, or a new prefix: the chip goes back into the field as
-      // the shortcut it was typed as.
-      // Rows listed for the old prefix no longer apply.
-      if (next?.prefix !== quick?.prefix && document.activeElement === address) closeSuggestions()
-      if (chip && next?.prefix !== quick.prefix) {
+      // Rows listed for other shortcuts no longer apply.
+      if (shortcutsOf(next) !== shortcutsOf(quick) && document.activeElement === address) closeSuggestions()
+      // The chip's site as it is now: renamed, it shows the new name. Turned
+      // off, with a new prefix, or its shortcut gone (turned off, or given
+      // to another site), the chip goes back into the field as the shortcut
+      // it was typed as, which is what Enter then sends.
+      const site = chip && next?.prefix === quick.prefix && next.sites.find((item) => item.id === chip.site.id && item.aliases.includes(chip.alias))
+      if (site) setChip({ site, alias: chip.alias })
+      else if (chip) {
         const text = fieldText()
         setChip(null)
         address.value = text
