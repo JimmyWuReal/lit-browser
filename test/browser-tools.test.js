@@ -266,6 +266,25 @@ test('release lets go of every page it attached to', async () => {
   assert.ok(agent.list.every((tab) => !tab.page.debugger.isAttached()))
 })
 
+test('once released, a tool still running sends the page nothing more', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  // The person stops the agent while its click waits for the page to draw.
+  page.debugger.sendCommand = new Proxy(page.debugger.sendCommand, {
+    apply(target, self, args) {
+      if (args[0] === 'Runtime.evaluate') tools.release()
+      return Reflect.apply(target, self, args)
+    },
+  })
+  const result = await tools.call('click', { ref: 'e2' })
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /stopped you/)
+  assert.deepEqual(page.sent('Input.dispatchMouseEvent'), [])
+  assert.equal(page.debugger.isAttached(), false)
+})
+
 test('an unknown tool is an error', async () => {
   const result = await createBrowserTools(fakeAgent()).call('evaluate', {})
   assert.equal(result.isError, true)

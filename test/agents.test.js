@@ -181,6 +181,32 @@ test('an agent refused is told so, and let go', async () => {
   fs.rmSync(folder, { recursive: true })
 })
 
+test('calls queued behind a refusal get it too, without asking again', async () => {
+  const { agents, socket, asked, folder } = setUp(() => null)
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  const results = await Promise.all([client.call('tabs'), client.call('snapshot'), client.call('tabs')])
+  assert.deepEqual(asked, ['Claude Code'])
+  assert.ok(results.every((result) => result.isError && /didn’t let/.test(result.content[0].text)))
+  await client.closed
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('turned off while a socket left behind is in the way, Lit neither listens nor removes it', async () => {
+  const { agents, socket, folder } = setUp()
+  fs.writeFileSync(socket, '')
+  // The file is in the way, and the setting goes off before Lit has found
+  // out, or checked whether anything listens on it.
+  agents.enable(true)
+  agents.enable(false)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(agents.listening(), false)
+  assert.equal(fs.statSync(socket).isFile(), true)
+  fs.rmSync(folder, { recursive: true })
+})
+
 test('Stop in its window lets the agent go, and forgets it was allowed', async () => {
   const { agents, socket, asked, windows, folder } = setUp()
   agents.enable(true)

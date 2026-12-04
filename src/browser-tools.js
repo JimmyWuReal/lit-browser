@@ -196,10 +196,13 @@ function createBrowserTools(agent) {
   // refs from its latest snapshot.
   const attached = new Set()
   const refsOf = new WeakMap()
+  // Once released, a tool still running sends nothing more.
+  let released = false
 
   // A DevTools protocol command to the page. The first attaches, and makes
   // the page act as if it has focus, as its window may not.
   async function cdp(page, method, params = {}) {
+    if (released) throw new ToolError('Lit stopped you.')
     if (page.isDestroyed()) throw new ToolError('The tab closed.')
     if (!page.debugger.isAttached()) {
       try {
@@ -421,8 +424,9 @@ function createBrowserTools(agent) {
     }
   }
 
-  // Lets go of every page it attached to, as the agent stops.
+  // Lets go of every page it attached to, as the agent stops, for good.
   function release() {
+    released = true
     for (const page of attached) {
       try {
         if (!page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach()

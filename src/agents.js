@@ -51,6 +51,9 @@ function nameOf(client) {
 }
 
 function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '' }) {
+  // Whether Lit should be listening (the setting), and the server, while it
+  // is or is trying to.
+  let wanted = false
   let server = null
   // Each agent connected, and how many there have been, to number them.
   const live = new Set()
@@ -106,7 +109,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
   // An agent, connected on `socket`: what browser-tools needs of it (see
   // there), kept to its own window and the tabs it opened there.
   function connect(socket) {
-    const agent = { id: ++count, name: nameOf(null), client: {}, profile: null, window: null, last: null, ended: false, socket }
+    const agent = { id: ++count, name: nameOf(null), client: {}, profile: null, window: null, last: null, ended: false, refused: null, socket }
     const windowOpen = () => Boolean(agent.window) && isOpen(agent.window)
     agent.tabs = () => (windowOpen() ? agent.window.agentTabs(agent) : [])
     // The tab on show in its window, if it is the agent's; else the one it
@@ -158,10 +161,13 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       call(name, args) {
         const run = queue.then(async () => {
           if (agent.ended) return { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
+          // Calls queued behind a refusal get it too, without asking again.
+          if (agent.refused) return { content: [{ type: 'text', text: agent.refused }], isError: true }
           try {
             await admit(agent)
           } catch (refusal) {
             // Refused, it is let go once it has the answer.
+            agent.refused = refusal.message
             setImmediate(() => end(agent))
             return { content: [{ type: 'text', text: refusal.message }], isError: true }
           }
@@ -203,15 +209,20 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
   // socket file left by a Lit that crashed is replaced; one another Lit
   // is listening on is left to it.
   function enable(on) {
+    wanted = on
     if (on && !server) listen(false)
     else if (!on && server) {
       const closing = server
       server = null
+      // Only a socket it bound is its own to remove.
+      const bound = closing.listening
       closing.close()
       for (const agent of [...live]) end(agent)
-      try {
-        fs.rmSync(socketPath(), { force: true })
-      } catch {}
+      if (bound) {
+        try {
+          fs.rmSync(socketPath(), { force: true })
+        } catch {}
+      }
     }
   }
 
@@ -226,7 +237,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       const probe = net.connect(at)
       probe.on('connect', () => probe.destroy())
       probe.on('error', () => {
-        if (server) return
+        if (server || !wanted) return
         try {
           fs.rmSync(at, { force: true })
         } catch {}
@@ -240,7 +251,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     const mask = process.umask(0o177)
     try {
       next.listen(at, () => {
-        if (server !== next) return next.close()
+        if (server !== next || !wanted) return next.close()
         try {
           fs.chmodSync(at, 0o600)
         } catch {}
