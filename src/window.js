@@ -55,11 +55,14 @@ const PRELOAD = path.join(__dirname, 'preload.js')
 
 // Keep in sync with .strip and .bar heights in index.html. With vertical
 // tabs the address row sits in the strip, a little taller, so the pages
-// start just under it.
+// start just under it. The row sits SIDE_BAR_DROP lower there, off the
+// window's top edge, and the window's buttons move down with it to stay level.
 const STRIP_HEIGHT = 38
 const BAR_HEIGHT = STRIP_HEIGHT + 44
-const SIDE_BAR_HEIGHT = 42
+const SIDE_BAR_DROP = 4
+const SIDE_BAR_HEIGHT = 42 + SIDE_BAR_DROP
 const barHeight = (settings) => (tabsPlace(settings) === 'top' ? BAR_HEIGHT : SIDE_BAR_HEIGHT)
+const windowButtons = (settings) => ({ x: 16, y: 12 + (tabsPlace(settings) === 'top' ? 0 : SIDE_BAR_DROP) })
 // The permission prompt's row under the address row; keep in sync with
 // .prompt in index.html. Pages move down by this while their tab asks.
 const PROMPT_HEIGHT = 44
@@ -168,7 +171,7 @@ function createWindows({
       // Matches the toolbar's --bg in src/theme.css.
       backgroundColor: windowColor(isPrivate),
       titleBarStyle: 'hiddenInset',
-      trafficLightPosition: { x: 16, y: 12 },
+      trafficLightPosition: windowButtons(profile.settings),
       // A private window's own pages (toolbar, popups, suggestions) use its
       // session too, so nothing of it lands in the profile on disk.
       webPreferences: { preload: PRELOAD, session: ses },
@@ -276,6 +279,7 @@ function createWindows({
       // Only showing or hiding the sidebar slides it; tabs moving to or from
       // the top, or a page going full screen, are at once, as the toolbar's are.
       const slides = tabsAt !== lastTabsAt && tabsAt !== 'top' && lastTabsAt !== 'top'
+      if (tabsAt !== lastTabsAt) win.setWindowButtonPosition(windowButtons(profile.settings))
       lastTabsAt = tabsAt
       // The page moves sideways with the sidebar, or into a pane, and the list
       // under its field would be left where it was, as when the window is

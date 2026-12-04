@@ -378,10 +378,11 @@
     body.vertical.no-tabs { --side: 0px; }
     body.sliding { transition: --side 260ms var(--settle); }
     /* The address row moves up into the strip (see .bar-slot), which is a
-       little taller so the row keeps a gap above the pages while the
-       strip's buttons stay level with the window's. */
-    body.vertical { --strip-height: 42px; }
-    .vertical .strip { margin-left: calc(-1 * var(--side)); padding-bottom: 4px; }
+       little taller so the row keeps a gap above the pages and off the
+       window's top edge (SIDE_BAR_DROP in window.js, which moves the
+       window's buttons down as far so the strip's stay level with them). */
+    body.vertical { --strip-height: 46px; }
+    .vertical .strip { margin-left: calc(-1 * var(--side)); padding: 4px var(--edge) 4px 80px; }
     .no-tabs .tabs { display: none; }
     /* Hidden, not gone, so it can slide out; it hides once it has. */
     .vertical.no-tabs .tabs { display: flex; visibility: hidden; }
@@ -467,7 +468,7 @@
     .vertical .bar-slot { display: block; flex: 1; align-self: stretch; anchor-name: --bar-slot; }
     .vertical:not(.home) .bar {
       position: fixed;
-      top: 0;
+      top: 4px;
       left: max(var(--side), anchor(--bar-slot left));
       right: anchor(--bar-slot right);
       height: 38px;
