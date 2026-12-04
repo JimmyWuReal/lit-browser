@@ -7,6 +7,8 @@ const on = (channel, callback) => ipcRenderer.on(channel, (_event, value) => cal
 
 contextBridge.exposeInMainWorld('lit', {
   navigate: (input) => ipcRenderer.send('navigate', input),
+  // Searches for `text` with the search engine, even if it looks like an address.
+  search: (text) => ipcRenderer.send('search', text),
   newTab: () => ipcRenderer.send('new-tab'),
   // `focus: false` keeps keyboard focus in the toolbar.
   closeTab: (id, focus = true) => ipcRenderer.send('close-tab', id, focus),

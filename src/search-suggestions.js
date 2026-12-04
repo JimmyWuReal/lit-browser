@@ -10,8 +10,14 @@ const LIMIT = 4
 
 const suggestionsUrl = (text, engine) => `${engineOf(engine).suggest}${encodeURIComponent(text.trim().toWellFormed())}`
 
-// Only words: an address being typed is not sent to the engine.
-const wanted = (text) => typeof text === 'string' && text.trim() !== '' && !isAddress(text)
+// What starts like an address, even one that would not open as one
+// (example.com?token=1, localhost:3000#a, me@example.com, a scheme): a
+// host and then a port, path, query or fragment, or nothing more.
+const ADDRESS_LIKE = /^(?:[a-z][\w+.-]*:\S|(?:[^\s/?#@]+@)?(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|[^\s/?#@:]+\.[a-z]{2,})(?:[:/?#]|$))/i
+
+// Only words: an address being typed, which can hold a token or a private
+// host, is not sent to the engine.
+const wanted = (text) => typeof text === 'string' && text.trim() !== '' && !isAddress(text) && !ADDRESS_LIKE.test(text.trim())
 
 // The searches in an engine's answer `body`, each once (ignoring case),
 // without what was typed itself, which the field already searches for.

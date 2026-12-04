@@ -1938,6 +1938,10 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     tab.page.loadURL(destination(input, profile.settings)).catch(() => {})
   }
 
+  // Searches for `text` with the chosen engine, even one that looks like
+  // an address: a search suggestion such as python.org.
+  const search = (text) => navigate(searchUrl(text, profile.settings.searchEngine))
+
   // Pops up a right-click menu of items from src/menus.js, at `at` ({ x, y },
   // in the window) or the pointer; `run` gets each chosen item's command and
   // arg. Shortcuts are only shown, since the application menu already answers
@@ -2463,7 +2467,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (item.kind === 'site') {
       win.webContents.focus()
       win.webContents.send('quick-search-pick', { id: item.id, alias: item.alias })
-    } else navigate(item.kind === 'search' ? item.text : item.url)
+    } else if (item.kind === 'search') search(item.text)
+    else navigate(item.url)
   }
 
   // Bookmarks. The popup shows one of two things at `at` ({ x, y } in the
@@ -2811,6 +2816,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     // Every tab but the active one, for the command palette.
     otherTabs: () => tabs.filter((tab) => tab.id !== activeId).map((tab) => ({ id: tab.id, title: tab.title, url: tab.pageUrl() })),
     navigate,
+    search,
     focusAddress,
     step: (delta) => activate(step(ids(), activeId, delta)),
     byNumber: (number) => activate(byNumber(ids(), number)),
@@ -3373,6 +3379,7 @@ const fromToolbar = (handler) => (event, ...args) => {
   if (controls) handler(controls, ...args)
 }
 ipcMain.on('navigate', fromToolbar((c, input) => typeof input === 'string' && c.navigate(input)))
+ipcMain.on('search', fromToolbar((c, text) => typeof text === 'string' && c.search(text)))
 // The + button, which always adds the tab at the end.
 ipcMain.on('new-tab', fromToolbar((c) => c.newTab(true)))
 ipcMain.on('close-tab', fromToolbar((c, id, focus) => c.closeTab(id, focus !== false)))

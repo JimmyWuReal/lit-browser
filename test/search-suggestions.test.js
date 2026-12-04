@@ -13,11 +13,14 @@ test('asks the chosen engine, falling back to Google', () => {
 
 test('asks only for words, not addresses', () => {
   assert.equal(wanted('lit browser'), true)
-  assert.equal(wanted('example.com:99999'), true)
   assert.equal(wanted('  '), false)
   assert.equal(wanted('example.com/path'), false)
   assert.equal(wanted('https://example.com'), false)
   assert.equal(wanted('localhost:5173'), false)
+  // Nor what only starts like one, though it would be searched for.
+  for (const text of ['example.com?token=abc', 'localhost:3000?token=abc', 'example.com#a', 'me@example.com', 'me@intranet.corp/x', '10.0.0.1?a', 'mailto:me', 'node.js', 'example.com:99999'])
+    assert.equal(wanted(text), false, text)
+  for (const text of ['hello.world tour', 'v1.2 release', 'e.g. kiwi', '10:30 pm', 'what is node.js']) assert.equal(wanted(text), true, text)
 })
 
 test('reads the searches from an OpenSearch answer', () => {

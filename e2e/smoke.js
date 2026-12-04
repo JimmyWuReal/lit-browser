@@ -428,14 +428,14 @@ test('a suggestion marks each typed word once, where it starts a word', async (w
   await lit(win, 'closeSuggestions')
 })
 
-test('the search engine\'s suggestions follow the pages, and arrow keys reach them', async (win) => {
+test('the search engine\'s suggestions follow the pages, and Enter on one searches for it', async (win) => {
   await visit(win, 'Kiwi Tart')
   // Google, the default engine, answering for itself.
   const asked = []
   session.defaultSession.protocol.handle('https', (request) => {
     if (!request.url.startsWith('https://suggestqueries.google.com/')) return new Response(null, { status: 404 })
     asked.push(request.url)
-    return new Response(JSON.stringify(['kiwi', ['kiwi', 'Kiwi fruit', 'kiwi bird']]))
+    return new Response(JSON.stringify(['kiwi', ['kiwi', 'kiwi.com', 'kiwi bird']]))
   })
   const searchSuggestions = async (on) => {
     await lit(win, 'openSettings')
@@ -458,18 +458,24 @@ test('the search engine\'s suggestions follow the pages, and arrow keys reach th
     // The page first; then the searches, without the one typed.
     const shown = await waitFor(async () => { const now = await rows(); return now.length === 3 && now }, 'the searches after the page')
     assert.match(shown[0], /^Kiwi Tart/)
-    assert.deepEqual(shown.slice(1), ['Kiwi fruit', 'kiwi bird'])
+    assert.deepEqual(shown.slice(1), ['kiwi.com', 'kiwi bird'])
     assert.equal(asked.at(-1), 'https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=kiwi')
     press('Down')
     press('Down')
-    assert.equal(await waitFor(() => inToolbar(win, "address.value === 'Kiwi fruit' && address.value"), 'the search in the field'), 'Kiwi fruit')
-    await waitFor(() => list.executeJavaScript("document.querySelector('.row.is-selected')?.textContent.trim() === 'Kiwi fruit'"), 'the search selected in the list')
-    // An address being typed is not sent. Escape puts back what was typed.
-    press('Escape')
+    await waitFor(() => inToolbar(win, "address.value === 'kiwi.com'"), 'the search in the field')
+    await waitFor(() => list.executeJavaScript("document.querySelector('.row.is-selected')?.textContent.trim() === 'kiwi.com'"), 'the search selected in the list')
+    // A search, though it looks like an address.
+    // A form submits on the key's character.
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' })
+    contents.sendInputEvent({ type: 'char', keyCode: '\r' })
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' })
+    await waitForActive(win, (tab) => tab.url === 'https://www.google.com/search?q=kiwi.com', 'the search for kiwi.com')
+    // What starts like an address is not sent, even one that is searched for.
+    await inToolbar(win, 'address.focus(); address.select()')
     const count = asked.length
-    await contents.insertText('.com')
-    assert.equal(await inToolbar(win, 'address.value'), 'kiwi.com')
+    await contents.insertText('kiwi.com?token=1')
     await sleep(300)
+    assert.equal(await inToolbar(win, 'address.value'), 'kiwi.com?token=1')
     assert.equal(asked.length, count)
   } finally {
     press('Escape')

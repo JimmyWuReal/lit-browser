@@ -2803,6 +2803,8 @@
       }
       const text = fieldText()
       if (!text.trim()) return
+      // A search suggestion left as it was is searched for, even python.org.
+      const searching = item?.kind === 'search' && text === item.text
       closeSuggestions()
       document.body.classList.remove('home')
       // What was typed stays until the page's real address arrives.
@@ -2810,7 +2812,8 @@
       setChip(null)
       address.value = text
       drawAddress()
-      window.lit.navigate(text)
+      if (searching) window.lit.search(text)
+      else window.lit.navigate(text)
       address.blur()
     })
 
