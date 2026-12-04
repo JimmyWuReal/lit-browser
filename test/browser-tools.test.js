@@ -298,6 +298,11 @@ test('once released, a tool still running sends the page nothing more', async ()
   assert.match(result.content[0].text, /stopped you/)
   assert.deepEqual(page.sent('Input.dispatchMouseEvent'), [])
   assert.equal(page.debugger.isAttached(), false)
+  // Nor does any tool after, even those that send the page nothing.
+  for (const [name, args] of [['open', { url: 'https://two.example/' }], ['tabs', { close: 1 }], ['screenshot']]) {
+    assert.match((await tools.call(name, args)).content[0].text, /stopped you/, name)
+  }
+  assert.equal(agent.list.length, 1)
 })
 
 test('a tab gone off the web is no longer the agent’s to read or use', async () => {

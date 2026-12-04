@@ -19,8 +19,9 @@
 // createAgents takes:
 // - folder(): Lit's data folder.
 // - profiles(): the profiles open, each as main keeps it.
-// - ask(name): asks the person whether to let the agent `name` control Lit;
-//   answers the profile picked, or null.
+// - ask(name, signal): asks the person whether to let the agent `name`
+//   control Lit, until `signal` aborts (the agent went); answers the
+//   profile picked, or null.
 // - createWindow(options): opens a window, as main does; isOpen(controls):
 //   whether one is still open.
 // - version: Lit's version, for the agent.
@@ -108,7 +109,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     // Asked in turn, unless an answer for the same harness came first.
     let profile = saved()
     if (!profile) {
-      const answer = asking.then(() => (agent.ended ? null : saved() || ask(agent.name)))
+      const answer = asking.then(() => (agent.ended ? null : saved() || ask(agent.name, agent.gone.signal)))
       asking = answer.catch(() => {})
       profile = await answer
     }
@@ -122,7 +123,8 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
   // An agent, connected on `socket`: what browser-tools needs of it (see
   // there), kept to its own window and the tabs it opened there.
   function connect(socket) {
-    const agent = { id: ++count, name: nameOf(null), client: {}, profile: null, window: null, last: null, ended: false, refused: null, key: '', socket }
+    // `gone` aborts as it ends, closing a question about it.
+    const agent = { id: ++count, name: nameOf(null), client: {}, profile: null, window: null, last: null, ended: false, refused: null, key: '', socket, gone: new AbortController() }
     const windowOpen = () => Boolean(agent.window) && isOpen(agent.window)
     agent.tabs = () => (windowOpen() ? agent.window.agentTabs(agent) : [])
     // The tab it picked or opened last, whichever tab the person looks at;
@@ -215,6 +217,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
   function end(agent, forget = false) {
     if (agent.ended) return
     agent.ended = true
+    agent.gone.abort()
     live.delete(agent)
     agent.release()
     if (agent.window && isOpen(agent.window)) agent.window.releaseAgent(agent)

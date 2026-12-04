@@ -76,7 +76,7 @@ function setUp(answer = () => PROFILES[0]) {
   const agents = createAgents({
     folder: () => folder,
     profiles: () => PROFILES,
-    ask: async (name) => { asked.push(name); return answer(name) },
+    ask: async (name, signal) => { asked.push(name); return answer(name, signal) },
     createWindow: windows.createWindow,
     isOpen: windows.isOpen,
     version: '9.9.9',
@@ -235,6 +235,29 @@ test('a call cancelled while the person is asked about it never runs', async () 
   allow()
   assert.ok(!(await client.call('tabs')).isError)
   assert.equal(windows.opened.length, 0)
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('a question about an agent that went closes, and the next is asked', async () => {
+  const signals = []
+  // The person never answers about Claude Code, whose question closes as
+  // it goes.
+  const { agents, socket, asked, folder } = setUp((name, signal) => {
+    if (name !== 'Claude Code') return PROFILES[0]
+    signals.push(signal)
+    return new Promise((resolve) => signal.addEventListener('abort', () => resolve(null)))
+  })
+  agents.enable(true)
+  await listening(agents)
+  const leaving = await connect(socket)
+  leaving.call('tabs')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  leaving.connection.destroy()
+  const next = await connect(socket, 'other-agent')
+  assert.ok(!(await next.call('tabs')).isError)
+  assert.deepEqual(asked, ['Claude Code', 'other-agent'])
+  assert.equal(signals[0].aborted, true)
   agents.enable(false)
   fs.rmSync(folder, { recursive: true })
 })

@@ -712,7 +712,8 @@ const { buildMenu, profileItems } = createAppMenu({
 // Asks the person whether to let the agent `name` control Lit, and as which
 // profile (src/agents.js); answers the profile, or null. Lit comes to the
 // front for it, as the agent waits on the answer.
-async function askAgent(name) {
+// The question closes once `signal` aborts, as the agent goes.
+async function askAgent(name, signal) {
   const choices = profiles.filter((profile) => !profile.deleted)
   const allow = choices.length > 1 ? choices.map((profile) => `Allow as ${profile.name}`) : ['Allow']
   app.focus({ steal: true })
@@ -722,9 +723,10 @@ async function askAgent(name) {
     defaultId: allow.length,
     cancelId: allow.length,
     message: `Let ${name} control Lit?`,
+    signal,
     detail: `${name} asks to browse in a Lit window of its own: to open pages, read them, and click and type in them, signed in to sites as ${choices.length > 1 ? 'the profile you pick' : 'you are in Lit'}. It never sees your other tabs, private windows, or saved passwords, addresses and cards. Stop it from its window at any time.`,
   })
-  return choices[response] ?? null
+  return signal.aborted ? null : choices[response] ?? null
 }
 
 // Coding agents driving Lit, while Allow agents to control Lit is on.

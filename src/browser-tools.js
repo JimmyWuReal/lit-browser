@@ -466,12 +466,18 @@ function createBrowserTools(agent) {
   }
 
   // Runs tool `name`, answering an MCP tool result: { content, isError? }.
+  // Released, it does nothing, and a tool still running answers nothing it
+  // found.
   async function call(name, args) {
+    const stopped = { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
+    if (released) return stopped
     const handler = Object.hasOwn(handlers, name) ? handlers[name] : null
     if (!handler) return { content: [{ type: 'text', text: `Lit has no tool ${name}.` }], isError: true }
     try {
-      return await handler(args && typeof args === 'object' ? args : {})
+      const result = await handler(args && typeof args === 'object' ? args : {})
+      return released ? stopped : result
     } catch (error) {
+      if (released) return stopped
       return { content: [{ type: 'text', text: error instanceof ToolError ? error.message : `Lit couldn’t do that: ${error.message}` }], isError: true }
     }
   }
