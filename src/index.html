@@ -133,7 +133,7 @@
       mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
     }
     /* The title makes room for the close button only while that shows. */
-    .tab:where(.is-active, :hover, :has(.tab-close:focus-visible)) .tab-select { padding-right: 28px; }
+    .tab:where(.is-active, :hover, :has(.tab-close:focus-visible)) .tab-select { padding-right: 31px; }
 
     .tab-icon { width: 14px; height: 14px; flex: 0 0 auto; display: grid; place-items: center; }
     .tab-icon img { width: 14px; height: 14px; border-radius: 3px; }
@@ -174,10 +174,12 @@
     }
     .icon-button:hover { color: var(--strong); background: var(--hover); }
     .icon-button:active { transform: scale(.94); }
+    /* Mirrors the tab's icon: its center is as far from the tab's right end
+       (7px + half its 20px) as the icon's is from the left (10px + 7px). */
     .tab-close {
       position: absolute;
       top: 4px;
-      right: 4px;
+      right: 7px;
       width: 20px;
       height: 20px;
       border-radius: 999px;
@@ -191,14 +193,14 @@
     .tab-audio {
       position: absolute;
       top: 4px;
-      right: 26px;
+      right: 29px;
       width: 20px;
       height: 20px;
       border-radius: 999px;
       animation: profile-in 200ms var(--settle);
     }
     .tab-audio[hidden] { display: none; }
-    .tab.has-audio .tab-select { padding-right: 50px; }
+    .tab.has-audio .tab-select { padding-right: 53px; }
     .tab-audio path { transition: opacity 180ms ease-out, transform 240ms var(--settle); transform-origin: 18px 12px; }
     .tab-audio:not(.is-muted) .cross,
     .tab-audio.is-muted .wave { opacity: 0; transform: scale(.5); }
@@ -517,8 +519,8 @@
     /* :has(:focus), not :focus-within, which stays lit while the window is in the background. */
     .address:has(:focus) svg { color: var(--accent); }
     /* Room for the star, and for the zoom button while it shows. */
-    .address.has-star { --end: 38px; }
-    .address.is-zoomed { --end: 92px; }
+    .address.has-star { --end: 42px; }
+    .address.is-zoomed { --end: 96px; }
     .address.has-star input, .address.is-zoomed input { padding-right: var(--end); }
 
     /* The page's address while it isn't being edited, drawn over the field's
@@ -541,11 +543,13 @@
     .shown-host { min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; color: var(--text); }
     .shown-after { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
-    /* Bookmarks the page, filled once it is. Shown on pages that can be. */
+    /* Bookmarks the page, filled once it is. Shown on pages that can be.
+       Mirrors the field's icon: its center is as far from the right end
+       (8px + half its 24px) as the icon's is from the left (13px + 7px). */
     .star {
       position: absolute;
       top: 50%;
-      right: 4px;
+      right: 8px;
       width: 24px;
       height: 24px;
       border-radius: 999px;
@@ -597,7 +601,7 @@
     .zoom {
       position: absolute;
       top: 50%;
-      right: 33px;
+      right: 37px;
       height: 22px;
       padding: 0 7px;
       border-radius: 999px;

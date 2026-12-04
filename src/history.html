@@ -117,7 +117,7 @@
       appearance: none;
       width: 100%;
       height: 36px;
-      padding: 0 32px 0 39px;
+      padding: 0 36px 0 39px;
       border: 0;
       border-radius: 999px;
       outline: 0;
@@ -135,10 +135,12 @@
     .search-icon { position: absolute; top: 50%; left: 14px; color: var(--dim); transform: translateY(-50%); pointer-events: none; transition: color 200ms ease; }
     /* :has(:focus), not :focus-within, which stays lit while the window is in the background. */
     .search-field:has(:focus) .search-icon { color: var(--accent); }
+    /* Mirrors the search icon: its center is as far from the right end
+       (9px + half its 24px) as the icon's is from the left (14px + 7px). */
     .search-clear {
       position: absolute;
       top: 6px;
-      right: 6px;
+      right: 9px;
       width: 24px;
       height: 24px;
       display: grid;
