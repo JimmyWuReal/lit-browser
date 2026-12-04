@@ -62,7 +62,7 @@
 
     /* The sidebar: search, then a jump to each stretch of time with how
        many pages it has. One thumb follows the stretch in view. */
-    .sidebar { min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 14px 12px; background: color-mix(in srgb, var(--panel) 70%, var(--bg)); box-shadow: inset -1px 0 0 var(--rule); }
+    .sidebar { min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 10px 12px 14px; background: color-mix(in srgb, var(--panel) 70%, var(--bg)); box-shadow: inset -1px 0 0 var(--rule); }
     .nav { position: relative; display: flex; flex-direction: column; gap: 2px; }
     .nav-thumb {
       position: absolute;
@@ -103,12 +103,14 @@
     /* The icon takes the label's color; the count sits at the right. */
     .nav button svg { flex: 0 0 auto; }
     .nav button span { flex: 1; }
-    .nav button small { font: 400 11px/1 'DM Mono', ui-monospace, monospace; color: var(--dim); font-variant-numeric: tabular-nums; }
+    .nav button small { font-size: 12px; font-weight: 400; color: var(--dim); font-variant-numeric: tabular-nums; }
     .nav button:not(.is-active):hover { color: var(--text); }
     .nav button.is-active { color: var(--strong); }
     .nav button.is-active svg { color: var(--accent); }
 
-    /* The search field, at the sidebar's height. */
+    /* The search field, centered on the title bar's line, its icon and
+       text in the jumps' columns. A fill, not an outline, so it doesn't
+       ring the panel's corner twice. */
     .search-field { position: relative; }
     .search-field input {
       -webkit-appearance: none;
@@ -120,16 +122,15 @@
       border-radius: 999px;
       outline: 0;
       color: var(--text);
-      background: transparent;
+      background: var(--hover);
       font-size: 13.5px;
       letter-spacing: -.01em;
-      box-shadow: inset 0 0 0 1px var(--line);
-      transition: box-shadow 200ms ease;
+      transition: box-shadow 200ms ease, background-color 200ms ease;
       user-select: text;
     }
     .search-field input::placeholder { color: var(--dim); }
-    .search-field input:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .search-field input:focus { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-glow); }
+    .search-field input:hover { background: var(--hover-strong); }
+    .search-field input:focus { background: transparent; box-shadow: inset 0 0 0 1px var(--accent); }
     .search-field input::-webkit-search-cancel-button { display: none; }
     .search-icon { position: absolute; top: 50%; left: 14px; color: var(--dim); transform: translateY(-50%); pointer-events: none; transition: color 200ms ease; }
     /* :has(:focus), not :focus-within, which stays lit while the window is in the background. */
