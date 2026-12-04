@@ -47,8 +47,8 @@ const TOOLS = [
   },
   {
     name: 'snapshot',
-    description: 'Answers the current tab’s page as an accessibility tree: each element’s role, name and state, with a ref to click, type or press keys on. Refs hold until the next snapshot.',
-    inputSchema: object({}),
+    description: 'Answers the current tab’s page as an accessibility tree: each element’s role, name and state, with a ref to click, type or press keys on. Refs hold until the next snapshot. A long page is cut; give `from` to read on.',
+    inputSchema: object({ from: { type: 'integer', minimum: 1, description: 'The line to start at, as a cut snapshot says. Leave it out for the top.' } }),
     annotations: { readOnlyHint: true },
   },
   {
@@ -58,11 +58,11 @@ const TOOLS = [
   },
   {
     name: 'type',
-    description: 'Replaces what is in a text field (or picks the option of a select whose text or value matches) with `text`, then presses Enter if `submit` is true, and answers the page’s snapshot after.',
+    description: 'Replaces what is in a text field (or picks the option of a select whose text or value matches) with `text`, then submits if `submit` is true (pressing Enter, or for a select submitting its form), and answers the page’s snapshot after.',
     inputSchema: object({
       ref,
       text: { type: 'string', description: 'The text to put in the field. Empty clears it.' },
-      submit: { type: 'boolean', description: 'Whether to press Enter after.' },
+      submit: { type: 'boolean', description: 'Whether to submit after, as Enter does.' },
     }, ['ref', 'text']),
   },
   {
@@ -170,15 +170,19 @@ function loadEnd(page, ms = LOAD_TIME) {
 // Run in the element `type` fills: a select picks the option named by the
 // text; a field is focused and what is in it selected, for the text to
 // replace. Answers { selected } or { ready }, or { error } saying why not.
-const PREPARE_FIELD = `function (text) {
+const PREPARE_FIELD = `function (text, submit) {
   if (this.tagName === 'SELECT') {
     const wanted = text.trim().toLowerCase()
     const option = [...this.options].find((each) => each.label.trim().toLowerCase() === wanted || each.value.toLowerCase() === wanted)
     if (!option) return { error: 'It has no option ' + JSON.stringify(text) + '. Its options: ' + [...this.options].map((each) => JSON.stringify(each.label.trim())).join(', ') + '.' }
     if (this.disabled) return { error: 'It is disabled.' }
+    this.focus()
     this.value = option.value
     this.dispatchEvent(new Event('input', { bubbles: true }))
     this.dispatchEvent(new Event('change', { bubbles: true }))
+    // Enter on a select submits nothing (on a Mac it opens its menu), so
+    // its form is submitted as Enter in one of its fields would.
+    if (submit) this.form?.requestSubmit()
     return { selected: option.label.trim() }
   }
   const field = this.tagName === 'TEXTAREA' || (this.tagName === 'INPUT' && !/^(checkbox|radio|file|button|submit|reset|image|range|color|hidden)$/i.test(this.type))
@@ -268,13 +272,13 @@ function createBrowserTools(agent) {
   }
 
   // The tab's page as text, its refs kept for the actions that follow.
-  async function read(tab, note = '') {
+  async function read(tab, note = '', from = 1) {
     const { page } = readable(tab)
     const [{ nodes }, { root }] = await Promise.all([
       cdp(page, 'Accessibility.getFullAXTree'),
       cdp(page, 'DOM.getDocument', { depth: -1 }),
     ])
-    const { text, refs } = snapshot(nodes, linksOf(root, root.baseURL || page.getURL()))
+    const { text, refs } = snapshot(nodes, linksOf(root, root.baseURL || page.getURL()), from)
     refsOf.set(page, refs)
     const error = agent.describeError(tab)
     return [
@@ -361,14 +365,13 @@ function createBrowserTools(agent) {
   async function type(page, backendNodeId, text, submit) {
     await cdp(page, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
     const { object: element } = await cdp(page, 'DOM.resolveNode', { backendNodeId })
-    const { result, exceptionDetails } = await cdp(page, 'Runtime.callFunctionOn', { objectId: element.objectId, functionDeclaration: PREPARE_FIELD, arguments: [{ value: text }], returnByValue: true })
+    const { result, exceptionDetails } = await cdp(page, 'Runtime.callFunctionOn', { objectId: element.objectId, functionDeclaration: PREPARE_FIELD, arguments: [{ value: text }, { value: Boolean(submit) }], returnByValue: true })
     const answer = result?.value
     if (exceptionDetails || !answer) throw new ToolError('That element can’t be typed into.')
     if (answer.error) throw new ToolError(answer.error)
-    if (answer.ready) {
-      if (text) await cdp(page, 'Input.insertText', { text })
-      else await press(page, 'Backspace')
-    }
+    if (!answer.ready) return
+    if (text) await cdp(page, 'Input.insertText', { text })
+    else await press(page, 'Backspace')
     if (submit) await press(page, 'Enter')
   }
 
@@ -400,8 +403,9 @@ function createBrowserTools(agent) {
       await loadEnd(tab.page)
       return reply(await read(tab))
     },
-    async snapshot() {
-      return reply(await read(current()))
+    async snapshot({ from }) {
+      if (from !== undefined && !(Number.isInteger(from) && from >= 1)) throw new ToolError('`from` is a line number, 1 or more.')
+      return reply(await read(current(), '', from))
     },
     async click({ ref: name }) {
       const tab = current()

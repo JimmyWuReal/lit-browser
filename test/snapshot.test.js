@@ -110,9 +110,15 @@ test('an empty page says so, and a long one is cut', () => {
   const rows = Array.from({ length: 3000 }, (_, index) => ['button', `Button number ${index}`])
   const { text, refs } = snapshot(tree(['RootWebArea', '', {}, ...rows]))
   assert.ok(text.length <= MAX_LENGTH + 100)
-  assert.match(text, /# … \d+ more lines cut\./)
+  const [, next] = text.match(/# … \d+ more lines cut\. Take a snapshot with from: (\d+) for the rest\.$/)
   // Every ref still names its element, even past the cut.
   assert.equal(refs.size, 3000)
+  // Read on from there, refs the same; the last part says nothing is cut.
+  const rest = snapshot(tree(['RootWebArea', '', {}, ...rows]), new Map(), Number(next))
+  assert.match(rest.text, new RegExp(`^# Lines ${next} to \\d+ of 3000\\.\n- button "Button number ${Number(next) - 1}" \\[ref=e${next}\\]`))
+  assert.ok(rest.text.length <= MAX_LENGTH + 200)
+  const last = snapshot(tree(['RootWebArea', '', {}, ...rows]), new Map(), 2999)
+  assert.equal(last.text, '# Lines 2999 to 3000 of 3000.\n- button "Button number 2998" [ref=e2999]\n- button "Button number 2999" [ref=e3000]')
 })
 
 test('linksOf finds each link’s address, resolved against the page, in shadow roots too', () => {

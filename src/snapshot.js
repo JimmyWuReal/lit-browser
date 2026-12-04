@@ -54,8 +54,10 @@ function attributes(node) {
 
 // `nodes` as getFullAXTree answers them; `links` maps a link's
 // backendDOMNodeId to its address (see linksOf). Answers { text, refs },
-// `refs` mapping each ref to its element's backendDOMNodeId.
-function snapshot(nodes, links = new Map()) {
+// `refs` mapping each ref to its element's backendDOMNodeId. A long page is
+// cut at MAX_LENGTH, saying where to go on `from` (a line number); refs
+// are the whole page's, wherever it starts.
+function snapshot(nodes, links = new Map(), from = 1) {
   const byId = new Map(nodes.map((node) => [node.nodeId, node]))
   const root = nodes.find((node) => !node.parentId) ?? nodes[0]
   const refs = new Map()
@@ -120,13 +122,19 @@ function snapshot(nodes, links = new Map()) {
   }
   write(merged(itemsOf(root)), 0)
 
-  let text = lines.join('\n')
-  if (text.length > MAX_LENGTH) {
-    const cut = text.lastIndexOf('\n', MAX_LENGTH)
-    const left = text.slice(cut + 1).split('\n').length
-    text = `${text.slice(0, cut)}\n# … ${left} more lines cut. Scroll, or act on what is above.`
+  if (!lines.length) return { text: '# The page has nothing to show yet.', refs }
+  const start = Math.min(Math.max(from, 1), lines.length)
+  const shown = []
+  let length = 0
+  for (const line of lines.slice(start - 1)) {
+    if (shown.length && length + line.length > MAX_LENGTH) break
+    shown.push(line)
+    length += line.length + 1
   }
-  return { text: text || '# The page has nothing to show yet.', refs }
+  const next = start + shown.length
+  if (start > 1) shown.unshift(`# Lines ${start} to ${next - 1} of ${lines.length}.`)
+  if (next <= lines.length) shown.push(`# … ${lines.length - next + 1} more lines cut. Take a snapshot with from: ${next} for the rest.`)
+  return { text: shown.join('\n'), refs }
 }
 
 // Each link's address, by backendDOMNodeId, from the DevTools protocol's

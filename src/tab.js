@@ -306,12 +306,12 @@ class Tab {
     // The page asked to be full screen (a video's button), or stopped.
     // Electron makes the window full screen with it; the toolbar hides.
     // One granted it only after its tab was left gives it back, as does one
-    // with a question in the toolbar.
+    // with a question in the toolbar, or an agent's, which would hide Stop.
     page.on('enter-html-full-screen', () => {
       this.fullScreen = 'on'
       host.pageEnteredFullScreen(this)
       host.sync()
-      if (!host.isActive(this) || this.prompts.length || this.signIns.length) this.leaveFullScreen()
+      if (!host.isActive(this) || this.prompts.length || this.signIns.length || this.agent) this.leaveFullScreen()
     })
     page.on('leave-html-full-screen', () => {
       this.fullScreen = null

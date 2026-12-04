@@ -180,14 +180,16 @@ const CHECKOUT_PAGE = `<!doctype html><title>Checkout</title>
   <button>Place order</button>
 </form>`
 // A page for an agent to read and use: a counter, a select, a password
-// already in its field, a form that greets, and a button under a cover.
+// already in its field, a form that greets, a button under a cover, and
+// one that asks for full screen.
 const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <h1>Agent page</h1>
 <p id="count">Count: 0</p>
 <button onclick="count.textContent = 'Count: ' + (++window.clicks)">Add one</button>
 <label>Color <select name="color" onchange="document.title = 'Picked ' + this.value"><option>Red</option><option>Blue</option></select></label>
-<form action="/page/Greeted"><label>Name <input name="name" value="old"></label><input type="password" aria-label="Secret" value="hunter2secret"><button>Send</button></form>
+<form action="/page/Greeted"><label>Name <input name="name" value="old"></label><input type="password" aria-label="Secret" value="hunter2secret"><label>Size <select name="size"><option>S</option><option>L</option></select></label><button>Send</button></form>
 <div style="position: relative"><button>Covered</button><div style="position: absolute; inset: 0; background: white"></div></div>
+<button onclick="document.documentElement.requestFullscreen()">Full screen</button>
 <script>window.clicks = 0</script>`
 // A video drawn from a canvas, with a sound of its own: a 20 Hz hum 60 dB
 // down, which no one hears but makes the tab count as playing sound. The
@@ -1405,6 +1407,17 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     const greeted = textOf(await client.call('type', { ref: refOf(picked, 'textbox "Name"'), text: 'Ada Lovelace', submit: true }))
     assert.match(greeted, /- Page Title: Greeted/)
     assert.match(greeted, /name=Ada\+Lovelace/)
+    // A select's form is sent by submitting it, not by Enter.
+    const sized = textOf(await client.call('navigate', { url: `${base}/agent` }))
+    const sent = textOf(await client.call('type', { ref: refOf(sized, 'combobox "Size"'), text: 'L', submit: true }))
+    assert.match(sent, /- Page URL: .*\/page\/Greeted\?name=old&size=L/)
+    // A page can't go full screen in an agent's tab, where it would hide Stop.
+    const full = textOf(await client.call('navigate', { url: `${base}/agent` }))
+    await client.call('click', { ref: refOf(full, 'button "Full screen"') })
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    const fullPage = await pageAt(`${base}/agent`)
+    assert.equal(await fullPage.executeJavaScript('Boolean(document.fullscreenElement)'), false)
+    assert.equal(agentWindow.isFullScreen(), false)
     // Navigate, then a key pressed on a field by ref; and refs not in the
     // latest snapshot.
     const reloaded = textOf(await client.call('navigate', { url: `${base}/agent` }))
