@@ -100,6 +100,8 @@ function createPermissionRequests({ windows }) {
   // service worker) is refused too. `store` is the session's choices.
   function onPermissionRequest(store, contents, permission, callback, details) {
     if (permission === 'display-capture') return isAgentPage(contents) ? callback(false) : onShareRequest(contents, callback, details)
+    // Nor does a page an agent works in write to the person's clipboard.
+    if (permission === 'clipboard-sanitized-write' && isAgentPage(contents)) return callback(false)
     const kinds = permissions.kindsOf(permission, details.mediaTypes, details.externalURL)
     if (!kinds) return callback(true)
     if (isAgentPage(contents)) return callback(false)

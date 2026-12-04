@@ -404,8 +404,12 @@ test('parseKey turns a key and its modifiers into a key event', () => {
   assert.deepEqual(parseKey('Meta+a', 'darwin').commands, ['selectAll'])
   assert.deepEqual(parseKey('Meta+Shift+z', 'darwin').commands, ['redo'])
   assert.deepEqual(parseKey('Meta+a', 'linux').commands, [])
-  // Nothing pastes: the clipboard is the person's.
-  for (const key of ['Meta+v', 'Meta+Shift+V', 'Control+v', 'Shift+Insert']) assert.throws(() => parseKey(key, 'darwin'), /can’t paste/, key)
+  // Nothing copies, cuts or pastes: the clipboard is the person's.
+  for (const key of ['Meta+v', 'Meta+Shift+V', 'Control+v', 'Shift+Insert', 'Meta+c', 'Meta+x', 'Control+C', 'Control+Insert', 'Shift+Delete']) {
+    assert.throws(() => parseKey(key, 'darwin'), /can’t copy, cut or paste/, key)
+  }
+  // Plain letters and Delete still type.
+  for (const key of ['c', 'Shift+X', 'Delete', 'Insert']) assert.doesNotThrow(() => parseKey(key, 'darwin'), key)
   assert.throws(() => parseKey('Hyper+a'), /isn’t a modifier/)
   assert.throws(() => parseKey('Explode'), /isn’t a key/)
   assert.throws(() => parseKey(''), /key to press/)

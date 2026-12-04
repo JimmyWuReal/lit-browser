@@ -108,10 +108,12 @@ const MODIFIERS = { Alt: 1, Option: 1, Control: 2, Ctrl: 2, Meta: 4, Cmd: 4, Com
 // On a Mac, ⌘ shortcuts for editing are the menu's, which a key event sent
 // to the page never reaches, so they go as the editing command itself.
 // Never paste: the clipboard is the person's, and could hold a password.
-const MAC_COMMANDS = { a: 'selectAll', c: 'copy', x: 'cut', z: 'undo' }
-// The keys that paste, on any system: ⌘V or Ctrl+V (with ⇧ too), ⇧Insert.
-const pastes = (key, modifiers) => (key.toLowerCase() === 'v' && Boolean(modifiers & (MODIFIERS.Control | MODIFIERS.Meta))) ||
-  (key === 'Insert' && Boolean(modifiers & MODIFIERS.Shift))
+const MAC_COMMANDS = { a: 'selectAll', z: 'undo' }
+// The keys that read or change the clipboard, on any system: ⌘ or Ctrl
+// with C, X or V (with ⇧ too), ⇧Insert, Ctrl+Insert and ⇧Delete.
+const usesClipboard = (key, modifiers) => (/^[cvx]$/i.test(key) && Boolean(modifiers & (MODIFIERS.Control | MODIFIERS.Meta))) ||
+  (key === 'Insert' && Boolean(modifiers & (MODIFIERS.Shift | MODIFIERS.Control))) ||
+  (key === 'Delete' && Boolean(modifiers & MODIFIERS.Shift))
 
 // A key as `press` takes it ('Enter', 'Shift+Tab', 'Meta+a', 'Control++')
 // as the DevTools protocol's key event fields: { key, code, keyCode, text,
@@ -146,7 +148,7 @@ function parseKey(combo, platform = process.platform) {
   } else {
     throw new ToolError(`${key} isn’t a key Lit knows. Use a single character, or one of ${Object.keys(NAMED_KEYS).slice(0, 16).join(', ')} or F1–F12.`)
   }
-  if (pastes(key, modifiers)) throw new ToolError('Agents can’t paste in Lit: the clipboard is the person’s. Type the text instead.')
+  if (usesClipboard(key, modifiers)) throw new ToolError('Agents can’t copy, cut or paste in Lit: the clipboard is the person’s. Type text instead.')
   const command = platform === 'darwin' && (modifiers & ~MODIFIERS.Shift) === MODIFIERS.Meta && MAC_COMMANDS[key.toLowerCase()]
   const commands = command ? [command === 'undo' && shift ? 'redo' : command] : []
   return { key, code, keyCode, text, modifiers, commands }

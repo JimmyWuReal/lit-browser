@@ -127,6 +127,9 @@ test('an agent’s tab is refused what Lit guards, whatever the site was allowed
   assert.equal(win.asked.length, 0)
   assert.equal(onPermissionCheck(store, page, 'clipboard-read', SITE, { isMainFrame: true }), false)
   assert.equal(onPermissionCheck(store, page, 'notifications', SITE, { isMainFrame: true }), false)
+  const write = answer()
+  onPermissionRequest(store, page, 'clipboard-sanitized-write', write.callback, { isMainFrame: true, requestingUrl: `${SITE}/room` })
+  assert.deepEqual(write.answers, [false])
   // What Lit doesn't guard, it still has.
   const full = answer()
   onPermissionRequest(store, page, 'fullscreen', full.callback, { isMainFrame: true, requestingUrl: `${SITE}/room` })
