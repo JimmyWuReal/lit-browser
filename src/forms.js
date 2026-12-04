@@ -165,17 +165,26 @@ function countryName(code) {
     return ''
   }
 }
+// The month an option's words name (April, Apr, 04 - April, 4), 1 to 12, or 0.
+function monthNamed(text) {
+  const words = loose(text).split(' ')
+  const named = MONTH_NAMES.findIndex((name) => words.some((word) => word.length >= 3 && name.startsWith(word)))
+  if (named >= 0) return named + 1
+  const number = words.find((word) => /^\d{1,2}$/.test(word))
+  return number && Number(number) >= 1 && Number(number) <= 12 ? Number(number) : 0
+}
 function optionFor(options, kind, value) {
   if (!value) return -1
   const wanted = loose(value)
-  const exact = options.findIndex((option) => loose(option.value) === wanted || loose(option.text) === wanted)
-  if (exact >= 0) return exact
-  const number = (text) => (/^\d+$/.test(loose(text)) ? Number(loose(text)) : NaN)
+  // A month by what its option says, as some sites count their values from 0.
   if (kind === 'cc-exp-month') {
     const month = Number(value)
     if (!(month >= 1 && month <= 12)) return -1
-    return options.findIndex((option) => number(option.value) === month || number(option.text) === month || MONTH_NAMES[month - 1].startsWith(loose(option.text).slice(0, 3) || '-') || loose(option.text).startsWith(MONTH_NAMES[month - 1]))
+    const said = options.findIndex((option) => monthNamed(option.text) === month)
+    return said >= 0 ? said : options.findIndex((option) => !monthNamed(option.text) && Number(option.value) === month)
   }
+  const exact = options.findIndex((option) => loose(option.value) === wanted || loose(option.text) === wanted)
+  if (exact >= 0) return exact
   if (kind === 'cc-exp-year') return options.findIndex((option) => [option.value, option.text].some((each) => loose(each) === value.slice(2)))
   if (kind === 'country') {
     return options.findIndex((option) => countryName(option.value) === wanted || countryName(option.text) === wanted || (countryName(value) && [loose(option.value), loose(option.text)].includes(countryName(value))))
@@ -200,10 +209,18 @@ function insecureUrl(url) {
 }
 
 // What a sent form's select holds: its option's text for a country or region
-// (its value may be a code), its value otherwise.
-const selectedOf = (kind, { value, text }) => (kind === 'country' || kind === 'address-level1' ? text || value : value || text)
+// (its value may be a code), the month its text names, its value otherwise.
+function selectedOf(kind, { value, text }) {
+  if (kind === 'cc-exp-month' && monthNamed(text)) return String(monthNamed(text))
+  return kind === 'country' || kind === 'address-level1' ? text || value : value || text
+}
 
 function start({ ipcRenderer }) {
+  // A form's own action and fields, which a field named `action` or
+  // `elements` would otherwise stand in for.
+  const native = (name) => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, name).get
+  const actionOf = (form) => native('action').call(form)
+  const elementsOf = (form) => [...native('elements').call(form)]
   // Shown, at a size that can be seen, and not moved off the page's left or
   // top: a page could hide fields there to be filled with more than it shows.
   function visible(field) {
@@ -228,8 +245,8 @@ function start({ ipcRenderer }) {
 
   // The fields that go with one: its form's, else those in no form around it.
   function fieldsWith(element) {
-    const form = element.form ?? element.closest?.('form')
-    const all = form ? [...form.elements] : [...element.getRootNode().querySelectorAll(CONTROLS)].filter((each) => !each.form)
+    const form = element instanceof HTMLFormElement ? element : element.form ?? element.closest?.('form')
+    const all = form ? elementsOf(form) : [...element.getRootNode().querySelectorAll(CONTROLS)].filter((each) => !each.form)
     return all.filter(usable)
   }
 
@@ -253,7 +270,7 @@ function start({ ipcRenderer }) {
   // Whether a form, or any of its buttons, sends where a card isn't safe.
   function sendsInsecurely(form) {
     if (!form) return false
-    const actions = [form.action, ...[...form.elements].filter((each) => each.hasAttribute('formaction')).map((each) => each.formAction)]
+    const actions = [actionOf(form), ...elementsOf(form).filter((each) => each.hasAttribute('formaction')).map((each) => each.formAction)]
     return actions.some(insecureUrl)
   }
 
@@ -405,4 +422,4 @@ function start({ ipcRenderer }) {
 
 if (typeof window !== 'undefined') {
   if (window === window.top && /^https?:$/.test(location.protocol)) start(require('electron'))
-} else module.exports = { kindOf, sectionsOf, fills, valueFor, optionFor, selectedOf, insecureUrl, words }
+} else module.exports = { kindOf, sectionsOf, fills, valueFor, optionFor, monthNamed, selectedOf, insecureUrl, words }

@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { kindOf, sectionsOf, fills, valueFor, optionFor, selectedOf, insecureUrl, words } = require('../src/forms')
+const { kindOf, sectionsOf, fills, valueFor, optionFor, monthNamed, selectedOf, insecureUrl, words } = require('../src/forms')
 
 const kind = (text, rest = {}) => kindOf({ text, ...rest })?.kind ?? null
 
@@ -109,6 +109,10 @@ test('optionFor finds a select\'s option however it is written', () => {
   assert.equal(optionFor(options({ value: 'CA', text: 'CA - California' }, { value: 'NY', text: 'NY - New York' }), 'address-level1', 'New York'), 1)
   assert.equal(optionFor(options({ value: '1', text: 'Québec' }), 'address-level1', 'quebec'), 0)
   assert.equal(optionFor(options('Alabama'), 'address-level1', 'Ohio'), -1)
+  // Values counted from 0: the words say which month it is.
+  const fromZero = [{ value: '', text: 'Month' }, ...['January', 'February', 'March', 'April', 'May'].map((text, i) => ({ value: String(i).padStart(2, '0'), text }))]
+  assert.equal(optionFor(fromZero, 'cc-exp-month', '04'), 4)
+  assert.equal(optionFor(options({ value: '3', text: '04 - Apr' }), 'cc-exp-month', '04'), 0)
   assert.equal(optionFor(options('1'), 'cc-exp-month', ''), -1)
   assert.equal(optionFor(options('1'), 'cc-exp-month', 'x'), -1)
 })
@@ -116,7 +120,12 @@ test('optionFor finds a select\'s option however it is written', () => {
 test('a sent country or region is its option\'s text, anything else its value', () => {
   assert.equal(selectedOf('country', { value: 'TW', text: 'Taiwan' }), 'Taiwan')
   assert.equal(selectedOf('address-level1', { value: 'CA', text: 'California' }), 'California')
-  assert.equal(selectedOf('cc-exp-month', { value: '04', text: 'April' }), '04')
+  assert.equal(selectedOf('cc-exp-month', { value: '03', text: 'April' }), '4')
+  assert.equal(selectedOf('cc-exp-month', { value: '04', text: 'Month' }), '04')
+  assert.equal(monthNamed('Sept'), 9)
+  assert.equal(monthNamed('12'), 12)
+  assert.equal(monthNamed('Mo'), 0)
+  assert.equal(monthNamed('2027'), 0)
 })
 
 test('a form sending over plain http is insecure, but to this Mac', () => {

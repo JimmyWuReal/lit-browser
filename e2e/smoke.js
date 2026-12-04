@@ -7,7 +7,7 @@
 //
 // Each test opens a window of its own and closes it when done. Nothing here
 // needs the network, the Keychain or a window on screen.
-const { app, BrowserWindow, Menu, dialog, safeStorage, session, systemPreferences, webContents } = require('electron')
+const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, systemPreferences, webContents } = require('electron')
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
@@ -636,6 +636,22 @@ test('a sent address and card are offered to be saved, then listed under their f
   await waitFor(async () => (await listed()).join().startsWith('Visa •••• 4242 Expires 04/30'), 'the saved card under the field')
   await pick()
   await waitFor(async () => (await values('number', 'expiry', 'csc')).join('|') === '4242424242424242|04 / 30|', 'the card filled, but for its security code')
+  // A form that would send the card over plain http lists no cards, though
+  // a field named action stands in for its own.
+  const asked = []
+  const listen = (_event, value) => asked.push(value.group)
+  ipcMain.on('autofill-field', listen)
+  await page.executeJavaScript(`{
+    const form = document.querySelector('form')
+    form.setAttribute('action', 'http://shop.example/pay')
+    form.append(Object.assign(document.createElement('input'), { type: 'hidden', name: 'action', value: '/safe' }))
+  }`)
+  await click('expiry')
+  await click('city')
+  await waitFor(() => asked.includes('address'), 'the address field to ask')
+  ipcMain.removeListener('autofill-field', listen)
+  assert.deepEqual(asked, ['address'])
+  await page.executeJavaScript(`document.querySelector('form').setAttribute('action', '/page/Thanks')`)
   // Manage… opens Settings at Autofill, which lists both.
   await click('zip')
   await waitFor(async () => (await listed()).length === 2, 'the address list again')
