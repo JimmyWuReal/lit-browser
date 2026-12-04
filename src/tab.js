@@ -24,10 +24,9 @@
 //   show, without moving focus; mayTakeFocus() says whether a page coming
 //   up may take focus (the window has it, and not its toolbar);
 //   focusToolbar(message) gives the toolbar focus, telling it where.
-//   The page's view: newView(webContents) makes one, for `webContents` or
-//   a new page in the window's session; addView(view), once the tab holds
-//   its page, puts it in the window, hidden, under the popups, lays it out,
-//   and shows it to extensions as a tab; removeView(view).
+//   The page's view: newView(webContents, tab) makes one, for `webContents`
+//   or a new page in the window's session; addView(view) puts it in the
+//   window, hidden, under the popups, and lays it out; removeView(view).
 //   The page's input: pagePressed(tab) and pageReleased(tab) (a click on a
 //   page, which in split view makes it active), contextMenu(page, params),
 //   popup(items, run, at) (a menu from src/menus.js), fillListKey(key)
@@ -175,7 +174,7 @@ class Tab {
     // the like) to the profile on disk, whatever the session. A page opened
     // by another needs PAGE_PREFERENCES both here and in its opener's
     // setWindowOpenHandler, or its frames miss them.
-    const view = host.newView(webContents)
+    const view = host.newView(webContents, this)
     // `page` keeps the WebContents itself: once it is destroyed (a popup
     // calling window.close(), or the tab going to sleep), Electron clears
     // `view.webContents`.
