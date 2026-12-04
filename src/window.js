@@ -67,9 +67,10 @@ const SIGN_IN_NOTE = 18
 // index.html.
 const BOOKMARKS_HEIGHT = 34
 // With Frame pages on, a page is a rounded card this far in from the
-// window's sides and bottom; keep in sync with .framed .error in index.html.
+// window's sides and bottom; keep PAGE_RADIUS in sync with --round-card in
+// theme.css.
 const PAGE_INSET = 6
-const PAGE_RADIUS = 10
+const PAGE_RADIUS = 16
 // With vertical tabs, the sidebar down the window's left, which pages start
 // right of while it shows, is as wide as the Tab sidebar width setting, its
 // edge dragged to change it, within the limits of SIDEBAR in src/tabs.js.
