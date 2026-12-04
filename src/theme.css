@@ -1,0 +1,127 @@
+/* Lit's colors, for every one of its own pages (the toolbar, its popups and
+   the profile picker). Each page links this before its own styles and uses
+   only these tokens, so Appearance > Theme restyles all of them at once.
+
+   Light or dark follows prefers-color-scheme, which main sets for the whole
+   app from the Theme setting (nativeTheme.themeSource). The accent comes
+   from the Accent color setting: src/preload.js puts it on :root as
+   --accent and --on-accent (the text that reads on it); the orange here is
+   only what shows before it does. Window colors are in src/theme.js too,
+   for the windows main makes. */
+:root {
+  color-scheme: dark;
+  --accent: #ff6a2b;
+  --on-accent: #fff;
+  --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
+  --accent-glow: color-mix(in srgb, var(--accent) 24%, transparent);
+
+  /* Surfaces, back to front: the window, a page's card, rows on it, and
+     popups over everything. */
+  --bg: #000;
+  --card: #111;
+  --panel: #141414;
+  --raised: #1c1c1c;
+  /* The active tab, a section, a chosen segment. */
+  --thumb: #1c1c1c;
+  --thumb-shadow: none;
+  /* A filled circle or chip on a surface (shortcut icons, letters). */
+  --well: #1f1f1f;
+  --letter: #333;
+
+  /* Text, strongest to faintest. */
+  --strong: #fff;
+  --text: #ededed;
+  --soft: #bdbdbd;
+  --faint: #a0a0a0;
+  --muted: #8a8a8a;
+  --dim: #848484;
+
+  /* Hairlines, and fills that show on hover. */
+  --line: rgba(255, 255, 255, .16);
+  --line-hover: rgba(255, 255, 255, .32);
+  --line-live: var(--accent);
+  --rule: rgba(255, 255, 255, .08);
+  --hover: rgba(255, 255, 255, .06);
+  --hover-strong: rgba(255, 255, 255, .1);
+  --press: rgba(255, 255, 255, .14);
+
+  --scrim: rgba(0, 0, 0, .5);
+  --shadow: 0 24px 60px rgba(0, 0, 0, .45);
+  --scrollbar: rgba(255, 255, 255, .36);
+  /* Over a background image: a frosted fill, and a shade for text. */
+  --frost: rgba(9, 9, 9, .62);
+  --image-shade: rgba(0, 0, 0, .3);
+  --text-shade: 0 1px 12px rgba(0, 0, 0, .9);
+
+  --danger: #ff8a80;
+  --danger-fill: #e5484d;
+  --warn: #f0b866;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #ececee;
+    --card: #fff;
+    --panel: #f7f7f8;
+    --raised: #fff;
+    --thumb: #fff;
+    --thumb-shadow: 0 0 0 1px rgba(0, 0, 0, .06), 0 1px 3px rgba(0, 0, 0, .1);
+    --well: #f0f0f2;
+    --letter: #dcdce0;
+
+    --strong: #000;
+    --text: #1c1c1e;
+    --soft: #3c3c40;
+    --faint: #5c5c62;
+    --muted: #6c6c72;
+    --dim: #8a8a90;
+
+    --line: rgba(0, 0, 0, .12);
+    --line-hover: rgba(0, 0, 0, .24);
+    --rule: rgba(0, 0, 0, .07);
+    --hover: rgba(0, 0, 0, .045);
+    --hover-strong: rgba(0, 0, 0, .07);
+    --press: rgba(0, 0, 0, .1);
+
+    --scrim: rgba(0, 0, 0, .22);
+    --shadow: 0 24px 60px rgba(0, 0, 0, .16), 0 2px 8px rgba(0, 0, 0, .06);
+    --scrollbar: rgba(0, 0, 0, .3);
+    --frost: rgba(255, 255, 255, .7);
+    --image-shade: rgba(255, 255, 255, .3);
+    --text-shade: 0 1px 12px rgba(255, 255, 255, .9);
+
+    --danger: #d92d20;
+    --danger-fill: #e5484d;
+    --warn: #a15c00;
+  }
+}
+
+/* A private window (the toolbar's body, and its popups') is a shade of
+   violet instead of grey. */
+.private {
+  --bg: #0c0a12;
+  --card: #14111c;
+  --panel: #15111f;
+  --thumb: #1c1729;
+  --line: rgba(196, 181, 253, .2);
+  --line-hover: rgba(196, 181, 253, .38);
+  --dim: #8b84a0;
+  --violet: #c4b5fd;
+  --violet-fill: rgba(167, 139, 250, .12);
+}
+@media (prefers-color-scheme: light) {
+  .private {
+    --bg: #ebe7f5;
+    --card: #fcfbff;
+    --panel: #f6f3fd;
+    --thumb: #fff;
+    --line: rgba(91, 33, 182, .16);
+    --line-hover: rgba(91, 33, 182, .3);
+    --dim: #7c7492;
+    --violet: #6d28d9;
+    --violet-fill: rgba(124, 58, 237, .1);
+  }
+}
+
+::selection { color: inherit; background: color-mix(in srgb, var(--accent) 34%, transparent); }

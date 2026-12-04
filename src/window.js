@@ -13,7 +13,7 @@
 //   a window opens in by default. profileUsed(profile, isPrivate): a window
 //   came to the front. closePicker: closes the profile picker, if open.
 //   cancelQuit: a page stopped Lit quitting. profileItems(profile): the
-//   profile menu.
+//   profile menu. windowColor(isPrivate): the theme's window background.
 // - settingsState, popupState, historyState, backgroundOf, changeSetting,
 //   toggleBookmarkBar: as in main.
 // - zoomFor, zoomSite, rememberClosed, sessionChanged: as in main.
@@ -96,7 +96,7 @@ const destination = (input, settings) =>
 
 function createWindows({
   windowsByToolbar, windowsByPopup, openWindows,
-  profileCount, currentProfile, profileUsed, closePicker, cancelQuit, profileItems,
+  profileCount, currentProfile, profileUsed, closePicker, cancelQuit, profileItems, windowColor,
   settingsState, popupState, historyState, backgroundOf, changeSetting, toggleBookmarkBar,
   zoomFor, zoomSite, rememberClosed, sessionChanged,
   privateSession, forgetSession,
@@ -160,8 +160,8 @@ function createWindows({
       fullscreenable: !quiet,
       minWidth: 480,
       minHeight: 320,
-      // Matches body's background in index.html.
-      backgroundColor: isPrivate ? '#0c0a12' : '#090909',
+      // Matches the toolbar's --bg in src/theme.css.
+      backgroundColor: windowColor(isPrivate),
       titleBarStyle: 'hiddenInset',
       trafficLightPosition: { x: 16, y: 12 },
       // A private window's own pages (toolbar, popups, suggestions) use its

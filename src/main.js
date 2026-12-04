@@ -19,7 +19,7 @@
 // sites' permission requests answered in src/permission-requests.js,
 // downloads followed in src/download-list.js, the application menu built in
 // src/app-menu.js, and messages from Lit's pages answered in src/messages.js.
-const { app, BrowserWindow, Menu, dialog, ipcMain, nativeImage, session } = require('electron')
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeImage, nativeTheme, session, webContents } = require('electron')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const fs = require('node:fs')
@@ -27,6 +27,7 @@ const { quiet } = require('./quiet')
 const { webAddress } = require('./url')
 const { remember, keepNewest, sidebarToggle } = require('./tabs')
 const settingsStore = require('./settings')
+const theme = require('./theme')
 const historyStore = require('./history')
 const bookmarkStore = require('./bookmarks')
 const tileStore = require('./tiles')
@@ -139,6 +140,28 @@ const windowsOf = (profile) => [...openWindows].filter((controls) => controls.pr
 // `shared` in src/settings.js.
 const shared = () => profiles[0].settings
 
+// Native theme applies to the whole app. Lit's own pages also receive the
+// shared accent, which their preload paints using the theme.css tokens.
+const LIT_PAGES = `${pathToFileURL(__dirname).href}/`
+const accentStyle = () => theme.accentStyle(profiles[0]?.settings.accentColor)
+let sentAccent = ''
+function applyTheme() {
+  nativeTheme.themeSource = shared().theme
+  if (shared().accentColor === sentAccent) return
+  sentAccent = shared().accentColor
+  const style = accentStyle()
+  for (const page of webContents.getAllWebContents()) {
+    if (!page.isDestroyed() && page.getURL().startsWith(LIT_PAGES)) page.send('accent', style)
+  }
+}
+ipcMain.on('accent', (event) => { event.returnValue = accentStyle() })
+
+// A window's color shows before its page draws, and while it resizes.
+const windowColor = (isPrivate) => theme.windowColor(nativeTheme.shouldUseDarkColors, isPrivate)
+nativeTheme.on('updated', () => {
+  for (const win of BrowserWindow.getAllWindows()) win.setBackgroundColor(windowColor(controlsOf(win)?.isPrivate))
+})
+
 // Saves a changed list of profiles; returns whether it was saved. Names and
 // colors reach every window.
 function setProfileList(next) {
@@ -201,7 +224,7 @@ function newWindow(profile) {
     show: !quiet,
     fullscreenable: !quiet,
     title: 'Lit',
-    backgroundColor: '#090909',
+    backgroundColor: windowColor(),
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 12 },
     webPreferences: { preload: PRELOAD },
@@ -543,6 +566,7 @@ function reopenClosed(focused) {
 // After a change: rebuild the menu for new shortcuts, and tell every window.
 function applySettings() {
   Menu.setApplicationMenu(buildMenu())
+  applyTheme()
   for (const profile of profiles) {
     for (const ses of sessionsOf(profile)) {
       applyDoNotTrack(ses, profile)
@@ -654,6 +678,7 @@ const { createWindow } = createWindows({
   closePicker: () => picker?.close(),
   cancelQuit: () => { quitting = false },
   profileItems: (current) => profileItems(current),
+  windowColor,
   settingsState, popupState, historyState, backgroundOf, changeSetting, toggleBookmarkBar,
   zoomFor, zoomSite, rememberClosed, sessionChanged,
   privateSession, forgetSession,
@@ -725,6 +750,7 @@ app.whenReady().then(async () => {
   if (swept !== profileList) setProfileList(swept)
   for (const profile of profileList.profiles) openProfile(profile)
   currentProfile = profiles.find((profile) => profile.id === profileList.last)
+  applyTheme()
   if (!shared().securityKeys) turnAwayPasskeys()
   adblock = createAdblock(path.join(root, 'adblock.bin'), { spares: sparesAds })
   // A saved engine is in use before any tab loads; first-time lists

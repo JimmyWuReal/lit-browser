@@ -8,14 +8,10 @@
     content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src https: http: data: blob: crx:; script-src 'self' 'unsafe-inline'">
   <title>Lit</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400&family=Inter:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="theme.css">
   <style>
     :root {
-      color-scheme: dark;
       font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-      --dim: #848484;
-      --line: rgba(255, 255, 255, .18);
-      --line-hover: rgba(255, 255, 255, .34);
-      --line-live: rgba(255, 255, 255, .72);
       --settle: cubic-bezier(.22, 1, .36, 1);
       /* How far the toolbar's rows keep from the window's sides: in line
          with a framed page's card (PAGE_INSET in window.js), else roomier. */
@@ -23,10 +19,9 @@
     }
     .framed { --edge: 6px; }
     * { box-sizing: border-box; }
-    ::selection { color: #fff; background: rgba(255, 255, 255, .24); }
-    body { margin: 0; background: #090909; overflow: hidden; user-select: none; }
+    body { margin: 0; color: var(--text); background: var(--bg); overflow: hidden; user-select: none; }
     button { font: inherit; color: inherit; }
-    button:focus-visible { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: -2px; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
     /* The tab strip is the window's title bar, so it drags the window.
        Its height matches STRIP_HEIGHT in window.js; 80px clears the macOS
@@ -63,8 +58,9 @@
       bottom: 0;
       left: 0;
       width: var(--thumb-width, 0);
-      border-radius: 8px;
-      background: #1a1a1a;
+      border-radius: 999px;
+      background: var(--thumb);
+      box-shadow: var(--thumb-shadow);
       transform: translateX(var(--thumb-x, 0));
       pointer-events: none;
     }
@@ -92,21 +88,21 @@
       gap: 8px;
       padding: 0 10px;
       border: 0;
-      border-radius: 8px;
+      border-radius: 999px;
       background: transparent;
-      color: #8a8a8a;
+      color: var(--muted);
       font-size: 12.5px;
       font-weight: 500;
       letter-spacing: -.01em;
       text-align: left;
       transition: color 260ms ease, background-color 200ms ease, box-shadow 200ms ease;
     }
-    .tab:not(.is-active):hover .tab-select { color: #e6e6e6; background: rgba(255, 255, 255, .05); }
-    .tab.is-active .tab-select { color: #ededed; }
+    .tab:not(.is-active):hover .tab-select { color: var(--text); background: var(--hover); }
+    .tab.is-active .tab-select { color: var(--strong); }
     /* Split view's tabs keep a hairline; while they show, the ones beside
        the active tab have a faint fill too. */
     .tab.is-split .tab-select { box-shadow: inset 0 0 0 1px var(--line); }
-    .tab.is-beside .tab-select { color: #e6e6e6; background: rgba(255, 255, 255, .05); }
+    .tab.is-beside .tab-select { color: var(--text); background: var(--hover); }
     /* A tab being dragged, and the edge of the one it would land at. */
     .tab.is-dragged { opacity: .4; }
     .tab::before, .tab::after {
@@ -117,7 +113,7 @@
       bottom: 4px;
       width: 2px;
       border-radius: 1px;
-      background: #fff;
+      background: var(--accent);
       opacity: 0;
       pointer-events: none;
       transition: opacity 120ms ease-out;
@@ -151,7 +147,7 @@
       position: absolute;
       inset: 0;
       border: 1.5px solid transparent;
-      border-top-color: #fff;
+      border-top-color: var(--accent);
       border-radius: 50%;
       animation: spin 800ms linear infinite;
     }
@@ -165,7 +161,7 @@
       padding: 0;
       border: 0;
       background: transparent;
-      color: #bdbdbd;
+      color: var(--soft);
       box-shadow: inset 0 0 0 1px transparent;
       transition:
         color 180ms ease-out,
@@ -175,7 +171,7 @@
         transform 140ms var(--settle);
       -webkit-app-region: no-drag;
     }
-    .icon-button:hover { color: #fff; box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .icon-button:hover { color: var(--strong); background: var(--hover); }
     .icon-button:active { transform: scale(.94); }
     .tab-close {
       position: absolute;
@@ -251,7 +247,7 @@
     .downloads-ring circle { fill: none; stroke-width: 1.5; }
     .downloads-ring .ring-track { stroke: var(--line); }
     .downloads-ring .ring-fill {
-      stroke: #fff;
+      stroke: var(--accent);
       stroke-linecap: round;
       stroke-dasharray: 100;
       stroke-dashoffset: var(--left, 100);
@@ -282,8 +278,8 @@
       width: 16px;
       height: 16px;
       border-radius: 4px;
-      background: #3a3a3a;
-      color: #ededed;
+      background: var(--letter);
+      color: var(--text);
       font-size: 10px;
       font-weight: 500;
       text-transform: uppercase;
@@ -299,7 +295,7 @@
       overflow: hidden;
       border-radius: 6px;
       background: var(--badge, #5c5c5c);
-      box-shadow: 0 0 0 1.5px #090909;
+      box-shadow: 0 0 0 1.5px var(--bg);
       color: #fff;
       font-size: 9px;
       font-weight: 600;
@@ -307,7 +303,6 @@
       white-space: nowrap;
       pointer-events: none;
     }
-    .private .extension-badge { box-shadow: 0 0 0 1.5px #0c0a12; }
     .extension-badge:empty { display: none; }
 
     /* Ad blocking: shown on web pages while blocking is on. A shield while
@@ -455,19 +450,20 @@
       height: 32px;
       padding: 0 14px 0 36px;
       border: 0;
-      border-radius: 8px;
+      /* Fully round, like the tabs and the home search box. */
+      border-radius: 999px;
       outline: 0;
-      color: #ededed;
+      color: var(--text);
       background: transparent;
       font: inherit;
       font-size: 13px;
       letter-spacing: -.01em;
       box-shadow: inset 0 0 0 1px var(--line);
-      transition: box-shadow 200ms ease, padding 200ms var(--settle);
+      transition: box-shadow 200ms ease, background-color 200ms ease, padding 200ms var(--settle);
     }
     .address input::placeholder { color: var(--dim); }
     .address input:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .address input:focus { box-shadow: inset 0 0 0 1px var(--line-live); }
+    .address input:focus { background: var(--card); box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-glow); }
     .address svg {
       position: absolute;
       top: 50%;
@@ -477,7 +473,7 @@
       pointer-events: none;
       transition: color 200ms ease;
     }
-    .address:focus-within svg { color: #fff; }
+    .address:focus-within svg { color: var(--accent); }
     /* Room for the star, and for the zoom button while it shows. */
     .address.has-star { --end: 38px; }
     .address.is-zoomed { --end: 92px; }
@@ -500,7 +496,7 @@
     }
     .address.has-shown input:not(:focus) { color: transparent; }
     .address.has-shown input:not(:focus) ~ .shown { display: flex; }
-    .shown-host { min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; color: #ededed; }
+    .shown-host { min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; color: var(--text); }
     .shown-after { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
     /* Bookmarks the page, filled once it is. Shown on pages that can be. */
@@ -510,7 +506,7 @@
       right: 4px;
       width: 24px;
       height: 24px;
-      border-radius: 6px;
+      border-radius: 999px;
       opacity: 0;
       visibility: hidden;
       transform: translateY(-50%) scale(.8);
@@ -518,7 +514,7 @@
     .address.has-star .star { opacity: 1; visibility: visible; transform: translateY(-50%); }
     .address.has-star .star:active { transform: translateY(-50%) scale(.94); }
     .address .star svg { position: static; color: inherit; transform: none; fill: transparent; transition: fill 200ms ease, transform 240ms var(--settle); }
-    .star.is-on { color: #fff; }
+    .star.is-on { color: var(--accent); }
     .address .star.is-on svg { fill: currentColor; transform: scale(1.06); }
 
     /* Quick search: a typed shortcut (!yt) becomes a chip naming its site
@@ -534,10 +530,10 @@
       gap: 6px;
       height: 22px;
       padding: 0 8px 0 6px;
-      border-radius: 6px;
-      color: #ededed;
-      background: rgba(255, 255, 255, .08);
-      box-shadow: inset 0 0 0 1px var(--line);
+      border-radius: 999px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
       font-size: 12px;
       font-weight: 500;
       letter-spacing: -.01em;
@@ -562,8 +558,8 @@
       right: 33px;
       height: 22px;
       padding: 0 7px;
-      border-radius: 6px;
-      color: #bdbdbd;
+      border-radius: 999px;
+      color: var(--soft);
       font-size: 11.5px;
       font-weight: 500;
       font-variant-numeric: tabular-nums;
@@ -585,28 +581,27 @@
     /* Above the middle, where it looks centered and its suggestions fit. */
     .home .bar { height: calc(100vh - 38px); justify-content: center; padding: 0 16px 20vh; }
     /* Framed, home is the card a page would be, with the search box in it. */
-    .home.framed .bar { height: calc(100vh - 38px - 6px); margin: 0 6px; border-radius: 10px; background-color: #111; }
+    .home.framed .bar { height: calc(100vh - 38px - 6px); margin: 0 6px; border-radius: 10px; background-color: var(--card); }
     .home.framed:has(.bookmarks.is-open) .bar { height: calc(100vh - 38px - 34px - 6px); margin-top: 34px; }
-    .private.home.framed .bar { background-color: #14111c; }
     /* The New tab background setting's image (--home-image, from main) fills
        the card, or unframed the window below the strip and bookmark bar,
        under a shade so the search box and the note under it read on any
        image. The search box gets a frosted fill of its own. */
     .home.has-background .bar {
-      background-image: linear-gradient(rgba(0, 0, 0, .3), rgba(0, 0, 0, .3)), var(--home-image);
+      background-image: linear-gradient(var(--image-shade), var(--image-shade)), var(--home-image);
       background-position: center;
       background-size: cover;
     }
     .home.has-background:not(.framed):has(.bookmarks.is-open) .bar { height: calc(100vh - 38px - 34px); margin-top: 34px; }
-    .home.has-background .address input { background: rgba(9, 9, 9, .62); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+    .home.has-background .address input { background: var(--frost); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
     /* The blur paints the field over what comes before it, so lift those. */
     .home.has-background .address > svg,
     .home.has-background .chip { z-index: 1; }
-    .home.has-background .private-note { color: #ddd6fe; text-shadow: 0 1px 12px rgba(0, 0, 0, .9); }
+    .home.has-background .private-note { color: var(--violet); text-shadow: var(--text-shade); }
     .home .address { flex: 0 1 600px; }
-    .home .address input { height: 52px; padding: 0 18px 0 46px; border-radius: 12px; font-size: 15px; }
+    .home .address input { height: 52px; padding: 0 18px 0 46px; border-radius: 999px; font-size: 15px; }
     .home .address svg { left: 18px; width: 16px; height: 16px; }
-    .home .chip { left: 42px; height: 28px; gap: 7px; padding: 0 10px 0 8px; border-radius: 7px; font-size: 13px; }
+    .home .chip { left: 42px; height: 28px; gap: 7px; padding: 0 10px 0 8px; border-radius: 999px; font-size: 13px; }
     .home .chip img { width: 16px; height: 16px; }
     .home .address.has-chip input { padding-left: calc(50px + var(--chip-width, 0px)); }
 
@@ -650,10 +645,10 @@
       border: 0;
       border-radius: 12px;
       background: transparent;
-      color: #d6d6d6;
+      color: var(--soft);
       transition: color 200ms ease, background-color 200ms ease, transform 140ms var(--settle);
     }
-    .tile-open:hover, .tile:has(.tile-more:hover) .tile-open { color: #fff; background: rgba(255, 255, 255, .06); }
+    .tile-open:hover, .tile:has(.tile-more:hover) .tile-open { color: var(--strong); background: var(--hover); }
     .tile-open:active { transform: scale(.97); transition-duration: 55ms; }
     .tile-icon {
       width: 48px;
@@ -662,16 +657,19 @@
       place-items: center;
       flex: 0 0 auto;
       border-radius: 50%;
-      background: #1f1f1f;
-      color: #bdbdbd;
+      background: var(--well);
+      color: var(--soft);
       font-size: 18px;
       font-weight: 500;
     }
     .tile-icon img { width: 24px; height: 24px; border-radius: 4px; }
-    /* A dark icon on a clear ground would vanish on the circle (see
-       tileIcon): a gray one turns white, a colored one gets a light circle. */
-    .tile-icon.is-gray img { filter: invert(1); }
-    .tile-icon.is-dark { background: #d6d6d6; }
+    /* A dark icon on a clear ground would vanish on the dark theme's circle
+       (see tileIcon): a gray one turns white, a colored one gets a light
+       circle. The light theme's circle is light already. */
+    @media (prefers-color-scheme: dark) {
+      .tile-icon.is-gray img { filter: invert(1); }
+      .tile-icon.is-dark { background: #d6d6d6; }
+    }
     .tile-label {
       max-width: 100%;
       overflow: hidden;
@@ -693,8 +691,8 @@
       opacity: 0;
     }
     .tile:hover .tile-more, .tile:focus-within .tile-more { opacity: 1; }
-    .has-background .tile-icon { background: rgba(9, 9, 9, .62); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
-    .has-background .tile-label { text-shadow: 0 1px 12px rgba(0, 0, 0, .9); }
+    .has-background .tile-icon { background: var(--frost); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+    .has-background .tile-label { text-shadow: var(--text-shade); }
 
     /* Find in page: a field at the end of the address row, shown while the
        active tab has its find open. It slides in; closing just hides it. */
@@ -707,13 +705,13 @@
       align-items: center;
       gap: 2px;
       padding-right: 4px;
-      border-radius: 8px;
+      border-radius: 999px;
       box-shadow: inset 0 0 0 1px var(--line);
       transition: box-shadow 200ms ease;
     }
     .find.is-open { display: flex; animation: find-in 240ms var(--settle); }
     .find:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .find:focus-within { box-shadow: inset 0 0 0 1px var(--line-live); }
+    .find:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-glow); }
     .home .find { display: none; }
     @keyframes find-in { from { opacity: 0; transform: translateX(8px); } }
     .find input {
@@ -723,7 +721,7 @@
       padding: 0 4px 0 12px;
       border: 0;
       outline: 0;
-      color: #ededed;
+      color: var(--text);
       background: transparent;
       font: inherit;
       font-size: 13px;
@@ -748,7 +746,7 @@
       body:not(.home) .bar:has(.find.is-open) .address:not(.has-chip) input { padding-left: 12px; }
       .bar:has(.find.is-open) .shown { left: 12px; }
     }
-    .find .icon-button { width: 24px; height: 24px; flex: 0 0 auto; border-radius: 6px; }
+    .find .icon-button { width: 24px; height: 24px; flex: 0 0 auto; border-radius: 999px; }
     .find .icon-button:disabled { opacity: .4; pointer-events: none; }
 
     /* The bookmark bar: a row under the address row (over the home search
@@ -770,12 +768,12 @@
       border: 0;
       border-radius: 8px;
       background: transparent;
-      color: #a8a8a8;
+      color: var(--faint);
       font-size: 12px;
       letter-spacing: -.01em;
       transition: color 180ms ease-out, background-color 180ms ease-out, opacity 160ms ease-out, transform 140ms var(--settle);
     }
-    .bookmark:hover, .bookmark.is-target { color: #fff; background: rgba(255, 255, 255, .07); }
+    .bookmark:hover, .bookmark.is-target { color: var(--strong); background: var(--hover); }
     .bookmark:active { transform: scale(.98); }
     .bookmark.is-dragged { opacity: .4; }
     .bookmark.is-over { visibility: hidden; }
@@ -791,7 +789,7 @@
       left: 0;
       width: 2px;
       border-radius: 1px;
-      background: #fff;
+      background: var(--accent);
       opacity: 0;
       pointer-events: none;
       transform: translateX(var(--drop-x, 0));
@@ -813,7 +811,7 @@
       gap: 10px;
       padding: 0 4px 0 12px;
       border-radius: 10px;
-      background: #141414;
+      background: var(--panel);
       box-shadow: inset 0 0 0 1px var(--line);
       animation: prompt-in 240ms var(--settle);
     }
@@ -828,12 +826,12 @@
       min-width: 0;
       display: flex;
       overflow: hidden;
-      color: #bdbdbd;
+      color: var(--soft);
       font-size: 12.5px;
       letter-spacing: -.01em;
       white-space: nowrap;
     }
-    .prompt-text strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; color: #ededed; font-weight: 500; }
+    .prompt-text strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; color: var(--text); font-weight: 500; }
     /* Only an app's link can be named at such length that it would take the
        site's room too; it is cut, and the row's tooltip has it whole. */
     .prompt-text span { flex: none; max-width: 70%; margin-left: .3em; overflow: hidden; text-overflow: ellipsis; }
@@ -860,8 +858,8 @@
     .prompt-button[hidden] { display: none; }
     .prompt-button:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
     .prompt-button:active { transform: scale(.97); transition-duration: 55ms; }
-    .prompt-button.is-primary { background: #ededed; color: #0a0a0a; box-shadow: none; }
-    .prompt-button.is-primary:hover { background: #fff; }
+    .prompt-button.is-primary { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+    .prompt-button.is-primary:hover { filter: brightness(1.08); }
     .prompt .icon-button { width: 26px; height: 26px; flex: 0 0 auto; border-radius: 7px; }
 
     /* A server or proxy asking for a username and password: a row in the
@@ -879,18 +877,17 @@
       gap: 9px;
       padding: 0 8px 0 12px;
       border-radius: 10px;
-      background: #141414;
+      background: var(--panel);
       box-shadow: inset 0 0 0 1px var(--line);
       animation: prompt-in 240ms var(--settle);
     }
-    .private .sign-in-box { background: #15111f; }
     .sign-in-about { display: flex; align-items: flex-start; gap: 10px; }
     .sign-in-about > svg { flex: 0 0 auto; margin-top: 1px; color: var(--dim); }
     .sign-in-about > div { flex: 1; min-width: 0; }
     .sign-in .prompt-text { flex-direction: row; justify-content: flex-start; font-size: 12.5px; line-height: 16px; }
     .sign-in .prompt-text strong { align-self: auto; }
     .sign-in .prompt-text span { margin-left: .3em; }
-    .sign-in-note { height: 16px; margin-top: 2px; overflow: hidden; color: #f0b866; font-size: 12px; line-height: 16px; letter-spacing: -.01em; white-space: nowrap; text-overflow: ellipsis; }
+    .sign-in-note { height: 16px; margin-top: 2px; overflow: hidden; color: var(--warn); font-size: 12px; line-height: 16px; letter-spacing: -.01em; white-space: nowrap; text-overflow: ellipsis; }
     .sign-in-note:empty { display: none; }
     .sign-in-fields { display: flex; align-items: center; gap: 8px; }
     .sign-in-fields input {
@@ -902,7 +899,7 @@
       border: 0;
       border-radius: 7px;
       outline: 0;
-      color: #ededed;
+      color: var(--text);
       background: transparent;
       box-shadow: inset 0 0 0 1px var(--line);
       font: inherit;
@@ -912,7 +909,7 @@
     }
     .sign-in-fields input::placeholder { color: var(--dim); }
     .sign-in-fields input:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .sign-in-fields input:focus { box-shadow: inset 0 0 0 1px var(--line-live); }
+    .sign-in-fields input:focus { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-glow); }
     .sign-in-fields .prompt-button { height: 30px; }
     .sign-in-fields .prompt-button:first-of-type { margin-left: auto; }
 
@@ -923,8 +920,7 @@
     .failed > * { flex-shrink: 0; }
     .failed .error { flex: 1; min-height: 0; display: flex; overflow: auto; outline: 0; }
     /* In the card a framed page would be: PAGE_INSET and PAGE_RADIUS in window.js. */
-    .framed.failed .error { margin: 0 6px 6px; border-radius: 10px; background: #111; }
-    .private.framed.failed .error { background: #14111c; }
+    .framed.failed .error { margin: 0 6px 6px; border-radius: 10px; background: var(--card); }
     /* In split view, in the active tab's pane (see drawPanes). */
     .split.failed .error {
       position: fixed;
@@ -945,8 +941,8 @@
       text-align: center;
       overflow-wrap: anywhere;
     }
-    .error h1 { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: -.01em; color: #fff; }
-    .error p { max-width: 44ch; margin: 0; color: #a0a0a0; font-size: 13px; line-height: 1.7; text-wrap: pretty; user-select: text; }
+    .error h1 { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: -.01em; color: var(--strong); }
+    .error p { max-width: 44ch; margin: 0; color: var(--faint); font-size: 13px; line-height: 1.7; text-wrap: pretty; user-select: text; }
     .error code { margin-top: 6px; color: var(--dim); font: 400 11px/1.5 'DM Mono', ui-monospace, monospace; user-select: text; }
     .error-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 16px; }
     /* The outline button, small. */
@@ -954,8 +950,8 @@
       height: 36px;
       padding: 0 14px;
       border: 0;
-      border-radius: 10px;
-      color: #fff;
+      border-radius: 999px;
+      color: var(--strong);
       background: transparent;
       box-shadow: inset 0 0 0 1px var(--line);
       font-size: 13px;
@@ -979,12 +975,11 @@
       position: fixed;
       display: flex;
       border-radius: 10px;
-      background: #111;
+      background: var(--card);
       box-shadow: 0 0 0 2px transparent;
       transition: box-shadow 200ms ease;
     }
-    .private .pane { background: #14111c; }
-    .pane.is-active { box-shadow: 0 0 0 2px var(--line-hover); }
+    .pane.is-active { box-shadow: 0 0 0 2px var(--accent); }
     .pane-label {
       flex: 1;
       min-width: 0;
@@ -999,7 +994,7 @@
       overflow-wrap: anywhere;
       transition: color 200ms ease;
     }
-    .pane-label:hover { color: #ededed; }
+    .pane-label:hover { color: var(--text); }
     .pane-pick {
       width: min(320px, 100% - 48px);
       max-height: 100%;
@@ -1008,7 +1003,7 @@
       margin: auto;
       padding: 32px 0;
     }
-    .pane-pick p { margin: 0 0 14px; color: #a0a0a0; font-size: 13px; line-height: 1.7; text-align: center; text-wrap: pretty; }
+    .pane-pick p { margin: 0 0 14px; color: var(--faint); font-size: 13px; line-height: 1.7; text-align: center; text-wrap: pretty; }
     .pick-list { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: hidden auto; }
     .pick-row {
       flex: 0 0 auto;
@@ -1020,14 +1015,14 @@
       border: 0;
       border-radius: 8px;
       background: transparent;
-      color: #a0a0a0;
+      color: var(--faint);
       font-size: 12.5px;
       font-weight: 500;
       letter-spacing: -.01em;
       text-align: left;
       transition: color 200ms ease, background-color 200ms ease, transform 140ms var(--settle);
     }
-    .pick-row:hover { color: #fff; background: rgba(255, 255, 255, .05); }
+    .pick-row:hover { color: var(--strong); background: var(--hover); }
     .pick-row:active { transform: scale(.98); transition-duration: 55ms; }
     .pick-row > span:last-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     .divider {
@@ -1056,19 +1051,8 @@
     .divider.is-column.is-dragging::before { width: 44px; height: 2px; }
 
     /* A private window (?private in its address, from main) is a shade of
-       violet instead of grey, with a Private badge in the strip and a note
-       under the home search box. Its background matches the window's in
-       window.js. */
-    .private {
-      --line: rgba(196, 181, 253, .2);
-      --line-hover: rgba(196, 181, 253, .38);
-      --line-live: rgba(221, 214, 254, .75);
-      --dim: #8b84a0;
-      background: #0c0a12;
-    }
-    .private ::selection { background: rgba(196, 181, 253, .3); }
-    .private .tab-thumb { background: #1c1729; }
-    .private .prompt-box { background: #15111f; }
+       violet instead of grey (its colors are in theme.css), with a Private
+       badge in the strip and a note under the home search box. */
     .private-badge {
       display: none;
       align-items: center;
@@ -1077,8 +1061,8 @@
       margin-left: auto;
       padding: 0 10px 0 8px;
       border-radius: 999px;
-      color: #c4b5fd;
-      background: rgba(167, 139, 250, .12);
+      color: var(--violet);
+      background: var(--violet-fill);
       font-size: 11.5px;
       font-weight: 500;
       letter-spacing: -.01em;
