@@ -192,7 +192,6 @@
       flex-direction: column;
       gap: 36px;
       padding: 36px 40px 48px;
-      animation: panel-enter 260ms var(--settle);
     }
     .rows > * { flex: none; width: 100%; max-width: 760px; align-self: center; }
     @keyframes panel-enter { from { opacity: 0; transform: translateY(4px); } }
@@ -207,8 +206,7 @@
     /* Shortcuts have no notes, so their rows are shorter. */
     .shortcuts .card > * { padding-block: 12px; }
     /* Search results: the matching settings under their section's title,
-       which opens the section. They change as you type, so don't animate in. */
-    .results .rows { animation: none; }
+       which opens the section. */
     /* Each title bar stays put while its results scroll under it. */
     .content.results { display: block; overflow: auto; }
     .results h2 { position: sticky; top: 0; z-index: 1; background: var(--bg); }
