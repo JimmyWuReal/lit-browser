@@ -1167,27 +1167,37 @@ class Tab {
   // Saving addresses and cards. src/forms.js says what a form held as it was
   // sent, `sent` (see readSent in src/autofill.js); the first address or card
   // in it not saved yet is offered at once, as a form that was refused is
-  // seldom sent again unchanged. The card number never leaves main.
+  // seldom sent again unchanged. A card comes only from a secure page, and
+  // never leaves main.
   autofillSubmitted(site, sent) {
     const { host } = this
     if (!host.has(this)) return
-    const offer = autofill.offerFor(host.profile.autofill, sent, host.decrypt, host.savesAutofill())
+    const offer = autofill.offerFor(host.profile.autofill, sent, host.decrypt, this.autofillAsks(site))
     if (!offer) return
     this.fillOffer = { id: nextPromptId++, site, sent, at: Date.now(), ...offer }
     host.sync()
   }
+  autofillAsks(site) {
+    const saves = this.host.savesAutofill()
+    return { address: saves.address, card: saves.card && autofill.secureSite(site) }
+  }
 
   // 'allow' saves it, null is not now. There is no Never, as one site's
   // forms are no reason not to save an address or card from another's.
+  // Either answer to a card leaves the form's address to offer next.
   answerFillOffer(choice) {
     const { host, fillOffer } = this
     this.fillOffer = null
     host.sync()
-    if (choice !== 'allow') return
+    if (choice === 'allow') this.saveFillOffer(fillOffer)
+    if (fillOffer.kind === 'card') this.autofillSubmitted(fillOffer.site, { ...fillOffer.sent, card: null })
+  }
+  saveFillOffer({ site, sent, kind }) {
+    const { host } = this
     // Saved or changed meanwhile (in another tab or Settings): saved as
     // things are now, if there is still reason to.
-    const offer = autofill.offerFor(host.profile.autofill, fillOffer.sent, host.decrypt, host.savesAutofill())
-    if (!offer || offer.kind !== fillOffer.kind) return
+    const offer = autofill.offerFor(host.profile.autofill, sent, host.decrypt, { ...this.autofillAsks(site), [kind === 'card' ? 'address' : 'card']: false })
+    if (!offer) return
     let next
     if (offer.kind === 'address') next = autofill.putAddress(host.profile.autofill, offer.address).store
     else {

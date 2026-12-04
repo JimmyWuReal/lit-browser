@@ -33,6 +33,11 @@ test('cards need a number that passes the Luhn check, and an expiry', () => {
   assert.deepEqual(a.cleanCard({ number: '', month: '1', year: '2030' }, true), { name: '', number: '', month: '01', year: '2030' })
 })
 
+test('secureSite trusts only secure pages, or this Mac', () => {
+  for (const site of ['https://shop.com', 'http://localhost:8080', 'http://127.0.0.1:3000', 'http://app.localhost', 'http://[::1]']) assert.equal(a.secureSite(site), true, site)
+  for (const site of ['http://shop.com', 'http://127.0.0.1.evil.com', 'file:///a', 'null', undefined]) assert.equal(a.secureSite(site), false, String(site))
+})
+
 test('brandOf tells cards apart by their first digits', () => {
   assert.equal(a.brandOf(VISA), 'Visa')
   assert.equal(a.brandOf('5555555555554444'), 'Mastercard')

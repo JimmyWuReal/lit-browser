@@ -110,6 +110,18 @@ function putCard(store, { name, number, month, year, secret }, id = null) {
 
 const remove = (store, id) => ({ addresses: store.addresses.filter((each) => each.id !== id), cards: store.cards.filter((each) => each.id !== id) })
 
+// Whether a site's pages can be trusted with a card number: only over a
+// secure connection, which no one on the network can change or read, or on
+// this Mac itself.
+function secureSite(site) {
+  try {
+    const { protocol, hostname } = new URL(site)
+    return protocol === 'https:' || (protocol === 'http:' && (hostname === 'localhost' || hostname.endsWith('.localhost') || /^127(\.\d+){3}$/.test(hostname) || hostname === '[::1]'))
+  } catch {
+    return false
+  }
+}
+
 // What a form sent, by autocomplete name (see src/forms.js), as an address or
 // a card, or null when there is not enough of one to be worth saving.
 function addressFrom(values) {
@@ -272,6 +284,6 @@ function save(file, store) {
 }
 
 module.exports = {
-  ADDRESS_FIELDS, cleanAddress, cleanCard, luhn, brandOf, putAddress, putCard, remove,
+  ADDRESS_FIELDS, cleanAddress, cleanCard, luhn, brandOf, secureSite, putAddress, putCard, remove,
   addressFrom, cardFrom, readSent, offerFor, describeAddress, describeCard, addressValues, cardValues, list, load, save,
 }

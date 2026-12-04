@@ -2508,7 +2508,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     const { settings } = profile
     if (kind === 'login') return settings.fillPasswords ? passwords.forSite(profile.passwords, site).map(({ id, username }) => ({ id, title: username || 'No username', detail: '' })) : []
     if (kind === 'address') return settings.autofillAddresses ? profile.autofill.addresses.map((address) => ({ id: address.id, ...autofill.describeAddress(address) })) : []
-    return settings.autofillCards ? profile.autofill.cards.map((card) => ({ id: card.id, ...autofill.describeCard(card) })) : []
+    // A card number goes only into a secure page.
+    return settings.autofillCards && autofill.secureSite(site) ? profile.autofill.cards.map((card) => ({ id: card.id, ...autofill.describeCard(card) })) : []
   }
   const MANAGE = { login: 'Manage passwords…', address: 'Manage addresses…', card: 'Manage cards…' }
 
@@ -2634,7 +2635,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     }
     const find = () => profile.autofill.cards.find((each) => each.id === id)
     const card = find()
-    if (!card) return
+    if (!card || !autofill.secureSite(site)) return
     if (profile.settings.autofillCardTouchID && systemPreferences.canPromptTouchID?.()) {
       try {
         await systemPreferences.promptTouchID(`fill your ${card.brand} card ending in ${card.last4} on ${passwords.label(site)}`)
@@ -4457,7 +4458,9 @@ ipcMain.on('login-field-left', fromPage('left', () => true))
 // form sent held, which leaves the page only while it may be saved.
 ipcMain.on('autofill-saves', (event) => {
   const controls = [...openWindows].find((each) => each.hasTab(event.sender))
-  event.returnValue = controls ? controls.savesAutofill() : { address: false, card: false }
+  const saves = controls ? controls.savesAutofill() : { address: false, card: false }
+  // A card number typed into an insecure page stays there.
+  event.returnValue = { ...saves, card: saves.card && autofill.secureSite(event.senderFrame?.origin) }
 })
 ipcMain.on('autofill-field', fromPage('autofill-field', (value) => (value && ['address', 'card'].includes(value.group) && ['request', 'x', 'top', 'y', 'width'].every((key) => Number.isFinite(value[key])) ? value : null)))
 ipcMain.on('autofill-field-left', fromPage('autofill-left', () => true))

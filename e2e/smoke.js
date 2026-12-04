@@ -607,16 +607,6 @@ test('a sent address and card are offered to be saved, then listed under their f
   assert.equal(asking.prompt.says, '— save card Visa •••• 4242?')
   await lit(win, 'answerPermission', asking.id, asking.prompt.id, asking.prompt.kinds, 'allow')
   const file = path.join(userData, 'autofill.json')
-  await waitFor(() => fs.existsSync(file), 'the card to be saved')
-  await page.executeJavaScript(`location.href = '/checkout'`)
-  tab = await waitForActive(win, (each) => loaded('Checkout')(each) && !each.prompt, 'the checkout again')
-  page = await pageAt(tab.url)
-  await page.executeJavaScript(`{
-    const set = (id, value) => { document.getElementById(id).value = value }
-    set('name', 'Ana Lima'); set('street', '1 Main St'); set('street2', 'Apt 2'); set('city', 'Springfield'); set('zip', '12345'); set('country', 'US')
-    set('number', '4242424242424242'); set('expiry', '04/30')
-    document.querySelector('form').requestSubmit()
-  }`)
   asking = await waitForActive(win, (each) => each.prompt?.kinds[0] === 'address', 'the offer to save the address')
   assert.equal(asking.prompt.says, '— save address 1 Main St?')
   await lit(win, 'answerPermission', asking.id, asking.prompt.id, asking.prompt.kinds, 'allow')
