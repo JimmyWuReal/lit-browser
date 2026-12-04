@@ -37,6 +37,7 @@ const downloadsStore = require('./downloads')
 const zoom = require('./zoom')
 const permissions = require('./permissions')
 const passwords = require('./passwords')
+const autofill = require('./autofill')
 const cookieStore = require('./cookies')
 const shareStore = require('./share')
 const signIn = require('./signin')
@@ -97,18 +98,22 @@ const SPLIT_MIN = { row: 240, column: 120 }
 const PRELOAD = path.join(__dirname, 'preload.js')
 // What runs in web pages.
 const PAGE_PRELOAD = path.join(__dirname, 'page.js')
+const FORMS_PRELOAD = path.join(__dirname, 'forms.js')
 const PASSKEYS_PRELOAD = path.join(__dirname, 'passkeys.js')
 // How wide an extension's side panel is, at most half the pages' width.
 const SIDE_PANEL_WIDTH = 360
 // Keep in sync with .menu padding and .row height in suggestions.html.
 const SUGGESTION_ROW = 38
 const SUGGESTIONS_PAD = 5
-// The list under a login field: the same rows, with a header; keep in sync
-// with logins.html.
-const LOGINS_HEADER = 26
-const LOGINS_WIDTH = 240
+// The list under a page's field: the same rows, with a header, and Manage…
+// after a gap; keep in sync with fill.html. Addresses and cards have more to
+// say, so their list is wider.
+const FILL_HEADER = 26
+const FILL_MANAGE_GAP = 5
+const FILL_WIDTH = 240
+const FILL_WIDE = 320
 // The most rows before it scrolls.
-const LOGINS_ROWS = 5
+const FILL_ROWS = 6
 // How long the suggestions list takes to fade out (its opacity transition).
 const SUGGESTIONS_FADE = 160
 
@@ -148,6 +153,7 @@ let currentProfile
 //   the timer of a save still waiting.
 // - passwords: saved logins (src/passwords.js), which its private windows can
 //   fill but never change.
+// - autofill: saved addresses and cards (src/autofill.js), the same way.
 // - bookmarks (src/bookmarks.js), which its private windows share.
 // - tiles: the new tab's shortcuts (src/tiles.js).
 // - closed: recently closed tabs and windows, newest last, for Reopen Closed
@@ -161,7 +167,7 @@ let currentProfile
 function openProfile({ id, name, color }) {
   const folder = profileStore.folder(app.getPath('userData'), id)
   const partition = profileStore.partition(id)
-  const files = Object.fromEntries(['settings', 'zoom', 'permissions', 'passwords', 'history', 'bookmarks', 'tiles', 'extension-shortcuts'].map((file) => [file, path.join(folder, `${file}.json`)]))
+  const files = Object.fromEntries(['settings', 'zoom', 'permissions', 'passwords', 'autofill', 'history', 'bookmarks', 'tiles', 'extension-shortcuts'].map((file) => [file, path.join(folder, `${file}.json`)]))
   // A profile other than the first takes the first's for settings that
   // were once shared (see load in src/settings.js).
   const own = settingsStore.load(files.settings, profiles[0]?.settings)
@@ -175,6 +181,7 @@ function openProfile({ id, name, color }) {
     visited: historyStore.load(files.history),
     historySave: null,
     passwords: passwords.load(files.passwords),
+    autofill: autofill.load(files.autofill),
     bookmarks: bookmarkStore.load(files.bookmarks),
     tiles: tileStore.load(files.tiles),
     closed: [],
@@ -306,7 +313,7 @@ async function deleteProfile(win, id) {
     defaultId: 1,
     cancelId: 1,
     message: `Delete “${profile.name}”?`,
-    detail: 'Its history, bookmarks, saved passwords, settings, sign-ins and site data are deleted, its windows close, and downloads on their way are cancelled. This can’t be undone.',
+    detail: 'Its history, bookmarks, saved passwords, addresses and cards, settings, sign-ins and site data are deleted, its windows close, and downloads on their way are cancelled. This can’t be undone.',
   })
   if (response !== 0 || profile.deleted) return
   if (!setProfileList(profileStore.remove(profileList, id))) return 'Couldn’t save profiles, so nothing was deleted.'
@@ -416,6 +423,7 @@ function setUpSession(ses, profile, store) {
   ses.on('will-download', (_event, item, contents) => trackDownload(item, ses, profile, contents))
   requests(ses).set('app-redirect', 'onBeforeRedirect', (details) => details.resourceType === 'mainFrame' && onAppRedirect(store, details))
   ses.registerPreloadScript({ type: 'frame', filePath: PAGE_PRELOAD })
+  ses.registerPreloadScript({ type: 'frame', filePath: FORMS_PRELOAD })
   ses.registerPreloadScript({ type: 'frame', filePath: PASSKEYS_PRELOAD })
   applyDoNotTrack(ses, profile)
 }
@@ -605,6 +613,19 @@ function setPasswords(profile, next) {
   return true
 }
 
+// The same for saved addresses and cards.
+function setAutofill(profile, next) {
+  if (profile.deleted) return false
+  try {
+    autofill.save(profile.files.autofill, next)
+  } catch {
+    return false
+  }
+  profile.autofill = next
+  for (const controls of windowsOf(profile)) controls.settingsChanged()
+  return true
+}
+
 // The Keychain holds the key; null when it won't give it, or the password was
 // encrypted with another one. Passwords are read only as they are needed.
 function encrypt(password) {
@@ -787,7 +808,7 @@ function settingsState(profile, error) {
   }
   // Each image setting's preview (only the new tab background so far).
   const previews = { newTabBackground: backgroundOf(profile).preview }
-  return { sections: settingsStore.SECTIONS, values: settings, labels, previews, sitePermissions: permissions.list(sitePermissions), passwords: passwords.list(profile.passwords), extensions: extensionsOf(profile), quickSearchSites: quickSearch.list(), profileId: profile.id, profiles: profileList.profiles, profileColors: profileStore.COLORS, defaultBrowser: defaultBrowser(), ...(error && { error }) }
+  return { sections: settingsStore.SECTIONS, values: settings, labels, previews, sitePermissions: permissions.list(sitePermissions), passwords: passwords.list(profile.passwords), autofill: autofill.list(profile.autofill), extensions: extensionsOf(profile), quickSearchSites: quickSearch.list(), profileId: profile.id, profiles: profileList.profiles, profileColors: profileStore.COLORS, defaultBrowser: defaultBrowser(), ...(error && { error }) }
 }
 
 // Whether Lit is the Mac's default browser: 'yes', 'no', or 'unavailable' when
@@ -1291,10 +1312,10 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     // the top, or a page going full screen, are at once, as the toolbar's are.
     const slides = tabsAt !== lastTabsAt && tabsAt !== 'top' && lastTabsAt !== 'top'
     lastTabsAt = tabsAt
-    // The page moves sideways with the sidebar, or into a pane, and a list
-    // of logins over it would be left where it was, as when the window is
+    // The page moves sideways with the sidebar, or into a pane, and the list
+    // under its field would be left where it was, as when the window is
     // resized.
-    if (beside !== besideSidebar || panes !== shownPanes) hideLogins()
+    if (beside !== besideSidebar || panes !== shownPanes) hideFillList()
     const moved = beside !== besideSidebar
     if (moved) slideSidebar(beside, slides)
     if (top !== pageTop || frame !== framed || moved || panes !== shownPanes || chosenSidebar() !== sentSidebar) { pageTop = top; framed = frame; layout() }
@@ -1497,7 +1518,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   function activate(id, focus = true) {
     const tab = find(id)
     if (!tab) return
-    if (id !== activeId) hideLogins()
+    if (id !== activeId) hideFillList()
     // Sharing is asked by the tab on show.
     if (share && share.tab !== tab) closePopup()
     // Those left were on show until now; the one shown wakes (reveal), and
@@ -1630,116 +1651,171 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
 
   // Whether sign-ins in the window are offered to be saved (see src/tab.js).
   const savesPasswords = () => profile.settings.savePasswords && !isPrivate
+  // Which of a form's addresses and cards are offered to be saved.
+  const savesAutofill = () => ({ address: profile.settings.autofillAddresses && !isPrivate, card: profile.settings.autofillCards && !isPrivate })
 
-  // The site's saved logins, listed under the field someone is in (src/
-  // logins.html), in a view of its own like the suggestions. The page keeps
-  // focus, and main handles the keys. `logins` is the list on show, or null:
-  // { tab, frame, site, request, items, selected }. A click on it takes focus
-  // from the page, which closes it, so it lasts until it has faded.
-  let loginsView = null
-  let logins = null
-  let loginsFading = null
-  let loginsHide = null
-  let loginsGeneration = 0
+  // The list under the field someone is in (src/fill.html): the site's saved
+  // logins (`kind` 'login', for src/page.js), or the saved addresses or
+  // cards ('address', 'card', for src/forms.js), then Manage…. In a view of
+  // its own like the suggestions; the page keeps focus, and main handles the
+  // keys. `fillList` is the list on show, or null: { kind, tab, frame, site,
+  // at, request, needsPassword, items, selected }, `at` being where its field
+  // is. A click on it takes focus from the page, which closes it, so it lasts
+  // until it has faded.
+  let fillView = null
+  let fillList = null
+  let fillFading = null
+  let fillHide = null
+  let fillGeneration = 0
 
-  function showLogins(tab, frame, site, { request, x, top: fieldTop, y, width, needsPassword }) {
-    const items = profile.settings.fillPasswords ? passwords.forSite(profile.passwords, site).map(({ id, username }) => ({ id, username })) : []
-    if (!items.length || tab.id !== activeId || tab.error || popupOpen || !win.isFocused()) return hideLogins()
-    if (!loginsView) {
-      loginsView = new WebContentsView({ webPreferences: { preload: PRELOAD, session: ses } })
-      loginsView.setBackgroundColor('#00000000')
-      loginsView.setVisible(false)
-      windowsByPopup.set(loginsView.webContents, { controls, name: 'logins' })
+  function fillItems(kind, site) {
+    const { settings } = profile
+    if (kind === 'login') return settings.fillPasswords ? passwords.forSite(profile.passwords, site).map(({ id, username }) => ({ id, title: username || 'No username', detail: '' })) : []
+    if (kind === 'address') return settings.autofillAddresses ? profile.autofill.addresses.map((address) => ({ id: address.id, ...autofill.describeAddress(address) })) : []
+    // A card number goes only into a secure page.
+    return settings.autofillCards && autofill.secureSite(site) ? profile.autofill.cards.map((card) => ({ id: card.id, ...autofill.describeCard(card) })) : []
+  }
+  const MANAGE = { login: 'Manage passwords…', address: 'Manage addresses…', card: 'Manage cards…' }
+
+  function showFillList(kind, tab, frame, site, { request, x, top: fieldTop, y, width, needsPassword = false }) {
+    const items = fillItems(kind, site)
+    // Nothing to list leaves another kind's list for the same click. A field
+    // that is both a login's and an address's (an email, in a sign-in of two
+    // steps) keeps its logins, which src/page.js asks for first.
+    const at = `${x},${fieldTop}`
+    if (!items.length) return (fillList?.kind === kind || fillList?.tab !== tab) && hideFillList()
+    if (kind !== 'login' && fillList?.kind === 'login' && fillList.tab === tab && fillList.at === at) return
+    if (tab.id !== activeId || tab.error || popupOpen || !win.isFocused()) return hideFillList()
+    if (!fillView) {
+      fillView = new WebContentsView({ webPreferences: { preload: PRELOAD, session: ses } })
+      fillView.setBackgroundColor('#00000000')
+      fillView.setVisible(false)
+      windowsByPopup.set(fillView.webContents, { controls, name: 'fill' })
       // The first list is sent before the page can hear it; send it again.
-      loginsView.webContents.on('did-finish-load', sendLogins)
-      loginsView.webContents.loadFile(path.join(__dirname, 'logins.html'))
+      fillView.webContents.on('did-finish-load', sendFillList)
+      fillView.webContents.loadFile(path.join(__dirname, 'fill.html'))
     }
-    clearTimeout(loginsHide)
-    loginsFading = null
-    logins = { tab, frame, site, request, needsPassword, items, selected: -1 }
-    loginsGeneration++
+    clearTimeout(fillHide)
+    fillFading = null
+    items.push({ id: 'manage', title: MANAGE[kind], detail: '' })
+    fillList = { kind, tab, frame, site, at, request, needsPassword, items, selected: -1 }
+    fillGeneration++
     const bounds = win.getContentBounds()
-    const listWidth = Math.min(Math.max(Math.round(width * tab.zoom), LOGINS_WIDTH), bounds.width)
-    const height = LOGINS_HEADER + Math.min(items.length, LOGINS_ROWS) * SUGGESTION_ROW + SUGGESTIONS_PAD * 2
+    const listWidth = Math.min(Math.max(Math.round(width * tab.zoom), kind === 'login' ? FILL_WIDTH : FILL_WIDE), bounds.width)
+    const height = FILL_HEADER + Math.min(items.length, FILL_ROWS) * SUGGESTION_ROW + FILL_MANAGE_GAP + SUGGESTIONS_PAD * 2
     // Above the field when only there it fits; else below, moved up to fit.
     const below = pageTop + Math.round(y * tab.zoom) + 4
     const above = pageTop + Math.round(fieldTop * tab.zoom) - 4 - height
     const top = below + height > bounds.height && above >= pageTop ? above : Math.max(pageTop, Math.min(below, bounds.height - height))
-    loginsView.setBounds({
+    fillView.setBounds({
       // The page's own left edge, which a framed page has in from the window's.
       x: Math.max(0, Math.min(tab.view.getBounds().x + Math.round(x * tab.zoom), bounds.width - listWidth)),
       y: top,
       width: listWidth,
       height: Math.max(1, Math.min(height, bounds.height - top)),
     })
-    if (!loginsView.getVisible()) win.contentView.addChildView(loginsView)
-    loginsView.setVisible(true)
-    sendLogins()
+    if (!fillView.getVisible()) win.contentView.addChildView(fillView)
+    fillView.setVisible(true)
+    sendFillList()
   }
-  function sendLogins() {
-    if (logins) loginsView.webContents.send('logins-show', { logins: logins.items, site: passwords.label(logins.site), generation: loginsGeneration })
+  function sendFillList() {
+    if (!fillList) return
+    const { kind, items, site } = fillList
+    const header = kind === 'login' ? passwords.label(site) : kind === 'address' ? 'Addresses' : 'Cards'
+    fillView.webContents.send('fill-show', { kind, items, header, generation: fillGeneration })
   }
 
   // `left` is the page's field losing focus, which a click on the list does
   // too, so that click still counts while the list fades.
-  function hideLogins(left = false) {
-    if (!left) loginsFading = null
-    if (!logins) return
-    loginsFading = left ? logins : null
-    logins = null
-    loginsView.webContents.send('logins-hide')
-    clearTimeout(loginsHide)
-    loginsHide = setTimeout(() => {
-      loginsFading = null
+  function hideFillList(left = false) {
+    if (!left) fillFading = null
+    if (!fillList) return
+    fillFading = left ? fillList : null
+    fillList = null
+    fillView.webContents.send('fill-hide')
+    clearTimeout(fillHide)
+    fillHide = setTimeout(() => {
+      fillFading = null
       if (win.isDestroyed()) return
-      const hadFocus = loginsView.webContents.isFocused()
-      loginsView.setVisible(false)
+      const hadFocus = fillView.webContents.isFocused()
+      fillView.setVisible(false)
       const tab = active()
       if (hadFocus && tab) show(tab)
     }, SUGGESTIONS_FADE)
   }
 
-  function hideLoginsOf(tab) {
-    if ((logins ?? loginsFading)?.tab === tab) hideLogins()
+  function hideFillListOf(tab) {
+    if ((fillList ?? fillFading)?.tab === tab) hideFillList()
   }
 
   // Whether the list took the key.
-  function loginsKey(key) {
-    if (!logins) return false
-    const count = logins.items.length
+  function fillListKey(key) {
+    if (!fillList) return false
+    const count = fillList.items.length
     if (key === 'Escape') {
-      hideLogins()
+      hideFillList()
       return true
     }
     if (key === 'ArrowDown' || key === 'ArrowUp') {
-      logins.selected = key === 'ArrowDown' ? (logins.selected + 1) % count : logins.selected < 1 ? count - 1 : logins.selected - 1
-      loginsView.webContents.send('logins-select', logins.selected)
+      fillList.selected = key === 'ArrowDown' ? (fillList.selected + 1) % count : fillList.selected < 1 ? count - 1 : fillList.selected - 1
+      fillView.webContents.send('fill-select', fillList.selected)
       return true
     }
-    if (key !== 'Enter' || logins.selected < 0) return false
-    pickLogin(logins.items[logins.selected].id, loginsGeneration)
+    if (key !== 'Enter' || fillList.selected < 0) return false
+    pickFill(fillList.items[fillList.selected].id, fillGeneration)
     return true
   }
 
-  // Fills the picked login, only into the very page that asked: the frame must
-  // still be there and on that site, and it checks again itself.
-  function pickLogin(id, generation) {
-    const list = logins || loginsFading
-    const login = list && generation === loginsGeneration && list.items.some((item) => item.id === id)
-      ? passwords.forSite(profile.passwords, list.site).find((each) => each.id === id)
-      : null
-    if (!login) return
-    hideLogins()
+  // Fills the one picked, only into the very page that asked: the frame must
+  // still be there and on that site, and it checks again itself. Manage…
+  // opens Settings.
+  async function pickFill(id, generation) {
+    const list = fillList || fillFading
+    if (!list || generation !== fillGeneration || !list.items.some((item) => item.id === id)) return
+    hideFillList()
+    if (id === 'manage') return openPopup('settings', list.kind === 'login' ? 'passwords' : 'autofill')
     const { tab, frame, site, request } = list
-    if (tab.page.isDestroyed() || frame.isDestroyed() || frame !== tab.page.mainFrame || frame.origin !== site) return
-    // A field for the name alone (the first step of two) gets just that.
-    const password = list.needsPassword ? decrypt(login.secret) : null
-    if (list.needsPassword && password === null) {
-      dialog.showMessageBox(win, { type: 'warning', message: 'Couldn’t read this password', detail: 'The Keychain didn’t unlock it. You can remove it in Settings and save it again.' }).catch(() => {})
+    const still = () => !tab.page.isDestroyed() && !frame.isDestroyed() && frame === tab.page.mainFrame && frame.origin === site
+    if (!still()) return
+    if (list.kind === 'login') {
+      const login = passwords.forSite(profile.passwords, site).find((each) => each.id === id)
+      if (!login) return
+      // A field for the name alone (the first step of two) gets just that.
+      const password = list.needsPassword ? decrypt(login.secret) : null
+      if (list.needsPassword && password === null) {
+        dialog.showMessageBox(win, { type: 'warning', message: 'Couldn’t read this password', detail: 'The Keychain didn’t unlock it. You can remove it in Settings and save it again.' }).catch(() => {})
+        return
+      }
+      tab.page.focus()
+      frame.send('login-fill', { request, site, username: login.username, password })
+      return
+    }
+    if (list.kind === 'address') {
+      const address = profile.autofill.addresses.find((each) => each.id === id)
+      if (!address) return
+      tab.page.focus()
+      frame.send('autofill-fill', { request, site, values: autofill.addressValues(address) })
+      return
+    }
+    const find = () => profile.autofill.cards.find((each) => each.id === id)
+    const card = find()
+    if (!card || !autofill.secureSite(site)) return
+    if (profile.settings.autofillCardTouchID && systemPreferences.canPromptTouchID?.()) {
+      try {
+        await systemPreferences.promptTouchID(`fill your ${card.brand} card ending in ${card.last4} on ${passwords.label(site)}`)
+      } catch {
+        return
+      }
+      // The page may have gone on meanwhile.
+      if (win.isDestroyed() || !still() || !find() || tab.id !== activeId) return
+    }
+    const number = decrypt(find().secret)
+    if (number === null) {
+      dialog.showMessageBox(win, { type: 'warning', message: 'Couldn’t read this card', detail: 'The Keychain didn’t unlock its number. You can remove it in Settings and add it again.' }).catch(() => {})
       return
     }
     tab.page.focus()
-    frame.send('login-fill', { request, site, username: login.username, password })
+    frame.send('autofill-fill', { request, site, values: autofill.cardValues(find(), number) })
   }
 
   // Screen sharing. The tab's request waiting in the picker (src/share.html):
@@ -1985,7 +2061,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   function resizeSplit(path, index, at) {
     if (!paneTabs()) return
     split = splitResize(split, path, index, at, area, SPLIT_GAP, SPLIT_MIN)
-    hideLogins()
+    hideFillList()
     layout()
     if (!isPrivate) sessionChanged()
   }
@@ -2062,7 +2138,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   function resizeSidebar(x, done) {
     if (!sidebarResizable()) { sidebarDragged = null; return layout() }
     const width = x === null ? SIDEBAR.standard : sidebarWidth(Math.min(x, sidebarFits()))
-    hideLogins()
+    hideFillList()
     if (!done) { sidebarDragged = width; layout(); return }
     sidebarDragged = null
     // Let go where it already was, as when dragged against the window's
@@ -2077,7 +2153,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (!sidebarResizable()) return
     const width = Math.min(sidebarNudged(savedSidebarShows(), direction, big ? SIDEBAR_BIG_STEP : SIDEBAR_STEP), sidebarFits())
     if (width === savedSidebarShows()) return
-    hideLogins()
+    hideFillList()
     saveSidebar(width)
   }
 
@@ -2221,7 +2297,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // `section` is the Settings section to show, if not the one shown last.
   function openPopup(name, section) {
     hideSuggestions()
-    hideLogins()
+    hideFillList()
     const view = popupView(name)
     if (!popupOpen) toolbarHadFocus = win.webContents.isFocused()
     else if (popupOpen !== name) {
@@ -2570,7 +2646,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   }
 
   // Every page the window has besides its toolbar, to wait for as they close.
-  const pages = () => [...tabs.map((tab) => tab.page), ...Object.values(popups).map((view) => view.webContents), suggestionsView?.webContents, loginsView?.webContents, dropView?.webContents]
+  const pages = () => [...tabs.map((tab) => tab.page), ...Object.values(popups).map((view) => view.webContents), suggestionsView?.webContents, fillView?.webContents, dropView?.webContents]
 
   // What each tab gets of its window (see src/tab.js).
   const host = {
@@ -2632,8 +2708,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       showPageMenu(page, params)
     },
     popup,
-    loginsKey,
-    hideLoginsOf,
+    fillListKey,
+    hideFillListOf,
     pageEnteredFullScreen(tab) {
       fullScreenState = fullScreen.pageEntered(fullScreenState, tab.id)
     },
@@ -2651,9 +2727,11 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       addTileIcon(profile, url, favicon, ses)
     },
     savesPasswords,
+    savesAutofill,
     encrypt,
     decrypt,
     setPasswords: (next) => setPasswords(profile, next),
+    setAutofill: (next) => setAutofill(profile, next),
     warn(message, detail) {
       if (!win.isDestroyed()) dialog.showMessageBox(win, { type: 'warning', message, detail }).catch(() => {})
     },
@@ -2727,16 +2805,21 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     },
     isActive: (id) => id === activeId,
     savesPasswords,
+    savesAutofill,
     askPermission,
-    pickLogin,
-    // A message from src/page.js in the tab whose top frame sent it, now on
-    // `site`.
+    pickFill,
+    // A message from src/page.js or src/forms.js in the tab whose top frame
+    // sent it, now on `site`.
     pageMessage(contents, frame, site, message, value) {
       const tab = tabOf(contents)
       if (!tab) return
-      // A login field came into focus, or left it: the list of logins under it.
-      if (message === 'field') showLogins(tab, frame, site, value)
-      else if (message === 'left') { if (logins?.tab === tab) hideLogins(true) }
+      // A login field came into focus, or left it: the list of logins under
+      // it. The same for an address or card form's field.
+      if (message === 'field') showFillList('login', tab, frame, site, value)
+      else if (message === 'left') { if (fillList?.tab === tab && fillList.kind === 'login') hideFillList(true) }
+      else if (message === 'autofill-field') showFillList(value.group, tab, frame, site, value)
+      else if (message === 'autofill-left') { if (fillList?.tab === tab && fillList.kind !== 'login') hideFillList(true) }
+      else if (message === 'autofill-submitted') tab.autofillSubmitted(site, value)
       else tab.loginMessage(message, site, value)
     },
     focusActive: () => { const tab = active(); if (tab) show(tab) },
@@ -2890,7 +2973,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       if (!profile.settings.savePasswords) {
         for (const tab of tabs) tab.forgetLogin()
       }
-      if (!profile.settings.fillPasswords) hideLogins()
+      for (const tab of tabs) tab.forgetAutofill(savesAutofill())
+      if (fillList && !fillItems(fillList.kind, fillList.site).length) hideFillList()
       sendShortcuts()
       sync()
       sendQuickSearch()
@@ -2933,9 +3017,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   windowsByToolbar.set(win.webContents, controls)
   openWindows.add(controls)
 
-  win.on('resize', () => { hideLogins(); layout() })
+  win.on('resize', () => { hideFillList(); layout() })
   // Another app or window comes to the front.
-  win.on('blur', () => { hideLogins(); releaseHeldTop() })
+  win.on('blur', () => { hideFillList(); releaseHeldTop() })
   // Where the window is, and which window was in front, come back next
   // launch; a private window changes none of that.
   const changed = () => { if (!isPrivate) sessionChanged() }
@@ -2985,8 +3069,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     for (const view of Object.values(popups)) view.webContents.close()
     clearTimeout(suggestionsHide)
     suggestionsView?.webContents.close()
-    clearTimeout(loginsHide)
-    loginsView?.webContents.close()
+    clearTimeout(fillHide)
+    fillView?.webContents.close()
     dropView?.webContents.close()
     sidePanel?.view.webContents.close()
     if (isPrivate) {
@@ -3397,6 +3481,33 @@ ipcMain.handle('permissions-set', fromSettings((c, site, kind, choice) => {
 ipcMain.handle('passwords-remove', fromSettings((c, id) => settingsState(c.profile, setPasswords(c.profile, passwords.remove(c.profile.passwords, id)) ? undefined : 'Couldn’t save passwords, so nothing was removed.')))
 ipcMain.handle('passwords-ask-again', fromSettings((c, site) => settingsState(c.profile, setPasswords(c.profile, passwords.askAgain(c.profile.passwords, site)) ? undefined : 'Couldn’t save passwords, so nothing was changed.')))
 ipcMain.handle('passwords-reveal', fromSettings((c, id) => readPassword(c.profile, id)))
+// Saved addresses and cards: adding or changing one (`id` null adds), and
+// removing one. Each answers with the state, with `error` if nothing changed.
+// A card's number, typed only to add one or give it a new one, is encrypted
+// at once; the same number typed again changes the card that has it.
+ipcMain.handle('autofill-save-address', fromSettings((c, id, values) => {
+  const address = autofill.cleanAddress(values)
+  if (!address) return settingsState(c.profile, 'Fill in at least one field.')
+  const { store } = autofill.putAddress(c.profile.autofill, address, typeof id === 'string' ? id : null)
+  return settingsState(c.profile, setAutofill(c.profile, store) ? undefined : 'Couldn’t save addresses, so nothing was changed.')
+}))
+ipcMain.handle('autofill-save-card', fromSettings((c, id, values) => {
+  const own = typeof id === 'string' && c.profile.autofill.cards.some((card) => card.id === id) ? id : null
+  const card = autofill.cleanCard(values, Boolean(own))
+  if (card.error) return settingsState(c.profile, card.error)
+  let secret
+  let into = own
+  if (card.number) {
+    secret = encrypt(card.number)
+    if (secret === null) return settingsState(c.profile, 'Couldn’t use the Keychain to keep the card number, so nothing was saved.')
+    into = c.profile.autofill.cards.find((each) => each.id !== own && each.last4 === card.number.slice(-4) && decrypt(each.secret) === card.number)?.id || own
+  }
+  let { store } = autofill.putCard(c.profile.autofill, { ...card, secret }, into)
+  // Its number moved to the card that already had it.
+  if (own && into !== own) store = autofill.remove(store, own)
+  return settingsState(c.profile, setAutofill(c.profile, store) ? undefined : 'Couldn’t save cards, so nothing was changed.')
+}))
+ipcMain.handle('autofill-remove', fromSettings((c, id) => settingsState(c.profile, setAutofill(c.profile, autofill.remove(c.profile.autofill, id)) ? undefined : 'Couldn’t save autofill, so nothing was removed.')))
 ipcMain.handle('passwords-copy', fromSettings(async (c, id) => {
   const { password, error } = await readPassword(c.profile, id)
   if (password !== undefined) clipboard.writeText(password)
@@ -3506,7 +3617,18 @@ ipcMain.on('run-isolated-answer', (event, id, answer) => {
   if (asked && event.senderFrame && asked.frame.processId === event.senderFrame.processId && asked.frame.routingId === event.senderFrame.routingId) asked.done(answer)
 })
 ipcMain.on('login-field-left', fromPage('left', () => true))
-ipcMain.on('logins-pick', fromPopup('logins', (c, id, generation) => c.pickLogin(id, generation)))
+// From src/forms.js: an address or card field clicked or left, and what a
+// form sent held, which leaves the page only while it may be saved.
+ipcMain.on('autofill-saves', (event) => {
+  const controls = [...openWindows].find((each) => each.hasTab(event.sender))
+  const saves = controls ? controls.savesAutofill() : { address: false, card: false }
+  // A card number typed into an insecure page stays there.
+  event.returnValue = { ...saves, card: saves.card && autofill.secureSite(event.senderFrame?.origin) }
+})
+ipcMain.on('autofill-field', fromPage('autofill-field', (value) => (value && ['address', 'card'].includes(value.group) && ['request', 'x', 'top', 'y', 'width'].every((key) => Number.isFinite(value[key])) ? value : null)))
+ipcMain.on('autofill-field-left', fromPage('autofill-left', () => true))
+ipcMain.on('autofill-submitted', fromPage('autofill-submitted', autofill.readSent))
+ipcMain.on('fill-pick', fromPopup('fill', (c, id, generation) => c.pickFill(id, generation)))
 ipcMain.handle('default-browser-make', fromSettings((c) => settingsState(c.profile, makeDefaultBrowser())))
 // Import from other browsers: what there is, and importing it into the
 // window's profile.

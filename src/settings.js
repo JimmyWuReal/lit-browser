@@ -21,7 +21,7 @@ const background = require('./background')
 // Profile section that can't differ between profiles (one Lit reads before
 // any profile is open) is marked `shared: true` and says so.
 // A section can also name a `list` the popup draws after its settings, from
-// state main sends with them (sitePermissions, passwords, extensions, quickSearchSites, profiles, defaultBrowser)
+// state main sends with them (sitePermissions, passwords, autofill, extensions, quickSearchSites, profiles, defaultBrowser)
 // or, for cookies and importing from other browsers, asked for on their own,
 // with `listWords`, the words that find it in Settings' search.
 // Each setting: { key, label, description?, group?, type, default, ...type
@@ -302,6 +302,38 @@ const SECTIONS = [
         key: 'fillPasswords',
         label: 'Suggest saved passwords',
         description: 'Lists a site’s saved logins when you click its login fields. Nothing is filled until you pick one.',
+        type: 'toggle',
+        default: true,
+      },
+    ],
+  },
+  {
+    id: 'autofill',
+    title: 'Autofill',
+    scope: 'profile',
+    // Also lists every saved address and card (see src/autofill.js), to
+    // add, change or remove, after the settings.
+    list: 'autofill',
+    listWords: 'Saved addresses cards credit debit payment methods shipping billing',
+    settings: [
+      {
+        key: 'autofillAddresses',
+        label: 'Save and fill addresses',
+        description: 'Lists your addresses when you click a field of an address form, and offers to save a new one you send. Never saved from a private window.',
+        type: 'toggle',
+        default: true,
+      },
+      {
+        key: 'autofillCards',
+        label: 'Save and fill cards',
+        description: 'The same for credit and debit cards. A card’s security code is never saved.',
+        type: 'toggle',
+        default: true,
+      },
+      {
+        key: 'autofillCardTouchID',
+        label: 'Use Touch ID to fill cards',
+        description: 'Asks before a card number goes into a page, on a Mac with Touch ID.',
         type: 'toggle',
         default: true,
       },

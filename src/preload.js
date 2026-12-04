@@ -175,7 +175,7 @@ contextBridge.exposeInMainWorld('lit', {
     onChanged: (callback) => on('bookmarks-changed', callback),
   },
   // For the Settings popup only; main ignores these from anywhere else.
-  // State is { sections, values, labels, previews, sitePermissions, passwords, extensions, quickSearchSites,
+  // State is { sections, values, labels, previews, sitePermissions, passwords, autofill, extensions, quickSearchSites,
   // profileId, profiles, profileColors, defaultBrowser, error? } (see settingsState in main),
   // for the window's profile, with the `section` to show as it opens, if any.
   settings: {
@@ -190,6 +190,14 @@ contextBridge.exposeInMainWorld('lit', {
     askAgain: (site) => ipcRenderer.invoke('passwords-ask-again', site),
     revealPassword: (id) => ipcRenderer.invoke('passwords-reveal', id),
     copyPassword: (id) => ipcRenderer.invoke('passwords-copy', id),
+    // Saved addresses and cards (state.autofill, see list in
+    // src/autofill.js). Saving takes the id of the one to change, or null to
+    // add one, and what the form holds: an address's fields, or a card's {
+    // number, name, month, year }, `number` empty to keep it. Each answers
+    // with the state, with `error` if nothing changed.
+    saveAddress: (id, values) => ipcRenderer.invoke('autofill-save-address', id, values),
+    saveCard: (id, values) => ipcRenderer.invoke('autofill-save-card', id, values),
+    removeAutofill: (id) => ipcRenderer.invoke('autofill-remove', id),
     // The profile's cookies, as { domains, error? } (see cookiesState in
     // main). Removing takes { domain } for a domain's, { domain, name, path,
     // hostOnly } for one, or null for all, which asks first and answers null if not.
@@ -258,14 +266,15 @@ contextBridge.exposeInMainWorld('lit', {
     onSelect: (callback) => on('suggestions-select', callback),
     onHide: (callback) => ipcRenderer.on('suggestions-hide', () => callback()),
   },
-  // For the list of saved logins under a page's login field only: it shows
-  // them (onShow, { logins: [{ id, username }], site, generation }),
-  // highlights the one main selects, and says which was clicked.
-  logins: {
-    pick: (id, generation) => ipcRenderer.send('logins-pick', id, generation),
-    onShow: (callback) => on('logins-show', callback),
-    onSelect: (callback) => on('logins-select', callback),
-    onHide: (callback) => ipcRenderer.on('logins-hide', () => callback()),
+  // For the list under a page's field only (src/fill.html): it shows the
+  // site's logins, or the addresses or cards (onShow, { kind, items: [{ id,
+  // title, detail }], header, generation }, the last item Manage…, id
+  // 'manage'), highlights the one main selects, and says which was clicked.
+  fill: {
+    pick: (id, generation) => ipcRenderer.send('fill-pick', id, generation),
+    onShow: (callback) => on('fill-show', callback),
+    onSelect: (callback) => on('fill-select', callback),
+    onHide: (callback) => ipcRenderer.on('fill-hide', () => callback()),
   },
   // For the Downloads popup only. State is { downloads: [{ id, name, state,
   // progress, status }] }, newest first (see row in src/downloads.js).

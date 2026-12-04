@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; script-src 'self' 'unsafe-inline'">
-  <title>Saved logins</title>
+  <title>Autofill</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400&family=Inter:wght@400;500&display=swap">
   <style>
     :root {
@@ -15,7 +15,7 @@
       --settle: cubic-bezier(.22, 1, .36, 1);
     }
     * { box-sizing: border-box; }
-    /* The view is exactly the list's size (main sizes it from LOGINS_HEADER,
+    /* The view is exactly the list's size (main sizes it from FILL_HEADER,
        SUGGESTION_ROW and SUGGESTIONS_PAD), transparent around the menu's corners. */
     html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; user-select: none; }
 
@@ -57,6 +57,11 @@
     .title, .url { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     .title { flex: 0 1 auto; color: #ededed; }
     .url { flex: 1 1 0; min-width: 80px; color: var(--dim); font-size: 12px; }
+    .url:empty { display: none; }
+    /* Manage…, under a line, in the dim color until it is selected. */
+    .row.is-manage { margin-top: 5px; position: relative; }
+    .row.is-manage::before { content: ''; position: absolute; top: -3px; left: 6px; right: 6px; height: 1px; background: rgba(255, 255, 255, .08); }
+    .row.is-manage .title { color: inherit; }
 
     .site {
       height: 26px;
@@ -84,34 +89,49 @@
 <body>
   <div class="menu" id="menu">
     <div class="site"><bdi id="site" dir="ltr"></bdi></div>
-    <div id="rows" role="listbox" aria-label="Saved logins"></div>
+    <div id="rows" role="listbox"></div>
   </div>
   <template id="row-template">
     <div class="row" role="option" aria-selected="false">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <circle cx="7.5" cy="15.5" r="5.5"></circle><path d="m21 2-9.6 9.6"></path><path d="m15.5 7.5 3 3L22 7l-3-3"></path>
-      </svg>
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg>
       <span class="title"></span>
+      <span class="url"></span>
     </div>
   </template>
 
   <script>
-    // The site's saved logins; main sizes the view, moves the selection and
-    // fills the one picked. No password ever comes here.
+    // The list under a page's field: the site's saved logins, or the saved
+    // addresses or cards, and Manage… to open Settings. Main sizes the view,
+    // moves the selection and fills the one picked. No password or card
+    // number ever comes here.
     const menu = document.getElementById('menu')
     const rows = document.getElementById('rows')
     const template = document.getElementById('row-template')
+    // Each kind's icon (Lucide's), and Manage…'s.
+    const ICONS = {
+      login: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+      address: '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+      card: '<rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/>',
+      manage: '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
+    }
+    const LABELS = { login: 'Saved logins', address: 'Saved addresses', card: 'Saved cards' }
 
-    window.lit.logins.onShow(({ logins, site, generation }) => {
-      document.getElementById('site').textContent = site
-      rows.replaceChildren(...logins.map(({ id, username }) => {
+    // `items` are [{ id, title, detail }], the last one Manage… (id 'manage').
+    window.lit.fill.onShow(({ kind, items, header, generation }) => {
+      document.getElementById('site').textContent = header
+      rows.setAttribute('aria-label', LABELS[kind])
+      rows.replaceChildren(...items.map(({ id, title, detail }) => {
         const row = template.content.firstElementChild.cloneNode(true)
-        row.querySelector('.title').textContent = username || 'No username'
+        const manage = id === 'manage'
+        row.classList.toggle('is-manage', manage)
+        row.querySelector('svg').innerHTML = ICONS[manage ? 'manage' : kind]
+        row.querySelector('.title').textContent = title
+        row.querySelector('.url').textContent = detail || ''
         // Picked on press: the page's field closes the list as it loses
         // focus to this click, and the list only lasts while it fades out.
         row.addEventListener('mousedown', (event) => {
-          if (event.button === 0 && event.isTrusted) window.lit.logins.pick(id, generation)
+          if (event.button === 0 && event.isTrusted) window.lit.fill.pick(id, generation)
         })
         return row
       }))
@@ -119,14 +139,14 @@
       // Opens from its closed state, so it eases in each time it appears.
       if (!menu.classList.contains('is-open')) requestAnimationFrame(() => menu.classList.add('is-open'))
     })
-    window.lit.logins.onSelect((index) => {
+    window.lit.fill.onSelect((index) => {
       for (const [i, row] of [...rows.children].entries()) {
         row.classList.toggle('is-selected', i === index)
         row.setAttribute('aria-selected', String(i === index))
         if (i === index) row.scrollIntoView({ block: 'nearest' })
       }
     })
-    window.lit.logins.onHide(() => menu.classList.remove('is-open'))
+    window.lit.fill.onHide(() => menu.classList.remove('is-open'))
   </script>
 </body>
 </html>
