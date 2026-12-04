@@ -27,28 +27,27 @@
 //   downloads list (src/download-list.js).
 // - extensionNewTab, removeExtension: extensions (src/profile-extensions.js).
 // - mediaPages, grantShare: permission requests (src/permission-requests.js).
-const { BrowserWindow, Menu, WebContentsView, clipboard, desktopCapturer, dialog, screen, systemPreferences } = require('electron')
+const { BrowserWindow, Menu, WebContentsView, clipboard, dialog, screen, systemPreferences } = require('electron')
 const path = require('node:path')
 const { quiet } = require('./quiet')
 const { toUrl, searchUrl, engineOf } = require('./url')
 const quickSearch = require('./quicksearch')
 const { afterClose, step, byNumber, moved, nudged, reopenIndex, onScreen, tabsPlace, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, splitIds, mapPanes, splitWithout, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit } = require('./tabs')
 const historyStore = require('./history')
-const bookmarkStore = require('./bookmarks')
 const tileStore = require('./tiles')
 const shortcuts = require('./shortcuts')
 const zoom = require('./zoom')
 const permissions = require('./permissions')
-const passwords = require('./passwords')
-const autofill = require('./autofill')
-const shareStore = require('./share')
 const profileStore = require('./profiles')
-const { pageMenu, tabMenu, bookmarkMenu, tileMenu, adsMenu, extensionMenu } = require('./menus')
+const { pageMenu, tabMenu, adsMenu, extensionMenu } = require('./menus')
 const fullScreen = require('./fullscreen')
 const { Tab, PAGE_PREFERENCES } = require('./tab')
 const extensionStore = require('./extensions')
-const { ownFrames, canCaptureScreen } = require('./permission-requests')
 const { runInFrame } = require('./frames')
+const { createFillList } = require('./fill-list')
+const { createSuggestionList } = require('./suggestion-list')
+const { createSharePicker } = require('./share-picker')
+const { createBookmarkPopup } = require('./bookmark-popup')
 
 // The preload of Lit's own pages: the toolbar, its popups and the picker.
 const PRELOAD = path.join(__dirname, 'preload.js')
@@ -88,20 +87,6 @@ const SPLIT_GAP = 8
 const SPLIT_MIN = { row: 240, column: 120 }
 // How wide an extension's side panel is, at most half the pages' width.
 const SIDE_PANEL_WIDTH = 360
-// Keep in sync with .menu padding and .row height in suggestions.html.
-const SUGGESTION_ROW = 38
-const SUGGESTIONS_PAD = 5
-// The list under a page's field: the same rows, with a header, and Manage…
-// after a gap; keep in sync with fill.html. Addresses and cards have more to
-// say, so their list is wider.
-const FILL_HEADER = 26
-const FILL_MANAGE_GAP = 5
-const FILL_WIDTH = 240
-const FILL_WIDE = 320
-// The most rows before it scrolls.
-const FILL_ROWS = 6
-// How long the suggestions list takes to fade out (its opacity transition).
-const SUGGESTIONS_FADE = 160
 
 // Where typed text goes: a quick search shortcut's site (`!yt lofi`), else
 // an address or a search with the chosen engine.
@@ -131,7 +116,6 @@ function createWindows({
   // Names a window for Reopen Closed Tab; a reopened window keeps its key,
   // so tabs closed from it earlier still find their way back to it.
   let nextWindowKey = 1
-  let nextShareId = 1
 
   // `key`, `tabs`, `activeIndex`, `bounds`, `maximized`, `fullScreen` and
   // `split` reopen a closed window (see `closed`), `split` being its split view
@@ -221,6 +205,14 @@ function createWindows({
     // name of the one open, if any.
     const popups = {}
     let popupOpen = null
+    // A transparent view over the window for one of its popups, `name`,
+    // whose messages main answers for this window alone (see fromPopup).
+    const overlay = (name) => {
+      const view = new WebContentsView({ webPreferences: { preload: PRELOAD, session: ses } })
+      view.setBackgroundColor('#00000000')
+      windowsByPopup.set(view.webContents, { controls, name })
+      return view
+    }
     let recording = false
     let settingsSection
     // Whether the toolbar had focus when a popup opened, to give it back.
@@ -494,7 +486,7 @@ function createWindows({
       if (!tab) return
       if (id !== activeId) hideFillList()
       // Sharing is asked by the tab on show.
-      if (share && share.tab !== tab) closePopup()
+      if (sharing() && !asksToShare(tab)) closePopup()
       // Those left were on show until now; the one shown wakes (reveal), and
       // may be put to sleep again.
       for (const shown of shownTabs()) shown.seen = Date.now()
@@ -628,266 +620,11 @@ function createWindows({
     // Which of a form's addresses and cards are offered to be saved.
     const savesAutofill = () => ({ address: profile.settings.autofillAddresses && !isPrivate, card: profile.settings.autofillCards && !isPrivate })
 
-    // The list under the field someone is in (src/fill.html): the site's saved
-    // logins (`kind` 'login', for src/page.js), or the saved addresses or
-    // cards ('address', 'card', for src/forms.js), then Manage…. In a view of
-    // its own like the suggestions; the page keeps focus, and main handles the
-    // keys. `fillList` is the list on show, or null: { kind, tab, frame, site,
-    // at, request, needsPassword, items, selected }, `at` being where its field
-    // is. A click on it takes focus from the page, which closes it, so it lasts
-    // until it has faded.
-    let fillView = null
-    let fillList = null
-    let fillFading = null
-    let fillHide = null
-    let fillGeneration = 0
+    // The list under the field someone is in (src/fill-list.js).
+    const { showFillList, hideFillList, hideFillListOf, fillListKey, pickFill, fieldLeft, fillSettingsChanged, fillPage, closeFillList } = createFillList({ win, profile, overlay, activeId: () => activeId, popupOpen: () => popupOpen, pageTop: () => pageTop, active, show, openPopup, decrypt })
 
-    function fillItems(kind, site) {
-      const { settings } = profile
-      if (kind === 'login') return settings.fillPasswords ? passwords.forSite(profile.passwords, site).map(({ id, username }) => ({ id, title: username || 'No username', detail: '' })) : []
-      if (kind === 'address') return settings.autofillAddresses ? profile.autofill.addresses.map((address) => ({ id: address.id, ...autofill.describeAddress(address) })) : []
-      // A card number goes only into a secure page.
-      return settings.autofillCards && autofill.secureSite(site) ? profile.autofill.cards.map((card) => ({ id: card.id, ...autofill.describeCard(card) })) : []
-    }
-    const MANAGE = { login: 'Manage passwords…', address: 'Manage addresses…', card: 'Manage cards…' }
-
-    function showFillList(kind, tab, frame, site, { request, x, top: fieldTop, y, width, needsPassword = false }) {
-      const items = fillItems(kind, site)
-      // Nothing to list leaves another kind's list for the same click. A field
-      // that is both a login's and an address's (an email, in a sign-in of two
-      // steps) keeps its logins, which src/page.js asks for first.
-      const at = `${x},${fieldTop}`
-      if (!items.length) return (fillList?.kind === kind || fillList?.tab !== tab) && hideFillList()
-      if (kind !== 'login' && fillList?.kind === 'login' && fillList.tab === tab && fillList.at === at) return
-      if (tab.id !== activeId || tab.error || popupOpen || !win.isFocused()) return hideFillList()
-      if (!fillView) {
-        fillView = new WebContentsView({ webPreferences: { preload: PRELOAD, session: ses } })
-        fillView.setBackgroundColor('#00000000')
-        fillView.setVisible(false)
-        windowsByPopup.set(fillView.webContents, { controls, name: 'fill' })
-        // The first list is sent before the page can hear it; send it again.
-        fillView.webContents.on('did-finish-load', sendFillList)
-        fillView.webContents.loadFile(path.join(__dirname, 'fill.html'))
-      }
-      clearTimeout(fillHide)
-      fillFading = null
-      items.push({ id: 'manage', title: MANAGE[kind], detail: '' })
-      fillList = { kind, tab, frame, site, at, request, needsPassword, items, selected: -1 }
-      fillGeneration++
-      const bounds = win.getContentBounds()
-      const listWidth = Math.min(Math.max(Math.round(width * tab.zoom), kind === 'login' ? FILL_WIDTH : FILL_WIDE), bounds.width)
-      const height = FILL_HEADER + Math.min(items.length, FILL_ROWS) * SUGGESTION_ROW + FILL_MANAGE_GAP + SUGGESTIONS_PAD * 2
-      // Above the field when only there it fits; else below, moved up to fit.
-      const below = pageTop + Math.round(y * tab.zoom) + 4
-      const above = pageTop + Math.round(fieldTop * tab.zoom) - 4 - height
-      const top = below + height > bounds.height && above >= pageTop ? above : Math.max(pageTop, Math.min(below, bounds.height - height))
-      fillView.setBounds({
-        // The page's own left edge, which a framed page has in from the window's.
-        x: Math.max(0, Math.min(tab.view.getBounds().x + Math.round(x * tab.zoom), bounds.width - listWidth)),
-        y: top,
-        width: listWidth,
-        height: Math.max(1, Math.min(height, bounds.height - top)),
-      })
-      if (!fillView.getVisible()) win.contentView.addChildView(fillView)
-      fillView.setVisible(true)
-      sendFillList()
-    }
-    function sendFillList() {
-      if (!fillList) return
-      const { kind, items, site } = fillList
-      const header = kind === 'login' ? passwords.label(site) : kind === 'address' ? 'Addresses' : 'Cards'
-      fillView.webContents.send('fill-show', { kind, items, header, generation: fillGeneration })
-    }
-
-    // `left` is the page's field losing focus, which a click on the list does
-    // too, so that click still counts while the list fades.
-    function hideFillList(left = false) {
-      if (!left) fillFading = null
-      if (!fillList) return
-      fillFading = left ? fillList : null
-      fillList = null
-      fillView.webContents.send('fill-hide')
-      clearTimeout(fillHide)
-      fillHide = setTimeout(() => {
-        fillFading = null
-        if (win.isDestroyed()) return
-        const hadFocus = fillView.webContents.isFocused()
-        fillView.setVisible(false)
-        const tab = active()
-        if (hadFocus && tab) show(tab)
-      }, SUGGESTIONS_FADE)
-    }
-
-    function hideFillListOf(tab) {
-      if ((fillList ?? fillFading)?.tab === tab) hideFillList()
-    }
-
-    // Whether the list took the key.
-    function fillListKey(key) {
-      if (!fillList) return false
-      const count = fillList.items.length
-      if (key === 'Escape') {
-        hideFillList()
-        return true
-      }
-      if (key === 'ArrowDown' || key === 'ArrowUp') {
-        fillList.selected = key === 'ArrowDown' ? (fillList.selected + 1) % count : fillList.selected < 1 ? count - 1 : fillList.selected - 1
-        fillView.webContents.send('fill-select', fillList.selected)
-        return true
-      }
-      if (key !== 'Enter' || fillList.selected < 0) return false
-      pickFill(fillList.items[fillList.selected].id, fillGeneration)
-      return true
-    }
-
-    // Fills the one picked, only into the very page that asked: the frame must
-    // still be there and on that site, and it checks again itself. Manage…
-    // opens Settings.
-    async function pickFill(id, generation) {
-      const list = fillList || fillFading
-      if (!list || generation !== fillGeneration || !list.items.some((item) => item.id === id)) return
-      hideFillList()
-      if (id === 'manage') return openPopup('settings', list.kind === 'login' ? 'passwords' : 'autofill')
-      const { tab, frame, site, request } = list
-      const still = () => !tab.page.isDestroyed() && !frame.isDestroyed() && frame === tab.page.mainFrame && frame.origin === site
-      if (!still()) return
-      if (list.kind === 'login') {
-        const login = passwords.forSite(profile.passwords, site).find((each) => each.id === id)
-        if (!login) return
-        // A field for the name alone (the first step of two) gets just that.
-        const password = list.needsPassword ? decrypt(login.secret) : null
-        if (list.needsPassword && password === null) {
-          dialog.showMessageBox(win, { type: 'warning', message: 'Couldn’t read this password', detail: 'The Keychain didn’t unlock it. You can remove it in Settings and save it again.' }).catch(() => {})
-          return
-        }
-        tab.page.focus()
-        frame.send('login-fill', { request, site, username: login.username, password })
-        return
-      }
-      if (list.kind === 'address') {
-        const address = profile.autofill.addresses.find((each) => each.id === id)
-        if (!address) return
-        tab.page.focus()
-        frame.send('autofill-fill', { request, site, values: autofill.addressValues(address) })
-        return
-      }
-      const find = () => profile.autofill.cards.find((each) => each.id === id)
-      const card = find()
-      if (!card || !autofill.secureSite(site)) return
-      if (profile.settings.autofillCardTouchID && systemPreferences.canPromptTouchID?.()) {
-        try {
-          await systemPreferences.promptTouchID(`fill your ${card.brand} card ending in ${card.last4} on ${passwords.label(site)}`)
-        } catch {
-          return
-        }
-        // The page may have gone on meanwhile.
-        if (win.isDestroyed() || !still() || !find() || tab.id !== activeId) return
-      }
-      const number = decrypt(find().secret)
-      if (number === null) {
-        dialog.showMessageBox(win, { type: 'warning', message: 'Couldn’t read this card', detail: 'The Keychain didn’t unlock its number. You can remove it in Settings and add it again.' }).catch(() => {})
-        return
-      }
-      tab.page.focus()
-      frame.send('autofill-fill', { request, site, values: autofill.cardValues(find(), number) })
-    }
-
-    // Screen sharing. The tab's request waiting in the picker (src/share.html):
-    // { id, tab, site, audio, callback, frames, sources, shown }, `audio` being
-    // whether it wants sound too, `frames` the frames that may have asked (none
-    // if the page did itself), `shown`
-    // the tabs last sent to the picker, as text, and `sources` the windows and screens, null until listed. One
-    // at a time, for the tab on show; others are refused, as is one while another
-    // popup is open. Closing the picker, however that comes about, refuses it.
-    let share = null
-    function askShare(contents, site, { mediaTypes = [], isMainFrame, requestingUrl }, callback) {
-      const tab = tabOf(contents)
-      if (!tab) return false
-      if (!profile.settings.screenSharing || share || popupOpen || tab.id !== activeId) {
-        callback(false)
-        return true
-      }
-      const asked = share = {
-        id: nextShareId++,
-        tab, site, callback,
-        audio: mediaTypes.includes('audio'),
-        frames: isMainFrame ? [] : ownFrames(contents).filter((frame) => frame.url === requestingUrl).map((frame) => frame.frameToken),
-        allowed: canCaptureScreen(),
-        sources: null,
-      }
-      openPopup('share')
-      const listed = asked.allowed
-        ? desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: { width: 340, height: 212 }, fetchWindowIcons: true })
-        : Promise.resolve([])
-      listed.catch(() => []).then((sources) => {
-        if (share !== asked) return
-        asked.sources = shareStore.sourceRows(sources)
-        popups.share.webContents.send('share-changed', shareState())
-      })
-      return true
-    }
-    const dropShare = () => {
-      if (!share) return
-      const { callback } = share
-      share = null
-      callback(false)
-    }
-    // The tabs a share can be of: those of the windows on the same session (so
-    // never across profiles, or in and out of private windows), but for the one
-    // asking, which would show itself.
-    const shareTabs = () => [...openWindows].filter((c) => c.session === ses).flatMap((c) => c.shareableTabs()).filter((tab) => tab !== share?.tab)
-    const shareRows = () => shareTabs().map(({ id, pageId, title, url, favicon }) => ({ id, page: `${pageId} ${url}`, name: title || url, icon: favicon }))
-    // A tab changed somewhere, which the picker follows.
-    function shareTabsChanged() {
-      if (!share) return
-      const shown = JSON.stringify(shareRows())
-      if (shown === share.shown) return
-      share.shown = shown
-      popups.share?.webContents.send('share-changed', shareState())
-    }
-    const shareState = () => share && {
-      id: share.id,
-      site: permissions.label(share.site),
-      audio: share.audio,
-      allowed: share.allowed,
-      tabs: shareRows(),
-      windows: share.sources && share.sources.windows,
-      screens: share.sources && share.sources.screens,
-    }
-    // Shares what was picked. A tab is picked as the page the picker showed
-    // (`page`): one that moved on meanwhile isn't it. A window or screen is looked
-    // for again, as they may have gone while the picker was open; by id, since a
-    // window's title can change all the time. What has gone is taken off the
-    // picker, to choose again. A later choice replaces one still being looked for.
-    // A frame that asked and has gone can't be given anything; all Electron says
-    // of it is its address, so any with that one that has gone refuses it.
-    async function chooseShare(kind, id, audio, page) {
-      if (!share) return
-      const asked = share
-      const { tab, site, callback, audio: wantsAudio, frames } = asked
-      const choice = asked.choice = {}
-      let streams = null
-      if (kind === 'tabs') {
-        const picked = shareTabs().find((each) => each.id === id)
-        if (picked && !shareRows().some((row) => row.id === id && row.page === page)) return shareTabsChanged()
-        const frame = picked?.page.mainFrame
-        if (frame && !frame.isDestroyed()) streams = shareStore.tabStreams(frame, wantsAudio && audio === true)
-      } else if (kind === 'windows' || kind === 'screens') {
-        const now = await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: { width: 0, height: 0 } }).catch(() => [])
-        if (share !== asked || asked.choice !== choice) return
-        const source = asked.sources?.[kind].find((each) => each.id === id)
-        if (source && !now.some((each) => each.id === id)) {
-          asked.sources = shareStore.stillThere(asked.sources, now)
-          return popups.share?.webContents.send('share-changed', shareState())
-        }
-        if (source) streams = shareStore.sourceStreams(source)
-      }
-      const own = new Set(ownFrames(tab.page).map((frame) => frame.frameToken))
-      if (!streams || !frames.every((token) => own.has(token))) return closePopup()
-      share = null
-      closePopup()
-      grantShare(tab.page, site, callback, streams)
-    }
+    // Screen sharing, asked in the picker (src/share-picker.js).
+    const { askShare, dropShare, shareTabsChanged, shareState, chooseShare, sharing, asksToShare, isSharing } = createSharePicker({ profile, ses, openWindows, popups, tabOf, activeId: () => activeId, popupOpen: () => popupOpen, openPopup, closePopup, grantShare })
 
     // Sign-in prompts, on the tab whose page asks (see askSignIn in
     // src/tab.js), which main has checked is one of this window's.
@@ -1053,9 +790,7 @@ function createWindows({
         if (!find(id) || active()?.fullScreen === 'on') return
         draggedTab = id
         if (!dropView) {
-          dropView = new WebContentsView({ webPreferences: { preload: PRELOAD, session: ses } })
-          dropView.setBackgroundColor('#00000000')
-          windowsByPopup.set(dropView.webContents, { controls, name: 'drop' })
+          dropView = overlay('drop')
           dropView.webContents.loadFile(path.join(__dirname, 'drop.html'))
         }
         dropView.setBounds(below)
@@ -1243,9 +978,7 @@ function createWindows({
     // instead of the menu, so ⌘T records ⌘T rather than opening a tab.
     function popupView(name) {
       if (popups[name]) return popups[name]
-      const view = new WebContentsView({ webPreferences: { preload: PRELOAD, session: ses } })
-      view.setBackgroundColor('#00000000')
-      windowsByPopup.set(view.webContents, { controls, name })
+      const view = overlay(name)
       if (name === 'settings') {
         view.webContents.on('before-input-event', (event, input) => {
           if (!recording || input.type !== 'keyDown') return
@@ -1305,307 +1038,15 @@ function createWindows({
       if (tab) show(tab)
     }
 
-    // Address bar suggestions (src/suggestions.html), in a view of their own
-    // sized to the list and laid over the page just under the address field,
-    // since the toolbar's page ends above the tabs. The toolbar keeps focus
-    // and handles the keys; the view only draws the list and reports a click.
-    // A click arrives while the list fades out (the toolbar closes it on
-    // losing focus to the click), so the list is kept until it is hidden.
-    let suggestionsView = null
-    let suggestions = []
-    // What was typed for them, which the list marks in each.
-    let suggestionsText = ''
-    let suggestionsOpen = false
-    let suggestionsHide = null
-    // Counts each list shown; a click names the list it was on, so a click
-    // on a list that has since changed opens nothing.
-    let suggestionsGeneration = 0
+    // Address bar suggestions (src/suggestion-list.js).
+    const { suggest, pickSuggestion, selectSuggestion, hideSuggestions, suggestionsPage, closeSuggestions } = createSuggestionList({ win, profile, isPrivate, overlay, popupOpen: () => popupOpen, active, show, navigate })
 
-    function showSuggestions(items, text, { x, y, width }) {
-      if (!suggestionsView) {
-        suggestionsView = new WebContentsView({ webPreferences: { preload: PRELOAD, session: ses } })
-        suggestionsView.setBackgroundColor('#00000000')
-        suggestionsView.setVisible(false)
-        windowsByPopup.set(suggestionsView.webContents, { controls, name: 'suggestions' })
-        // The first list is sent before the page can hear it; send it again.
-        suggestionsView.webContents.on('did-finish-load', () => {
-          if (suggestionsOpen) suggestionsView.webContents.send('suggestions-show', { items: suggestions, text: suggestionsText, generation: suggestionsGeneration })
-        })
-        suggestionsView.webContents.loadFile(path.join(__dirname, 'suggestions.html'))
-      }
-      clearTimeout(suggestionsHide)
-      suggestions = items
-      suggestionsText = text
-      const { width: windowWidth, height: windowHeight } = win.getContentBounds()
-      const left = Math.max(0, Math.min(Math.round(x), windowWidth - 1))
-      const top = Math.max(0, Math.round(y))
-      suggestionsView.setBounds({
-        x: left,
-        y: top,
-        width: Math.max(1, Math.min(Math.round(width), windowWidth - left)),
-        height: Math.max(1, Math.min(items.length * SUGGESTION_ROW + SUGGESTIONS_PAD * 2, windowHeight - top)),
-      })
-      // Re-adding moves it over the tabs.
-      if (!suggestionsView.getVisible()) win.contentView.addChildView(suggestionsView)
-      suggestionsView.setVisible(true)
-      suggestionsOpen = true
-      suggestionsGeneration++
-      suggestionsView.webContents.send('suggestions-show', { items, text, generation: suggestionsGeneration })
-    }
+    // Bookmarks and the new tab's shortcuts, in the bookmarks popup (src/bookmark-popup.js).
+    const { bookmarksState, bookmarkPage, saveBookmark, openBookmark, showBookmarkMenu, listBookmarks, moveBookmark, removeBookmark, bookmarkListChanged, addTile, openTile, showTileMenu, moveTile } = createBookmarkPopup({ win, ses, profile, isPrivate, tabs, popups, active, popupOpen: () => popupOpen, openPopup, closePopup, navigate, addTab, popup, createWindow, underStar, changeSetting, toggleBookmarkBar, setBookmarks, setTiles, changeBookmarks, changeTiles, addIcon, findTileIcon })
 
-    // `blur` is the toolbar closing the list as the address field loses
-    // focus, which a click on the list does too, so that click still counts
-    // while the list fades. Any other close (Escape, a tab switch, opening a
-    // page) ends clicks on it at once.
-    function hideSuggestions(blur = false) {
-      if (!blur) suggestionsGeneration++
-      if (!suggestionsOpen) return
-      suggestionsOpen = false
-      suggestionsView.webContents.send('suggestions-hide')
-      clearTimeout(suggestionsHide)
-      suggestionsHide = setTimeout(() => {
-        suggestions = []
-        if (win.isDestroyed()) return
-        // A click on the list's edge leaves focus on it; give it back.
-        const hadFocus = suggestionsView.webContents.isFocused()
-        suggestionsView.setVisible(false)
-        const tab = active()
-        if (hadFocus && tab) show(tab)
-      }, SUGGESTIONS_FADE)
-    }
-
-    // What to list under the field at `rect` ({ x, y, width }, in the
-    // window) for what is typed: the quick search sites a half-typed
-    // shortcut could be ({ kind: 'site', id, name, alias, icon, shortcut },
-    // `shortcut` being `!yt`), else
-    // bookmarks and pages from history ({ url, title, bookmarked }; only
-    // bookmarks in a private window). Answers with the items shown.
-    function suggest(text, rect) {
-      const fits = rect && ['x', 'y', 'width'].every((key) => Number.isFinite(rect[key]))
-      const ok = fits && !popupOpen && typeof text === 'string' && text.length <= 2048
-      const sites = ok && profile.settings.quickSearch
-        ? quickSearch.complete(text, profile.settings.quickSearchPrefix).map((site) => ({ kind: 'site', ...site, shortcut: profile.settings.quickSearchPrefix + site.alias }))
-        : []
-      const items = sites.length ? sites : ok && profile.settings.addressSuggestions ? historyStore.suggestWithBookmarks(bookmarkStore.pages(profile.bookmarks), isPrivate ? [] : profile.visited, text) : []
-      if (items.length) showSuggestions(items, text, rect)
-      else hideSuggestions()
-      return items
-    }
-
-    function pickSuggestion(index, generation) {
-      const item = generation === suggestionsGeneration && suggestions[index]
-      if (!item) return
-      hideSuggestions()
-      // A site goes back to the address field as its chip, to type a search.
-      if (item.kind === 'site') {
-        win.webContents.focus()
-        win.webContents.send('quick-search-pick', { id: item.id, alias: item.alias })
-      } else navigate(item.url)
-    }
-
-    // Bookmarks. The popup shows one of two things at `at` ({ x, y } in the
-    // window): { kind: 'list', folderId | ids }, what is in a folder or the
-    // bookmarks that don't fit the bar; or { kind: 'form', id, folder, values
-    // }, to edit one (`id` null to add it) or to say it was just added. The
-    // same form, with `tile` set, edits the new tab's shortcuts.
-    let bookmarksView = null
-
-    function bookmarksState() {
-      const view = bookmarksView
-      if (!view) return null
-      if (view.kind === 'list') {
-        const folder = view.folderId && bookmarkStore.get(profile.bookmarks, view.folderId)
-        const items = folder ? folder.items : profile.bookmarks.filter((item) => view.ids?.includes(item.id))
-        return { kind: 'list', at: view.at, folderId: folder ? folder.id : null, title: folder ? folder.title : 'More bookmarks', items }
-      }
-      const { kind, at, id, folder, heading, values, tile = false } = view
-      const folders = tile ? [] : bookmarkStore.folders(profile.bookmarks).map(({ id, title }) => ({ id, title }))
-      return { kind, at, id, folder, tile, heading, values, folders }
-    }
-
-    function openBookmarks(view) {
-      bookmarksView = view
-      openPopup('bookmarks')
-    }
-
-    // Where the form goes when the pointer didn't say: under the star.
-    const underStar = () => ({ x: win.getContentBounds().width, y: BAR_HEIGHT })
-
-    function editBookmark(id, at = underStar(), heading) {
-      const item = bookmarkStore.get(profile.bookmarks, id)
-      if (!item) return
-      const folder = bookmarkStore.isFolder(item)
-      openBookmarks({
-        kind: 'form', at, id, folder, heading: heading || (folder ? 'Rename folder' : 'Edit bookmark'),
-        values: { title: item.title, url: item.url, folderId: bookmarkStore.folderOf(profile.bookmarks, id) },
-      })
-    }
-
-    // The star or ⌘D: bookmarks the page at the end of the bar and offers to
-    // change its name or folder; a page already bookmarked just opens that.
-    function bookmarkPage() {
-      const tab = active()
-      const url = tab?.started && !tab.signInPage() ? bookmarkStore.address(tab.url) : null
-      if (!url) return
-      const existing = bookmarkStore.pages(profile.bookmarks).find((item) => item.url === url)
-      if (existing) return editBookmark(existing.id)
-      const item = bookmarkStore.page({ title: tab.title || url, url })
-      if (!changeBookmarks(profile, win, bookmarkStore.add(profile.bookmarks, item))) return
-      addIcon(profile, url, tab.favicon, ses)
-      editBookmark(item.id, undefined, 'Bookmark added')
-    }
-
-    function newBookmark(folder, at) {
-      const tab = active()
-      const url = !folder && tab?.started ? bookmarkStore.address(tab.url) : null
-      openBookmarks({
-        kind: 'form', at, id: null, folder, heading: folder ? 'Add folder' : 'Add page',
-        values: { title: url ? tab.title : '', url: url || '', folderId: null },
-      })
-    }
-
-    // Done in the form. Answers { error }, or closes it.
-    function saveBookmark(values) {
-      const view = bookmarksView
-      if (popupOpen !== 'bookmarks' || view?.kind !== 'form') return {}
-      if (view.tile) return saveTile(view, values)
-      const title = String(values?.title ?? '').trim().slice(0, 1024)
-      const folderId = values?.folderId || null
-      let next
-      let url
-      // Removed in another window while it was edited here.
-      if (view.id && !bookmarkStore.get(profile.bookmarks, view.id)) return { error: `This ${view.folder ? 'folder' : 'bookmark'} was removed.` }
-      if (view.folder) {
-        if (!title) return { error: 'Give the folder a name.' }
-        next = view.id ? bookmarkStore.update(profile.bookmarks, view.id, { title }) : bookmarkStore.add(profile.bookmarks, bookmarkStore.folder(title))
-      } else {
-        url = bookmarkStore.address(values?.url)
-        if (!url) return { error: 'Enter a web address.' }
-        const old = view.id && bookmarkStore.get(profile.bookmarks, view.id)
-        const target = bookmarkStore.folders(profile.bookmarks).some((each) => each.id === folderId) ? folderId : null
-        if (!old) next = bookmarkStore.add(profile.bookmarks, bookmarkStore.page({ title, url }), target)
-        else {
-          // Another address is another site's icon.
-          next = bookmarkStore.update(profile.bookmarks, old.id, { title, url, icon: url === old.url ? old.icon : '' })
-          if (target !== bookmarkStore.folderOf(profile.bookmarks, old.id)) next = bookmarkStore.move(next, old.id, target)
-        }
-      }
-      if (!setBookmarks(profile, next)) return { error: 'Couldn’t save bookmarks.' }
-      if (url) for (const tab of tabs) if (tab.url === url) addIcon(profile, url, tab.favicon, ses)
-      closePopup()
-      return {}
-    }
-
-    // The new tab's shortcuts (src/tiles.js), edited in the bookmark form
-    // without its folder, which opens at `at`.
-    const getTile = (id) => profile.tiles.find((item) => item.id === id)
-
-    // Private windows don't show them, so they don't change them either.
-    function addTile(at) {
-      if (isPrivate || profile.tiles.length >= tileStore.MAX) return
-      openBookmarks({ kind: 'form', tile: true, at, id: null, folder: false, heading: 'Add shortcut', values: { title: '', url: '' } })
-    }
-
-    function editTile(id, at) {
-      const item = !isPrivate && getTile(id)
-      if (item) openBookmarks({ kind: 'form', tile: true, at, id, folder: false, heading: 'Edit shortcut', values: { title: item.title, url: item.url } })
-    }
-
-    // One address gets one shortcut; a site can have several, one per page
-    // (github.com/me, github.com/work).
-    function saveTile(view, values) {
-      const title = String(values?.title ?? '').trim().slice(0, 1024)
-      const url = bookmarkStore.address(values?.url)
-      if (!url) return { error: 'Enter a web address.' }
-      const old = view.id && getTile(view.id)
-      if (view.id && !old) return { error: 'This shortcut was removed.' }
-      if (profile.tiles.some((item) => item.url === url && item.id !== view.id)) return { error: 'There’s a shortcut to this address already.' }
-      if (!old && profile.tiles.length >= tileStore.MAX) return { error: `There’s room for ${tileStore.MAX} shortcuts.` }
-      const item = old || bookmarkStore.page({ title, url })
-      // Another address is another site's icon.
-      const next = old ? bookmarkStore.update(profile.tiles, old.id, { title, url, icon: url === old.url ? old.icon : '' }) : [...profile.tiles, item]
-      if (!setTiles(profile, next)) return { error: 'Couldn’t save shortcuts.' }
-      // Without one it keeps its letter.
-      findTileIcon(profile, item.id, ses, tabs).catch(() => {})
-      closePopup()
-      return {}
-    }
-
-    function openTile(id, newTab) {
-      const item = getTile(id)
-      if (!item) return
-      if (newTab) openInTabs([item.url])
-      else navigate(item.url)
-    }
-
-    // The menu opens at `at`, and Edit's form at `formAt`.
-    function showTileMenu(id, at, formAt) {
-      const item = getTile(id)
-      if (!item) return
-      popup(tileMenu(), (command) => {
-        switch (command) {
-          case 'openInNewTab': return openTile(id, true)
-          case 'openInNewWindow': return createWindow({ profile, url: item.url })
-          case 'openInPrivateWindow': return createWindow({ profile, url: item.url, isPrivate: true })
-          case 'copyAddress': return clipboard.writeText(item.url)
-          case 'edit': return editTile(id, formAt)
-          case 'delete': return changeTiles(profile, win, profile.tiles.filter((each) => each.id !== id))
-          case 'hide': return changeSetting(profile, 'newTabShortcuts', false)
-        }
-      }, at)
-    }
-
-    // A folder with pages in it asks first, as it takes them with it.
-    function deleteBookmark(id) {
-      const item = bookmarkStore.get(profile.bookmarks, id)
-      if (!item) return
-      if (bookmarkStore.isFolder(item) && item.items.length) {
-        const count = item.items.length
-        const choice = dialog.showMessageBoxSync(win, {
-          type: 'question',
-          buttons: ['Delete', 'Cancel'],
-          defaultId: 0,
-          cancelId: 1,
-          message: `Delete “${item.title}”?`,
-          detail: count === 1 ? 'The bookmark in it is deleted too.' : `The ${count} bookmarks in it are deleted too.`,
-        })
-        if (choice !== 0) return
-      }
-      changeBookmarks(profile, win, bookmarkStore.remove(profile.bookmarks, id))
-    }
-
-    function openBookmark(id, newTab) {
-      const item = bookmarkStore.get(profile.bookmarks, id)
-      if (!item || bookmarkStore.isFolder(item)) return
-      closePopup()
-      if (newTab) openInTabs([item.url])
-      else navigate(item.url)
-    }
-
-    // New tabs next to the current one, in order, like ⌘-clicked links.
-    function openInTabs(urls) {
-      const index = active() ? tabs.indexOf(active()) + 1 : tabs.length
-      urls.forEach((url, i) => addTab({ url, index: index + i, background: i > 0 || !profile.settings.switchToNewTabs }))
-    }
-
-    function showBookmarkMenu(id, at) {
-      const item = id === null ? null : bookmarkStore.get(profile.bookmarks, id)
-      if (id !== null && !item) return
-      const folder = Boolean(item && bookmarkStore.isFolder(item))
-      popup(bookmarkMenu({ kind: item && (folder ? 'folder' : 'page'), count: folder ? item.items.length : 0, key: profile.settings['shortcuts.bookmarkBar'] }), (command) => {
-        switch (command) {
-          case 'openInNewTab': return openBookmark(id, true)
-          case 'openInNewWindow': return createWindow({ profile, url: item.url })
-          case 'openInPrivateWindow': return createWindow({ profile, url: item.url, isPrivate: true })
-          case 'openAll': closePopup(); return openInTabs(item.items.map((each) => each.url))
-          case 'copyAddress': return clipboard.writeText(item.url)
-          case 'edit': return editBookmark(id, at)
-          case 'delete': return deleteBookmark(id)
-          case 'addPage': return newBookmark(false, at)
-          case 'addFolder': return newBookmark(true, at)
-          case 'hideBar': closePopup(); return toggleBookmarkBar(profile)
-        }
-      })
+    // Where the bookmark form goes when the pointer didn't say: under the star.
+    function underStar() {
+      return { x: win.getContentBounds().width, y: BAR_HEIGHT }
     }
 
     // A page picked in History opens in the current tab, or with ⌘ in a
@@ -1620,7 +1061,7 @@ function createWindows({
     }
 
     // Every page the window has besides its toolbar, to wait for as they close.
-    const pages = () => [...tabs.map((tab) => tab.page), ...Object.values(popups).map((view) => view.webContents), suggestionsView?.webContents, fillView?.webContents, dropView?.webContents]
+    const pages = () => [...tabs.map((tab) => tab.page), ...Object.values(popups).map((view) => view.webContents), suggestionsPage(), fillPage(), dropView?.webContents]
 
     // What each tab gets of its window (see src/tab.js).
     const host = {
@@ -1689,7 +1130,7 @@ function createWindows({
       },
       pageLeftFullScreen: pageFullScreenDone,
       closePopup,
-      asksToShare: (tab) => share?.tab === tab,
+      asksToShare,
       zoomOf,
       ownZoom,
       changeZoom,
@@ -1717,9 +1158,7 @@ function createWindows({
         message: 'Leave this page?',
         detail: 'Changes you made may not be saved.',
       }) === 0,
-      cancelQuit() {
-        cancelQuit()
-      },
+      cancelQuit,
     }
 
     const controls = {
@@ -1790,9 +1229,9 @@ function createWindows({
         // A login field came into focus, or left it: the list of logins under
         // it. The same for an address or card form's field.
         if (message === 'field') showFillList('login', tab, frame, site, value)
-        else if (message === 'left') { if (fillList?.tab === tab && fillList.kind === 'login') hideFillList(true) }
+        else if (message === 'left') fieldLeft(tab, true)
         else if (message === 'autofill-field') showFillList(value.group, tab, frame, site, value)
-        else if (message === 'autofill-left') { if (fillList?.tab === tab && fillList.kind !== 'login') hideFillList(true) }
+        else if (message === 'autofill-left') fieldLeft(tab, false)
         else if (message === 'autofill-submitted') tab.autofillSubmitted(site, value)
         else tab.loginMessage(message, site, value)
       },
@@ -1801,7 +1240,7 @@ function createWindows({
       shareState,
       shareTabsChanged,
       chooseShare,
-      isSharing: (id) => Boolean(share) && share.id === id,
+      isSharing,
       // Not sleeping ones, whose page is closed: a tab is shared as it shows.
       shareableTabs: () => tabs.filter((tab) => tab.started && !tab.error && tab.url && !tab.page.isDestroyed()),
       // A page in the tab, or a frame in it, was edited by hand.
@@ -1891,7 +1330,7 @@ function createWindows({
       },
       openFromHistory,
       suggest,
-      selectSuggestion: (index) => { if (suggestionsOpen) suggestionsView.webContents.send('suggestions-select', index) },
+      selectSuggestion,
       hideSuggestions: (blur) => hideSuggestions(blur),
       pickSuggestion,
       showTabMenu,
@@ -1900,31 +1339,20 @@ function createWindows({
       showBookmarkMenu,
       saveBookmark,
       bookmarksState,
-      listBookmarks: (view) => openBookmarks({ kind: 'list', ...view }),
-      moveBookmark: (id, folderId, beforeId) => changeBookmarks(profile, win, bookmarkStore.move(profile.bookmarks, id, folderId, beforeId)),
-      // The form's Delete.
-      removeBookmark() {
-        const { id, tile } = bookmarksView ?? {}
-        closePopup()
-        if (id && tile) changeTiles(profile, win, profile.tiles.filter((item) => item.id !== id))
-        else if (id) deleteBookmark(id)
-      },
+      listBookmarks,
+      moveBookmark,
+      removeBookmark,
       addTile,
       openTile,
       showTileMenu,
-      moveTile: (id, beforeId) => changeTiles(profile, win, bookmarkStore.move(profile.tiles, id, null, beforeId)),
+      moveTile,
       tilesChanged: () => sendTiles(),
-      // The bar can come or go with the change, moving the page. A list follows
-      // the change, and closes once nothing is left to list; a form keeps what
-      // is typed in it.
+      // The bar can come or go with the change, moving the page; an open
+      // list follows it (see bookmarkListChanged).
       bookmarksChanged() {
         sync()
         sendBookmarks()
-        if (popupOpen !== 'bookmarks' || bookmarksView.kind !== 'list') return
-        const gone = bookmarksView.folderId && !bookmarkStore.get(profile.bookmarks, bookmarksView.folderId)
-        const state = bookmarksState()
-        if (gone || (!bookmarksView.folderId && !state.items.length)) closePopup()
-        else popups.bookmarks.webContents.send('bookmarks-changed', state)
+        bookmarkListChanged()
       },
       duplicateTab: () => duplicateTab(activeId),
       toggleMute: (id = activeId) => toggleMute(id),
@@ -1948,7 +1376,7 @@ function createWindows({
           for (const tab of tabs) tab.forgetLogin()
         }
         for (const tab of tabs) tab.forgetAutofill(savesAutofill())
-        if (fillList && !fillItems(fillList.kind, fillList.site).length) hideFillList()
+        fillSettingsChanged()
         sendShortcuts()
         sync()
         sendQuickSearch()
@@ -1956,7 +1384,7 @@ function createWindows({
         sendBookmarks()
         sendTiles()
         // Sharing turned off refuses what is being asked.
-        if (share && !profile.settings.screenSharing) closePopup()
+        if (sharing() && !profile.settings.screenSharing) closePopup()
         popups.settings?.webContents.send('settings-changed', settingsState(profile))
         controls.historyChanged()
       },
@@ -2041,10 +1469,8 @@ function createWindows({
       const open = pages()
       for (const tab of tabs.splice(0)) tab.closeWithWindow()
       for (const view of Object.values(popups)) view.webContents.close()
-      clearTimeout(suggestionsHide)
-      suggestionsView?.webContents.close()
-      clearTimeout(fillHide)
-      fillView?.webContents.close()
+      closeSuggestions()
+      closeFillList()
       dropView?.webContents.close()
       sidePanel?.view.webContents.close()
       if (isPrivate) {
