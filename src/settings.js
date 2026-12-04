@@ -54,9 +54,10 @@ const SECTIONS = [
     title: 'Search',
     scope: 'profile',
     // Also lists every quick search site and its shortcuts, after the
-    // settings, so under Quick search.
+    // settings, so under Quick search, to change, turn off or add to. The
+    // sites are the profile's own (src/quicksearch.js), not settings.
     list: 'quickSearchSites',
-    listWords: 'Quick search sites shortcuts',
+    listWords: 'Quick search sites shortcuts add site custom search engine keyword',
     settings: [
       {
         key: 'searchEngine',

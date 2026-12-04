@@ -464,19 +464,20 @@
     .secret:empty { display: none; }
 
     /* Saved addresses and cards, in the same boxes, each opening into a form
-       to change it; adding one opens an empty form after them. */
+       to change it; adding one opens an empty form after them. Quick search
+       sites open into the same form. */
     .autofill-list { display: flex; flex-direction: column; gap: 14px; }
     .autofill-list .control-text { flex: none; }
     .autofill-list > .outline-button { align-self: flex-start; }
     /* Cards, after the addresses: a new list, so more room above. */
     .autofill-list > * + .control-text { margin-top: 10px; }
     .autofill-list .site-kind > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-    .autofill-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; border-radius: var(--round-card); box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .autofill-form > strong { grid-column: 1 / -1; font-size: 12.5px; font-weight: 500; letter-spacing: -.01em; }
-    .autofill-form .text { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--sub); }
-    .autofill-form .text.is-wide { grid-column: 1 / -1; }
-    .autofill-form .text input { width: 100%; height: 32px; }
-    .autofill-form textarea {
+    .edit-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; border-radius: var(--round-card); box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .edit-form > strong { grid-column: 1 / -1; font-size: 12.5px; font-weight: 500; letter-spacing: -.01em; }
+    .edit-form .text { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--sub); }
+    .edit-form .text.is-wide { grid-column: 1 / -1; }
+    .edit-form .text input { width: 100%; height: 32px; }
+    .edit-form textarea {
       width: 100%;
       min-height: 56px;
       padding: 8px 12px;
@@ -493,12 +494,12 @@
       transition: box-shadow 200ms ease;
       user-select: text;
     }
-    .autofill-form textarea:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .autofill-form textarea:focus { box-shadow: inset 0 0 0 1px var(--line-live); }
-    .autofill-form .error { grid-column: 1 / -1; font-size: 11.5px; color: var(--danger); }
-    .autofill-form .error:empty { display: none; }
-    .autofill-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
-    @media (max-width: 600px) { .autofill-form { grid-template-columns: minmax(0, 1fr); } }
+    .edit-form textarea:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .edit-form textarea:focus { box-shadow: inset 0 0 0 1px var(--line-live); }
+    .edit-form .error { grid-column: 1 / -1; font-size: 11.5px; color: var(--danger); }
+    .edit-form .error:empty { display: none; }
+    .edit-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
+    @media (max-width: 600px) { .edit-form { grid-template-columns: minmax(0, 1fr); } }
 
     /* Cookies: a filter, then one list of domains, each a row that opens to
        its cookies. A site can have hundreds, so rows stay plain: hairlines
@@ -741,20 +742,22 @@
     .outline-button:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
     .outline-button:active { transform: scale(.97); transition-duration: 55ms; }
 
-    /* Quick search: every site with its shortcuts, for reference. */
-    .quick-sites { display: flex; flex-direction: column; gap: 14px; transition: opacity 200ms ease; }
-    .quick-sites.is-off .quick-list { opacity: .45; }
+    /* Quick search: every site with its shortcuts, each to change in a form
+       in its place or to turn off, and Add site after them. */
+    .quick-sites { display: flex; flex-direction: column; gap: 14px; }
     .quick-sites .control-text { flex: none; }
-    .quick-list {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-      gap: 2px 12px;
-      transition: opacity 200ms ease;
-    }
-    .quick-site { display: flex; align-items: center; gap: 10px; min-width: 0; height: 34px; }
+    .quick-sites > .outline-button { align-self: flex-start; }
+    .quick-list { display: flex; flex-direction: column; padding: 4px 0; border-radius: var(--round-card); box-shadow: inset 0 0 0 1px var(--line); transition: opacity 200ms ease; }
+    .quick-sites.is-off .quick-list { opacity: .45; }
+    .quick-site { display: flex; align-items: center; gap: 10px; min-width: 0; height: 42px; padding: 0 8px 0 14px; }
     .quick-site img { width: 16px; height: 16px; flex: none; object-fit: contain; }
+    .quick-site img, .quick-site-name, .quick-site-aliases { transition: opacity 200ms ease; }
+    .quick-site.is-off img, .quick-site.is-off .quick-site-name, .quick-site.is-off .quick-site-aliases { opacity: .45; }
     .quick-site-name { flex: 1; min-width: 0; overflow: hidden; font-size: 12.5px; white-space: nowrap; text-overflow: ellipsis; }
-    .quick-site-aliases { display: flex; gap: 4px; flex: none; }
+    .quick-site-aliases { display: flex; gap: 4px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+    .quick-site .outline-button { height: 28px; padding: 0 10px; font-size: 12px; }
+    .quick-list .edit-form { margin: 4px 6px; }
+    .edit-actions .is-start { margin-right: auto; }
     .alias {
       padding: 4px 6px;
       border-radius: 999px;
@@ -1274,35 +1277,181 @@
       },
     }
 
-    // Every quick search site and its shortcuts with the chosen prefix,
-    // dimmed while quick search is off. Read-only: a reference for typing.
+    // Every quick search site and its shortcuts with the chosen prefix, all
+    // dimmed while quick search is off and each while it is. Edit opens a
+    // site into a form in its place, and Add site opens an empty one after
+    // them; one form at a time, closed by Escape, Cancel, or a save that
+    // worked. Rebuilt only when the sites or the form change, so a switch
+    // slides instead of redrawing.
     lists.quickSearchSites = () => {
       const element = el('div', 'quick-sites')
       const text = el('div', 'control-text')
-      text.append(el('strong', '', 'Shortcuts'))
-      text.append(el('span', '', 'Type one in the address bar, then a space or Tab, to search that site.'))
+      text.append(el('strong', '', 'Sites'))
+      text.append(el('span', '', 'Type a shortcut in the address bar, then a space or Tab, to search that site. Change a site’s shortcuts or where it searches, turn off the ones you don’t use, or add your own.'))
+      const error = el('span', 'error')
+      error.setAttribute('role', 'alert')
+      text.append(error)
       const body = el('div', 'quick-list')
-      element.append(text, body)
-      let shownPrefix = null
+      const add = el('button', 'outline-button', 'Add site')
+      add.type = 'button'
+      element.append(text, body, add)
+      // The form open, { id, form } (id null for a new site), or null.
+      let editing = null
+      let shown = null
+      let switches = []
+
+      const change = (ask) => {
+        const id = ++saves
+        return ask.then((next) => {
+          if (id !== saves) return
+          state = next
+          redraw({ quickSearchSites: next.error || '' })
+        })
+      }
+      // Closes the form, then focuses what `back()` finds once redrawn.
+      function close(back) {
+        editing = null
+        redraw()
+        ;(back() || document.getElementById('panel')).focus()
+      }
+      function field(label, name, value, { wide = false, ...rest } = {}) {
+        const wrap = el('label', `text${wide ? ' is-wide' : ''}`)
+        const input = el('input')
+        input.type = 'text'
+        input.name = name
+        input.value = value ?? ''
+        input.spellcheck = false
+        input.autocomplete = 'off'
+        Object.assign(input, rest)
+        wrap.append(el('span', '', label), input)
+        return wrap
+      }
+      // `site` is the one to change, or null for a new one.
+      function form(site) {
+        const box = el('form', 'edit-form')
+        box.noValidate = true
+        const problem = el('span', 'error')
+        problem.setAttribute('role', 'alert')
+        box.append(
+          el('strong', '', site ? `Change ${site.name}` : 'Add site'),
+          field('Name', 'name', site?.name, { maxLength: 40, placeholder: 'MDN' }),
+          field('Shortcuts, separated by spaces', 'aliases', site?.aliases.join(' '), { placeholder: 'mdn docs' }),
+          field('Search address, with %s where the search goes', 'search', site?.search, { wide: true, maxLength: 2048, placeholder: 'https://developer.mozilla.org/search?q=%s' }),
+        )
+        const actions = el('div', 'edit-actions')
+        // Removing an added site; setting a changed built-in one back.
+        if (site && (!site.builtIn || site.changed)) {
+          const remove = el('button', 'outline-button is-start', site.builtIn ? 'Restore default' : 'Remove')
+          remove.type = 'button'
+          remove.addEventListener('click', () => {
+            editing = null
+            redraw()
+            change(settings.removeQuickSite(site.id)).then(() => ((site.builtIn && back()) || add).focus())
+          })
+          actions.append(remove)
+        }
+        const cancel = el('button', 'outline-button', 'Cancel')
+        cancel.type = 'button'
+        const submit = el('button', 'primary-button', 'Save')
+        submit.type = 'submit'
+        actions.append(cancel, submit)
+        box.append(problem, actions)
+        // Where focus goes back to: the site's Edit, or Add site.
+        const back = () => (site ? body.querySelector(`[data-edit="${CSS.escape(site.id)}"]`) : add)
+        cancel.addEventListener('click', () => close(back))
+        box.addEventListener('keydown', (event) => {
+          if (event.key !== 'Escape' || event.isComposing) return
+          event.preventDefault()
+          event.stopPropagation()
+          close(back)
+        })
+        box.addEventListener('submit', async (event) => {
+          event.preventDefault()
+          const values = Object.fromEntries(new FormData(box))
+          const id = ++saves
+          submit.disabled = true
+          const next = await settings.saveQuickSite(site?.id ?? null, values)
+          submit.disabled = false
+          if (id !== saves || !box.isConnected) return
+          state = next
+          problem.textContent = next.error || ''
+          if (next.error) {
+            actions.scrollIntoView({ block: 'nearest' })
+            return redraw()
+          }
+          editing = null
+          redraw()
+          ;(back() || document.getElementById('panel')).focus()
+        })
+        return box
+      }
+      function edit(site) {
+        editing = { id: site?.id ?? null, form: form(site) }
+        redraw()
+        editing.form.querySelector('input').focus({ preventScroll: true })
+        editing.form.scrollIntoView({ block: 'nearest' })
+      }
+      add.addEventListener('click', () => edit(null))
+
+      function line(site, prefix) {
+        if (editing?.id === site.id) return editing.form
+        const row = el('div', 'quick-site')
+        row.dataset.id = site.id
+        const image = el('img')
+        image.src = site.icon
+        image.alt = ''
+        const names = el('span', 'quick-site-aliases')
+        names.append(...site.aliases.map((alias) => el('code', 'alias', `${prefix}${alias}`)))
+        const editButton = el('button', 'outline-button', 'Edit')
+        editButton.type = 'button'
+        editButton.dataset.edit = site.id
+        editButton.setAttribute('aria-label', `Edit ${site.name}`)
+        editButton.addEventListener('click', () => edit(site))
+        const toggle = el('button', 'toggle')
+        toggle.type = 'button'
+        toggle.setAttribute('role', 'switch')
+        toggle.setAttribute('aria-label', `Search ${site.name}`)
+        toggle.append(el('span', 'toggle-knob'))
+        toggle.addEventListener('click', () => {
+          const on = !state.quickSearchSites.find((item) => item.id === site.id)?.on
+          state = { ...state, quickSearchSites: state.quickSearchSites.map((item) => (item.id === site.id ? { ...item, on } : item)) }
+          redraw()
+          change(settings.switchQuickSite(site.id, on))
+        })
+        switches.push({ id: site.id, row, toggle })
+        row.append(image, el('span', 'quick-site-name', site.name), names, editButton, toggle)
+        return row
+      }
+      function build(prefix) {
+        const hadFocus = element.contains(document.activeElement)
+        // A form for one removed meanwhile closes.
+        if (editing?.id && !state.quickSearchSites.some((site) => site.id === editing.id)) editing = null
+        switches = []
+        const children = state.quickSearchSites.map((site) => line(site, prefix))
+        if (editing && !editing.id) children.push(editing.form)
+        body.replaceChildren(...children)
+        add.hidden = Boolean(editing && !editing.id)
+        // A removed row took focus with it; the panel keeps it instead.
+        if (hadFocus && !element.contains(document.activeElement)) document.getElementById('panel').focus()
+      }
       return {
         key: 'quickSearchSites',
-        error: el('span'),
+        error,
         element,
+        // Reopening Settings drops a form left open.
+        hide: () => { if (editing) { editing = null; shown = null } },
         draw() {
           element.classList.toggle('is-off', !state.values.quickSearch)
           const prefix = state.values.quickSearchPrefix
-          if (prefix === shownPrefix) return
-          shownPrefix = prefix
-          body.replaceChildren(...state.quickSearchSites.map(({ name, aliases, icon }) => {
-            const line = el('div', 'quick-site')
-            const image = el('img')
-            image.src = icon
-            image.alt = ''
-            const names = el('span', 'quick-site-aliases')
-            names.append(...aliases.map((alias) => el('code', 'alias', `${prefix}${alias}`)))
-            line.append(image, el('span', 'quick-site-name', name), names)
-            return line
-          }))
+          const sites = state.quickSearchSites.map(({ on, ...site }) => site)
+          const key = JSON.stringify([sites, prefix, editing?.id, Boolean(editing)])
+          if (key !== shown) { shown = key; build(prefix) }
+          for (const { id, row, toggle } of switches) {
+            const on = Boolean(state.quickSearchSites.find((site) => site.id === id)?.on)
+            row.classList.toggle('is-off', !on)
+            toggle.classList.toggle('is-on', on)
+            toggle.setAttribute('aria-checked', String(on))
+          }
         },
       }
     }
@@ -1312,7 +1461,7 @@
     lists.profiles = () => {
       const element = el('div', 'profiles-list')
       const text = el('div', 'control-text')
-      text.append(el('span', '', 'Each profile has its own sign-ins, history, bookmarks, saved passwords, addresses and cards, site permissions, cookies, extensions and Profile settings. Keyboard shortcuts are the same for every profile.'))
+      text.append(el('span', '', 'Each profile has its own sign-ins, history, bookmarks, saved passwords, addresses and cards, site permissions, cookies, extensions, quick search sites and Profile settings. Keyboard shortcuts are the same for every profile.'))
       const error = el('span', 'error')
       error.setAttribute('role', 'alert')
       text.append(error)
@@ -1711,7 +1860,7 @@
       }
       // `kind` 'address' or 'card'; `item` the saved one, or null for a new one.
       function form(kind, item) {
-        const box = el('form', 'autofill-form')
+        const box = el('form', 'edit-form')
         box.noValidate = true
         const problem = el('span', 'error')
         problem.setAttribute('role', 'alert')
@@ -1729,7 +1878,7 @@
             box.append(field(label, key, item?.[key], { wide: lines || key === 'name' || key === 'organization', lines, maxLength: lines ? 600 : 200 }))
           }
         }
-        const actions = el('div', 'autofill-actions')
+        const actions = el('div', 'edit-actions')
         const cancel = el('button', 'outline-button', 'Cancel')
         cancel.type = 'button'
         const submit = el('button', 'primary-button', 'Save')
