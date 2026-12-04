@@ -246,6 +246,23 @@ test('an action that opens a tab answers the new tab’s snapshot', async () => 
   assert.match(reply, /- Page URL: https:\/\/popup\.example\//)
 })
 
+test('an action that closes its tab answers the snapshot of the one now current', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  await tools.call('open', { url: 'https://popup.example/' })
+  const { page } = agent.list[1]
+  page.debugger.sendCommand = new Proxy(page.debugger.sendCommand, {
+    apply(target, self, args) {
+      // The popup closes itself as it is clicked.
+      if (args[0] === 'Input.dispatchMouseEvent' && args[1].type === 'mouseReleased') agent.close(2)
+      return Reflect.apply(target, self, args)
+    },
+  })
+  const reply = text(await tools.call('click', { ref: 'e2' }))
+  assert.match(reply, /^That tab closed; 1 is now current\./)
+})
+
 test('tabs lists, picks and closes the agent’s tabs', async () => {
   const agent = fakeAgent()
   const tools = createBrowserTools(agent)

@@ -182,8 +182,13 @@ const PREPARE_FIELD = `function (text, submit) {
     this.dispatchEvent(new Event('input', { bubbles: true }))
     this.dispatchEvent(new Event('change', { bubbles: true }))
     // Enter on a select submits nothing (on a Mac it opens its menu), so
-    // its form is submitted as Enter in one of its fields would.
-    if (submit) this.form?.requestSubmit()
+    // its form is submitted as Enter in one of its fields would: by its
+    // first submit button, if it has one, and not while that is disabled.
+    if (submit && this.form) {
+      const button = [...this.form.elements].find((each) => each.type === 'submit' && /^(BUTTON|INPUT)$/.test(each.tagName))
+      if (button?.disabled) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but its form’s submit button is disabled, so it wasn’t sent.' }
+      this.form.requestSubmit(button)
+    }
     return { selected: option.label.trim() }
   }
   const field = this.tagName === 'TEXTAREA' || (this.tagName === 'INPUT' && !/^(checkbox|radio|file|button|submit|reset|image|range|color|hidden)$/i.test(this.type))
@@ -334,7 +339,7 @@ function createBrowserTools(agent) {
     if (!now || now.page.isDestroyed()) return 'The tab closed. Use tabs to pick another, or open one.'
     if (now === tab) return read(tab)
     if (now.page.isLoadingMainFrame()) await loadEnd(now.page)
-    return read(now, `A new tab opened, ${now.id}, and is now current.`)
+    return read(now, now === opened ? `A new tab opened, ${now.id}, and is now current.` : `That tab closed; ${now.id} is now current.`)
   }
 
   async function press(page, combo) {
