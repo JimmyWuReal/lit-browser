@@ -36,6 +36,8 @@ const errors = require('./errors')
 const settingsStore = require('./settings')
 
 const SOCKET = 'agent.sock'
+// How long closing a tab is waited for, at most, in milliseconds.
+const CLOSE_TIME = 5000
 const ALLOWED = 'agents.json'
 
 // What the agent is told of Lit as it connects.
@@ -141,12 +143,31 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       return true
     }
     // Closing the window's last tab would close the window, and so let the
-    // agent go; that one is left on a blank page instead.
-    agent.close = (id) => {
+    // agent go; that one is left on a blank page instead. Answers once the
+    // page has closed, or stayed when the person was asked about leaving it
+    // (it is the agent's again, see agentTabs), or a while has passed.
+    agent.close = async (id) => {
       const tab = mine(id)
       if (!tab) return false
-      if (agent.window.tabCount() > 1) agent.window.closeTab(id, false)
-      else agent.window.loadAgentTab(tab, 'about:blank').catch(() => {})
+      if (agent.window.tabCount() === 1) {
+        await agent.window.loadAgentTab(tab, 'about:blank').catch(() => {})
+        return true
+      }
+      if (tab.page.isDestroyed()) {
+        agent.window.closeTab(id, false)
+        return true
+      }
+      let settled
+      const done = new Promise((resolve) => { settled = resolve })
+      const asked = () => setImmediate(settled)
+      tab.page.once('destroyed', settled)
+      tab.page.once('will-prevent-unload', asked)
+      const timer = setTimeout(settled, CLOSE_TIME)
+      agent.window.closeTab(id, false)
+      await done
+      clearTimeout(timer)
+      tab.page.removeListener('destroyed', settled)
+      tab.page.removeListener('will-prevent-unload', asked)
       return true
     }
     // Its first tab opens its window, without taking focus from where the

@@ -53,7 +53,10 @@ function fakeWindows() {
       tabCount: () => tabs.length,
       isActive: (id) => id === controls.activeId,
       activate(id) { controls.activeId = id },
-      closeTab(id) { tabs.splice(tabs.findIndex((tab) => tab.id === id), 1) },
+      closeTab(id) {
+        const [tab] = tabs.splice(tabs.findIndex((each) => each.id === id), 1)
+        tab.page.emit('destroyed')
+      },
       loadAgentTab(tab, address) { tab.url = address; return Promise.resolve() },
       releaseAgent(who) {
         controls.released.push(who)

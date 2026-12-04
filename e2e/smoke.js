@@ -186,8 +186,8 @@ const CHECKOUT_PAGE = `<!doctype html><title>Checkout</title>
 </form>`
 // A page for an agent to read and use: a counter, a select, a password
 // already in its field, a form that greets, a button under a cover, one
-// that asks for full screen, a field in a shadow root, and an editor of
-// the page's own.
+// that asks for full screen, one that makes the page ask before it is
+// left, a field in a shadow root, and an editor of the page's own.
 const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <h1>Agent page</h1>
 <p id="count">Count: 0</p>
@@ -196,6 +196,7 @@ const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <form action="/page/Greeted"><label>Name <input name="name" value="old"></label><input type="password" aria-label="Secret" value="hunter2secret"><label>Size <select name="size"><option>S</option><option>L</option></select></label><button name="via" value="send">Send</button></form>
 <div style="position: relative"><button>Covered</button><div class="cover" style="position: absolute; inset: 0; background: white"><input type="password" value="coversecret" style="width: 0; padding: 0; border: 0"></div></div>
 <button onclick="document.documentElement.requestFullscreen()">Full screen</button>
+<button onclick="onbeforeunload = (event) => { event.preventDefault(); event.returnValue = '' }">Keep me</button>
 <div id="host"></div>
 <div contenteditable></div>
 <script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow field">'</script>
@@ -1472,6 +1473,24 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     const listed = textOf(await client.call('tabs'))
     assert.equal(listed.split('\n').length, 2)
     assert.match(listed, /Second — .*\(current\)/)
+    // A tab whose page asks before it closes stays, if the person says so.
+    const keeping = textOf(await client.call('open', { url: `${base}/agent` }))
+    const keptId = Number(keeping.match(/- Tab: (\d+)/)[1])
+    await client.call('click', { ref: refOf(keeping, 'button "Keep me"') })
+    const askSync = dialog.showMessageBoxSync
+    const leaveAnswers = []
+    try {
+      dialog.showMessageBoxSync = () => { leaveAnswers.push('Stay'); return 1 }
+      const kept = textOf(await client.call('tabs', { close: keptId }))
+      assert.match(kept, new RegExp(`^Tab ${keptId} didn’t close`))
+      assert.equal(kept.split('\n').length, 4)
+      dialog.showMessageBoxSync = () => { leaveAnswers.push('Leave'); return 0 }
+      const left = textOf(await client.call('tabs', { close: keptId }))
+      assert.equal(left.split('\n').length, 2)
+    } finally {
+      dialog.showMessageBoxSync = askSync
+    }
+    assert.deepEqual(leaveAnswers, ['Stay', 'Leave'])
 
     // Let in once, a harness isn't asked again.
     const again = agentClient()

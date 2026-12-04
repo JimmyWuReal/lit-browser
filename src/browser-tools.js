@@ -14,7 +14,8 @@
 //   current()       the tab it acts on, or null
 //   select(id)      makes its tab `id` current, and shows it; false if none
 //   close(id)       closes its tab `id` (its window's last is left blank,
-//                   to keep the window); false if none
+//                   to keep the window); answers, once it has closed or
+//                   its page stayed, false if there is none
 //   open(url)       a new tab of its own on `url`, made current; answers it
 //   navigate(tab, url)  loads `url` in the tab; answers a promise that
 //                   fails if it doesn't (as Electron's loadURL does)
@@ -244,21 +245,28 @@ function createBrowserTools(agent) {
       const forget = () => refsOf.delete(page)
       page.on('did-navigate', forget)
       page.debugger.once('detach', () => { attached.delete(page); forget(); page.removeListener('did-navigate', forget) })
-      await page.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
+      await inTime(page.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })).catch(() => {})
     }
-    let timer
-    const late = new Promise((_resolve, reject) => {
-      timer = setTimeout(() => reject(new ToolError('The page didn’t answer in time. A dialog in Lit may be waiting for the person using it.')), ANSWER_TIME)
-    })
     try {
       onWeb(page)
-      const answer = await Promise.race([page.debugger.sendCommand(method, params), late])
+      const answer = await inTime(page.debugger.sendCommand(method, params))
       onWeb(page)
       return answer
     } catch (error) {
       if (error instanceof ToolError) throw error
       if (/no node|node .*not found|could not find node|cannot find context/i.test(error.message)) throw new ToolError('That element is no longer on the page. Take a new snapshot.')
       throw error
+    }
+  }
+
+  // A page's answer, or a refusal once ANSWER_TIME passes without one.
+  async function inTime(answer) {
+    let timer
+    const late = new Promise((_resolve, reject) => {
+      timer = setTimeout(() => reject(new ToolError('The page didn’t answer in time. A dialog in Lit may be waiting for the person using it.')), ANSWER_TIME)
+    })
+    try {
+      return await Promise.race([answer, late])
     } finally {
       clearTimeout(timer)
     }
@@ -417,17 +425,19 @@ function createBrowserTools(agent) {
   const reply = (text) => ({ content: [{ type: 'text', text }] })
 
   const handlers = {
-    tabs({ select, close }) {
+    async tabs({ select, close }) {
       if (select !== undefined && !agent.select(select)) throw new ToolError(`You have no tab ${select}.`)
-      if (close !== undefined && !agent.close(close)) throw new ToolError(`You have no tab ${close}.`)
+      if (close !== undefined && !(await agent.close(close))) throw new ToolError(`You have no tab ${close}.`)
       const tabs = agent.tabs()
+      // A page can ask the person before it closes, and stay.
+      const stayed = close !== undefined && tabs.some((tab) => tab.id === close) ? `Tab ${close} didn’t close: its page asked to stay, and was kept.\n` : ''
       if (!tabs.length) return reply('You have no tabs. Use open to start one.')
       const now = agent.current()
       // A tab off the web says nothing of where it is.
       const line = (tab) => (WEB_PAGE.test((!tab.page.isDestroyed() && tab.page.getURL()) || tab.url || 'about:blank')
         ? `${tab.title || 'Untitled'} — ${tab.url || 'about:blank'}`
         : 'A page that isn’t on the web, which agents can’t use')
-      return reply(tabs.map((tab) => `- ${tab.id}: ${line(tab)}${tab === now ? ' (current)' : ''}`).join('\n'))
+      return reply(stayed + tabs.map((tab) => `- ${tab.id}: ${line(tab)}${tab === now ? ' (current)' : ''}`).join('\n'))
     },
     async open({ url }) {
       const tab = agent.open(address(url))
