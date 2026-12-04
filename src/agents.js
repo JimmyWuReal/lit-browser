@@ -131,11 +131,16 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       return true
     }
     // Its first tab opens its window, without taking focus from where the
-    // person is.
+    // person is. Closing the window lets the agent go, as Stop does, though
+    // it may come back without asking.
     agent.open = (url) => {
-      const tab = windowOpen()
-        ? agent.window.openAgentTab(agent, url)
-        : (agent.window = createWindow({ profile: agent.profile, url, agent, inactive: true })).agentTabs(agent)[0]
+      let tab
+      if (windowOpen()) tab = agent.window.openAgentTab(agent, url)
+      else {
+        agent.window = createWindow({ profile: agent.profile, url, agent, inactive: true })
+        agent.window.win.once('closed', () => end(agent))
+        ;[tab] = agent.window.agentTabs(agent)
+      }
       agent.last = tab.id
       return tab
     }

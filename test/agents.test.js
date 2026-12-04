@@ -41,6 +41,7 @@ function fakeWindows() {
   function createWindow({ profile, url, agent, inactive }) {
     const tabs = [makeTab(url, agent)]
     const controls = {
+      win: new EventEmitter(),
       profile, inactive, tabs, activeId: tabs[0].id, released: [],
       agentTabs: (who) => tabs.filter((tab) => tab.agent === who),
       openAgentTab(who, address) {
@@ -248,6 +249,21 @@ test('a socket file left behind is replaced, but one in use is left alone', asyn
   assert.equal(fs.existsSync(socket), true)
   await new Promise((resolve) => other.close(resolve))
   fs.rmSync(folder, { recursive: true, force: true })
+})
+
+test('closing its window lets the agent go, without forgetting it', async () => {
+  const { agents, socket, asked, windows, folder } = setUp()
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  await client.call('open', { url: 'https://example.com/' })
+  windows.opened[0].win.emit('closed')
+  await client.closed
+  const back = await connect(socket)
+  assert.ok(!(await back.call('tabs')).isError)
+  assert.deepEqual(asked, ['Claude Code'])
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
 })
 
 test('a deleted profile stops its agent', async () => {

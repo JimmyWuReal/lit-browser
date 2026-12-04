@@ -285,6 +285,22 @@ test('once released, a tool still running sends the page nothing more', async ()
   assert.equal(page.debugger.isAttached(), false)
 })
 
+test('a tab gone off the web is no longer the agent’s to read or use', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  // The person typed a file's address into its tab.
+  agent.list[0].page.url = 'file:///Users/someone/notes.txt'
+  for (const [name, args] of [['snapshot'], ['screenshot'], ['click', { ref: 'e2' }], ['press', { key: 'Enter' }]]) {
+    const result = await tools.call(name, args)
+    assert.equal(result.isError, true, name)
+    assert.match(result.content[0].text, /isn’t on the web/)
+  }
+  assert.deepEqual(agent.list[0].page.sent('Input.dispatchMouseEvent'), [])
+  // It can still leave it.
+  text(await tools.call('navigate', { url: 'https://example.com/' }))
+})
+
 test('an unknown tool is an error', async () => {
   const result = await createBrowserTools(fakeAgent()).call('evaluate', {})
   assert.equal(result.isError, true)
@@ -304,6 +320,8 @@ test('parseKey turns a key and its modifiers into a key event', () => {
   assert.deepEqual(parseKey('Meta+a', 'darwin').commands, ['selectAll'])
   assert.deepEqual(parseKey('Meta+Shift+z', 'darwin').commands, ['redo'])
   assert.deepEqual(parseKey('Meta+a', 'linux').commands, [])
+  // Nothing pastes: the clipboard is the person's.
+  for (const key of ['Meta+v', 'Meta+Shift+V', 'Control+v', 'Shift+Insert']) assert.throws(() => parseKey(key, 'darwin'), /can’t paste/, key)
   assert.throws(() => parseKey('Hyper+a'), /isn’t a modifier/)
   assert.throws(() => parseKey('Explode'), /isn’t a key/)
   assert.throws(() => parseKey(''), /key to press/)

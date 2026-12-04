@@ -80,6 +80,9 @@ const TOOLS = [
   },
 ]
 
+// The pages an agent may read and use: web pages, and blank ones.
+const WEB_PAGE = /^(https?:|about:blank$|blob:https?:)/i
+
 // A mistake the agent can fix, answered as the tool's error.
 class ToolError extends Error {}
 
@@ -100,7 +103,11 @@ const NAMED_KEYS = {
 const MODIFIERS = { Alt: 1, Option: 1, Control: 2, Ctrl: 2, Meta: 4, Cmd: 4, Command: 4, Shift: 8 }
 // On a Mac, ⌘ shortcuts for editing are the menu's, which a key event sent
 // to the page never reaches, so they go as the editing command itself.
-const MAC_COMMANDS = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo' }
+// Never paste: the clipboard is the person's, and could hold a password.
+const MAC_COMMANDS = { a: 'selectAll', c: 'copy', x: 'cut', z: 'undo' }
+// The keys that paste, on any system: ⌘V or Ctrl+V (with ⇧ too), ⇧Insert.
+const pastes = (key, modifiers) => (key.toLowerCase() === 'v' && Boolean(modifiers & (MODIFIERS.Control | MODIFIERS.Meta))) ||
+  (key === 'Insert' && Boolean(modifiers & MODIFIERS.Shift))
 
 // A key as `press` takes it ('Enter', 'Shift+Tab', 'Meta+a', 'Control++')
 // as the DevTools protocol's key event fields: { key, code, keyCode, text,
@@ -135,6 +142,7 @@ function parseKey(combo, platform = process.platform) {
   } else {
     throw new ToolError(`${key} isn’t a key Lit knows. Use a single character, or one of ${Object.keys(NAMED_KEYS).slice(0, 16).join(', ')} or F1–F12.`)
   }
+  if (pastes(key, modifiers)) throw new ToolError('Agents can’t paste in Lit: the clipboard is the person’s. Type the text instead.')
   const command = platform === 'darwin' && (modifiers & ~MODIFIERS.Shift) === MODIFIERS.Meta && MAC_COMMANDS[key.toLowerCase()]
   const commands = command ? [command === 'undo' && shift ? 'redo' : command] : []
   return { key, code, keyCode, text, modifiers, commands }
@@ -233,6 +241,13 @@ function createBrowserTools(agent) {
     const tab = agent.current()
     if (!tab) throw new ToolError('You have no tab open. Use open first.')
     if (tab.page.isDestroyed()) throw new ToolError('The tab closed. Use tabs to pick another, or open one.')
+    return readable(tab)
+  }
+
+  // Only web pages are the agent's to read or use, wherever the tab has
+  // gone since: never a file, nor one of Lit's or an extension's pages.
+  function readable(tab) {
+    if (!WEB_PAGE.test(tab.page.getURL() || 'about:blank')) throw new ToolError('This tab is on a page that isn’t on the web, which agents can’t use. Use navigate to leave it, or open another tab.')
     return tab
   }
 
@@ -253,7 +268,7 @@ function createBrowserTools(agent) {
 
   // The tab's page as text, its refs kept for the actions that follow.
   async function read(tab, note = '') {
-    const { page } = tab
+    const { page } = readable(tab)
     const [{ nodes }, { root }] = await Promise.all([
       cdp(page, 'Accessibility.getFullAXTree'),
       cdp(page, 'DOM.getDocument', { depth: -1 }),

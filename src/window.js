@@ -181,6 +181,9 @@ function createWindows({
 
     const tabs = []
     let activeId = null
+    // The agents working in the window (see src/agents.js), from their first
+    // tab here until they are gone, even while they have no tab open.
+    const agentsHere = new Set(agent ? [agent] : [])
     const find = (id) => tabs.find((tab) => tab.id === id)
     const active = () => find(activeId)
     const ids = () => tabs.map((tab) => tab.id)
@@ -306,7 +309,7 @@ function createWindows({
         split: split ? splitIds(split) : null,
         tabs: tabs.map((tab) => tab.forToolbar()),
         // The names of the agents working in the window, for its Stop button.
-        agents: [...new Set(tabs.map((tab) => tab.agent?.name).filter(Boolean))],
+        agents: [...agentsHere].map((each) => each.name),
         // The active page's WebContents id, for its extension buttons'
         // badges and popups; -1 for none (or a private window, which has none).
         actionTab: page ? page.id : -1,
@@ -1330,7 +1333,10 @@ function createWindows({
       // focus; loading `url` in one; and, once the agent is gone, its tabs
       // left as plain ones.
       agentTabs: (agent) => tabs.filter((tab) => tab.agent === agent),
-      openAgentTab: (agent, url) => addTab({ url, agent, focus: false }),
+      openAgentTab(agent, url) {
+        agentsHere.add(agent)
+        return addTab({ url, agent, focus: false })
+      },
       loadAgentTab(tab, url) {
         if (!tabs.includes(tab)) return
         tab.started = true
@@ -1339,6 +1345,7 @@ function createWindows({
         tab.page.loadURL(url).catch(() => {})
       },
       releaseAgent(agent) {
+        agentsHere.delete(agent)
         for (const tab of tabs) if (tab.agent === agent) tab.agent = null
         sync()
       },
