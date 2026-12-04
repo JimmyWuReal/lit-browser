@@ -188,7 +188,7 @@ const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <button onclick="count.textContent = 'Count: ' + (++window.clicks)">Add one</button>
 <label>Color <select name="color" onchange="document.title = 'Picked ' + this.value"><option>Red</option><option>Blue</option></select></label>
 <form action="/page/Greeted"><label>Name <input name="name" value="old"></label><input type="password" aria-label="Secret" value="hunter2secret"><label>Size <select name="size"><option>S</option><option>L</option></select></label><button>Send</button></form>
-<div style="position: relative"><button>Covered</button><div style="position: absolute; inset: 0; background: white"></div></div>
+<div style="position: relative"><button>Covered</button><div class="cover" style="position: absolute; inset: 0; background: white"><input type="password" value="coversecret" style="width: 0; padding: 0; border: 0"></div></div>
 <button onclick="document.documentElement.requestFullscreen()">Full screen</button>
 <div id="host"></div>
 <script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow field">'</script>
@@ -1407,7 +1407,8 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     // Something over an element keeps the click from it.
     const covered = await client.call('click', { ref: refOf(clicked, 'button "Covered"') })
     assert.equal(covered.isError, true)
-    assert.match(covered.content[0].text, /Something else is over that element/)
+    assert.match(covered.content[0].text, /Something else is over that element and would take the click: <div class="cover">$/)
+    assert.doesNotMatch(covered.content[0].text, /coversecret/)
     // Type picks an option, and replaces a field's text, then sends its form.
     const picked = textOf(await client.call('type', { ref: refOf(clicked, 'combobox "Color"'), text: 'blue' }))
     assert.match(picked, /- Page Title: Picked Blue/)

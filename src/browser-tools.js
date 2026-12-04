@@ -198,12 +198,15 @@ const PREPARE_FIELD = `function (text, submit) {
 }`
 
 // Run in the element a click is meant for, given what is at the point it
-// would land: null when that is it or inside it, else a few words naming
-// what is in the way.
+// would land: null when that is it or inside it, else what is in the way,
+// as its tag with its id and classes, and nothing of its other attributes
+// or what is in it (a value there could be a password).
 const COVERED_BY = `function (hit) {
   for (let node = hit; node; node = node.parentNode || node.host) if (node === this) return null
   const element = hit && (hit.nodeType === 1 ? hit : hit.parentElement)
-  return element ? element.outerHTML.slice(0, 160) : 'something else'
+  if (!element) return 'something else'
+  const named = ['id', 'class'].filter((name) => element.getAttribute(name)).map((name) => ' ' + name + '=' + JSON.stringify(element.getAttribute(name).slice(0, 80)))
+  return '<' + element.localName + named.join('') + '>'
 }`
 
 function createBrowserTools(agent) {
