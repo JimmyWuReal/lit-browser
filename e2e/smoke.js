@@ -428,7 +428,8 @@ test('an address typed loads its page, which History then suggests', async (win)
 })
 
 test('a wide segmented setting goes under its note, and a toggle stays beside its own', async (win) => {
-  win.setContentSize(1100, 700)
+  // Narrow enough that Sleep tabs' choices would squeeze its note.
+  win.setContentSize(820, 700)
   await lit(win, 'openSettings')
   const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
   // Each row's note, and its control: whether it starts below the note.
