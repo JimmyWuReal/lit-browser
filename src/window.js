@@ -89,10 +89,10 @@ const SPLIT_MIN = { row: 240, column: 120 }
 // How wide an extension's side panel is, at most half the pages' width.
 const SIDE_PANEL_WIDTH = 360
 
-// Where typed text goes: a quick search shortcut's site (`!yt lofi`), else
-// an address or a search with the chosen engine.
-const destination = (input, settings) =>
-  (settings.quickSearch && quickSearch.resolve(input, settings.quickSearchPrefix)) || toUrl(input, settings.searchEngine)
+// Where typed text goes in `profile`: a quick search shortcut's site
+// (`!yt lofi`), else an address or a search with the chosen engine.
+const destination = (input, { settings, quickSearch: sites }) =>
+  (settings.quickSearch && quickSearch.resolve(input, settings.quickSearchPrefix, sites)) || toUrl(input, settings.searchEngine)
 
 function createWindows({
   windowsByToolbar, windowsByPopup, openWindows,
@@ -308,7 +308,7 @@ function createWindows({
     // What the toolbar needs to turn a typed shortcut into a site chip, or
     // null while quick search is off.
     const sendQuickSearch = () => {
-      if (!win.isDestroyed()) win.webContents.send('quick-search', profile.settings.quickSearch ? { prefix: profile.settings.quickSearchPrefix, sites: quickSearch.list() } : null)
+      if (!win.isDestroyed()) win.webContents.send('quick-search', profile.settings.quickSearch ? { prefix: profile.settings.quickSearchPrefix, sites: quickSearch.list(profile.quickSearch) } : null)
     }
     const sendBookmarks = () => { if (!win.isDestroyed()) win.webContents.send('bookmarks', { visible: showsBookmarks(), items: profile.bookmarks }) }
     // The new tab's shortcuts, { visible, room, items: [{ id, url, icon,
@@ -639,7 +639,7 @@ function createWindows({
       // Gone somewhere on purpose, even before its new tab page has loaded.
       tab.newTabPage = false
       show(tab)
-      tab.page.loadURL(destination(input, profile.settings)).catch(() => {})
+      tab.page.loadURL(destination(input, profile)).catch(() => {})
     }
 
     // Searches for `text` with the chosen engine, even one that looks like

@@ -537,6 +537,60 @@ test('Tab completes a quick search shortcut and keeps the address field focused'
   await waitFor(() => inToolbar(win, 'document.activeElement !== address'), 'Tab to move focus')
 })
 
+test('a quick search site added in Settings searches from the address bar, until turned off', async (win) => {
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  const inSettings = (code) => settings.executeJavaScript(`(async () => { ${code} })()`)
+  await waitFor(() => inSettings(`
+    [...document.querySelectorAll('.nav button')].find((button) => button.textContent.trim() === 'Search').click()
+    return Boolean(document.querySelector('.quick-sites'))
+  `), 'the quick search sites in Settings')
+  // A shortcut YouTube has is refused in the form, which stays open.
+  const add = (aliases) => inSettings(`
+    if (!document.querySelector('.quick-list .edit-form')) [...document.querySelectorAll('.quick-sites > .outline-button')].find((button) => button.textContent === 'Add site').click()
+    const form = document.querySelector('.quick-list .edit-form')
+    form.elements.name.value = 'Local pages'
+    form.elements.aliases.value = ${JSON.stringify(aliases)}
+    form.elements.search.value = ${JSON.stringify(`${base}/page/%s`)}
+    form.requestSubmit()
+  `)
+  await add('yt')
+  await waitFor(() => inSettings(`return document.querySelector('.quick-list .edit-form .error')?.textContent`), 'the form\'s error')
+  await add('lp')
+  await waitFor(() => inSettings(`return !document.querySelector('.quick-list .edit-form') && [...document.querySelectorAll('.quick-site-name')].some((name) => name.textContent === 'Local pages')`), 'the site listed')
+  await waitFor(() => inToolbar(win, `quick.sites.some((site) => site.name === 'Local pages')`), 'the toolbar to know the site')
+  clickMenu('Settings…', win)
+  await lit(win, 'navigate', '!lp Beta')
+  await waitForActive(win, loaded('Beta'), 'Beta to load')
+  // Turned off in another window's Settings, the toolbar no longer has it,
+  // and a chip for it open meanwhile goes back to being text.
+  const contents = win.webContents
+  contents.focus()
+  await inToolbar(win, 'address.focus(); address.select()')
+  await contents.insertText('!lp')
+  await contents.insertText(' ')
+  await contents.insertText('Gamma')
+  await waitFor(() => inToolbar(win, `chip?.site.name === 'Local pages'`), 'a chip for the site')
+  const other = await openWindow()
+  await lit(other, 'openSettings')
+  const otherSettings = await waitFor(() => webContents.getAllWebContents().find((each) => each !== settings && each.getURL().endsWith('/settings.html')), 'the other Settings')
+  await waitFor(() => otherSettings.executeJavaScript(`(async () => {
+    [...document.querySelectorAll('.nav button')].find((button) => button.textContent.trim() === 'Search').click()
+    const toggle = document.querySelector('.toggle[aria-label="Search Local pages"]')
+    toggle?.click()
+    return Boolean(toggle)
+  })()`), 'the site\'s switch')
+  await waitFor(() => inToolbar(win, `!quick.sites.some((site) => site.name === 'Local pages')`), 'the toolbar to drop the site')
+  assert.deepEqual(await inToolbar(win, '[Boolean(chip), address.value]'), [false, '!lp Gamma'])
+  await closeWindow(other)
+  await lit(win, 'openSettings')
+  // Removed, it is gone from Settings too.
+  await inSettings(`document.querySelector('[aria-label="Edit Local pages"]').click()
+    ;[...document.querySelectorAll('.quick-list .edit-form button')].find((button) => button.textContent === 'Remove').click()`)
+  await waitFor(() => inSettings(`return ![...document.querySelectorAll('.quick-site-name')].some((name) => name.textContent === 'Local pages')`), 'the site removed')
+  clickMenu('Settings…', win)
+})
+
 test('Back and Forward move along the tab\'s pages', async (win) => {
   await visit(win, 'Alpha')
   const tab = await visit(win, 'Beta')

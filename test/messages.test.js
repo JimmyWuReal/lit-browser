@@ -23,7 +23,7 @@ function setUp() {
     handle: (name, listener) => { listeners[name] = listener },
   }
   const state = { popup: null }
-  const one = fakeControls('one', { profile: { visited: [{ url: 'https://a.com/' }] }, popupOpen: () => state.popup })
+  const one = fakeControls('one', { profile: { visited: [{ url: 'https://a.com/' }], quickSearch: { sites: [], off: [] } }, popupOpen: () => state.popup })
   const two = fakeControls('two')
   const toolbars = { one: {}, two: {} }
   const popups = { oneBookmarks: {}, oneSettings: {}, oneHistory: {}, onePalette: {}, twoBookmarks: {} }
@@ -44,7 +44,7 @@ function setUp() {
     profiles: () => [], picker: () => picker,
     pickerState: note('pickerState'), popupState: note('popupState'), settingsState: note('settingsState'), historyState: note('historyState'), paletteSearch: note('paletteSearch'), runCommand: note('runCommand'),
     createWindow: note('createWindow'), switchProfile: note('switchProfile'), addProfile: note('addProfile'), updateProfile: note('updateProfile'), deleteProfile: note('deleteProfile'), changeSetting: note('changeSetting'), chooseBackground: note('chooseBackground'), setBackground: note('setBackground'), choosePermission: note('choosePermission'), forgetClosed: note('forgetClosed'),
-    setPasswords: note('setPasswords'), setAutofill: note('setAutofill'), setVisited: note('setVisited'),
+    setPasswords: note('setPasswords'), setAutofill: note('setAutofill'), setQuickSearch: note('setQuickSearch'), setVisited: note('setVisited'),
     cookiesState: note('cookiesState'), removeCookies: note('removeCookies'),
     removeExtension: note('removeExtension'), setExtensionShortcut: note('setExtensionShortcut'), openForProfile: note('openForProfile'),
     downloadsOf: () => [], downloadsState: note('downloadsState'), removeDownloads: note('removeDownloads'),
@@ -167,4 +167,34 @@ test('a frame’s answer reaches the script that asked it', async () => {
   listeners['run-isolated-answer']({ senderFrame: { processId: 3, routingId: 5 } }, frame.id, 'wrong')
   listeners['run-isolated-answer']({ senderFrame: { processId: 3, routingId: 4 } }, frame.id, 2)
   assert.equal(await asked, 2)
+})
+
+test('Settings changes quick search sites, and says why when it can’t', () => {
+  const { send, popups, did, one } = setUp()
+  const { profile } = one.controls
+  send('quick-search-save', popups.oneSettings, null, { name: 'MDN', aliases: 'mdn', search: 'https://developer.mozilla.org/search?q=%s' })
+  const [[name, saved, store], answer] = did
+  assert.equal(name, 'setQuickSearch')
+  assert.equal(saved, profile)
+  // Saved, it answers with the state and no error.
+  assert.deepEqual(answer, ['settingsState', profile, undefined])
+  assert.deepEqual(store.sites.map((site) => site.name), ['MDN'])
+  // A shortcut another site has saves nothing.
+  did.length = 0
+  send('quick-search-save', popups.oneSettings, null, { name: 'Mine', aliases: 'yt', search: 'https://a.com/?q=%s' })
+  assert.deepEqual(did, [['settingsState', profile, '“yt” is already a shortcut for YouTube.']])
+  did.length = 0
+  send('quick-search-switch', popups.oneSettings, 'youtube', false)
+  assert.deepEqual(did[0][2].off, ['youtube'])
+  // An unknown site changes nothing, so nothing is saved.
+  did.length = 0
+  send('quick-search-switch', popups.oneSettings, 'nope', false)
+  assert.deepEqual(did, [['settingsState', profile]])
+  did.length = 0
+  send('quick-search-remove', popups.oneSettings, 'youtube')
+  assert.equal(did[0][0], 'setQuickSearch')
+  // Only Settings may.
+  did.length = 0
+  send('quick-search-save', popups.oneBookmarks, null, { name: 'MDN', aliases: 'mdn', search: 'https://developer.mozilla.org/search?q=%s' })
+  assert.deepEqual(did, [])
 })

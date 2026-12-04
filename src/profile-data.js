@@ -1,5 +1,6 @@
 // What a profile saves of what is done in it: its history, bookmarks, the
-// new tab's shortcuts, saved passwords, addresses and cards, each saved to
+// new tab's shortcuts, saved passwords, addresses and cards, quick search
+// sites, each saved to
 // its file (see openProfile in src/main.js) and sent to the profile's windows,
 // and the icons its bookmarks and shortcuts get. `createProfileData` takes
 // `windowsOf`, which lists a profile's open windows' controls.
@@ -9,6 +10,7 @@ const bookmarkStore = require('./bookmarks')
 const tileStore = require('./tiles')
 const passwords = require('./passwords')
 const autofill = require('./autofill')
+const quickSearch = require('./quicksearch')
 const icons = require('./icons')
 const extensionHost = require('./extension-host')
 
@@ -137,6 +139,20 @@ function createProfileData({ windowsOf }) {
     return true
   }
 
+  // The same for the quick search sites, which the toolbar gets with the
+  // settings.
+  function setQuickSearch(profile, next) {
+    if (profile.deleted) return false
+    try {
+      quickSearch.save(profile.files['quick-search'], next)
+    } catch {
+      return false
+    }
+    profile.quickSearch = next
+    for (const controls of windowsOf(profile)) controls.settingsChanged()
+    return true
+  }
+
   // The same, for changes with nowhere of their own to show a failure.
   function changeBookmarks(profile, win, next) {
     if (setBookmarks(profile, next)) return true
@@ -199,7 +215,7 @@ function createProfileData({ windowsOf }) {
     if (icon && tile()?.url === url && !tile().icon) setTiles(profile, bookmarkStore.update(profile.tiles, id, { icon }))
   }
 
-  return { saveVisited, setVisited, recordVisit, takeBack, setBookmarks, setTiles, setPasswords, setAutofill, changeBookmarks, changeTiles, addIcon, addTileIcon, findTileIcon }
+  return { saveVisited, setVisited, recordVisit, takeBack, setBookmarks, setTiles, setPasswords, setAutofill, setQuickSearch, changeBookmarks, changeTiles, addIcon, addTileIcon, findTileIcon }
 }
 
 module.exports = { createProfileData }

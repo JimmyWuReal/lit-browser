@@ -217,6 +217,14 @@ contextBridge.exposeInMainWorld('lit', {
     saveAddress: (id, values) => ipcRenderer.invoke('autofill-save-address', id, values),
     saveCard: (id, values) => ipcRenderer.invoke('autofill-save-card', id, values),
     removeAutofill: (id) => ipcRenderer.invoke('autofill-remove', id),
+    // Quick search sites (state.quickSearchSites, see forSettings in
+    // src/quicksearch.js). Saving takes the id of the one to change, or null
+    // to add one, and { name, aliases, search }; removing one added deletes
+    // it, and a built-in one goes back to how it comes, on or off as it was. Each answers with
+    // the state, with `error` if nothing changed.
+    saveQuickSite: (id, values) => ipcRenderer.invoke('quick-search-save', id, values),
+    switchQuickSite: (id, on) => ipcRenderer.invoke('quick-search-switch', id, on),
+    removeQuickSite: (id) => ipcRenderer.invoke('quick-search-remove', id),
     // The profile's cookies, as { domains, error? } (see cookiesState in
     // main). Removing takes { domain } for a domain's, { domain, name, path,
     // hostOnly } for one, or null for all, which asks first and answers null if not.
