@@ -60,8 +60,9 @@
     @keyframes popup-fade { from { opacity: 0; } }
     @keyframes popup-in { from { opacity: 0; transform: scale(.96); } }
 
-    /* Sections. One thumb slides to the open section, like the tab strip. */
-    .sidebar { display: flex; flex-direction: column; gap: 14px; padding: 14px 12px; background: color-mix(in srgb, var(--panel) 70%, var(--bg)); box-shadow: inset -1px 0 0 var(--rule); }
+    /* Sections. One thumb slides to the open section, like the tab strip.
+       Rows are pills, so the icon sits clear of the rounded end. */
+    .sidebar { display: flex; flex-direction: column; gap: 14px; padding: 10px 12px 14px; background: color-mix(in srgb, var(--panel) 70%, var(--bg)); box-shadow: inset -1px 0 0 var(--rule); }
     .nav { position: relative; display: flex; flex-direction: column; gap: 2px; }
     .nav-thumb {
       position: absolute;
@@ -85,7 +86,7 @@
       align-items: center;
       gap: 11px;
       flex: none;
-      padding: 0 10px;
+      padding: 0 14px;
       border: 0;
       border-radius: 999px;
       background: transparent;
@@ -110,7 +111,7 @@
     .nav-group {
       overflow: hidden;
       flex: none;
-      padding: 14px 10px 6px;
+      padding: 14px 14px 6px;
       font-size: 12px;
       color: var(--dim);
       white-space: nowrap;
@@ -118,14 +119,15 @@
     }
     .nav-group:first-of-type { padding-top: 0; }
 
-    /* The search field, at the sidebar's height. */
+    /* The search field, centered on the title bar's line, its icon and
+       text in the sections' columns. */
     .search-field { position: relative; }
     .search-field input {
       -webkit-appearance: none;
       appearance: none;
       width: 100%;
       height: 36px;
-      padding: 0 32px 0 34px;
+      padding: 0 32px 0 39px;
       border: 0;
       border-radius: 999px;
       outline: 0;
@@ -141,7 +143,7 @@
     .search-field input:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
     .search-field input:focus { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-glow); }
     .search-field input::-webkit-search-cancel-button { display: none; }
-    .search-icon { position: absolute; top: 50%; left: 12px; color: var(--dim); transform: translateY(-50%); pointer-events: none; transition: color 200ms ease; }
+    .search-icon { position: absolute; top: 50%; left: 14px; color: var(--dim); transform: translateY(-50%); pointer-events: none; transition: color 200ms ease; }
     /* :has(:focus), not :focus-within, which stays lit while the window is in the background. */
     .search-field:has(:focus) .search-icon { color: var(--accent); }
     .search-clear {
@@ -196,7 +198,7 @@
     }
     .rows > * { flex: none; width: 100%; max-width: 760px; align-self: center; }
     @keyframes panel-enter { from { opacity: 0; transform: translateY(4px); } }
-    .rows h3 { margin: 0 0 12px 2px; font-size: 14.5px; font-weight: 500; letter-spacing: -.01em; color: var(--strong); }
+    .rows h3 { margin: 0 0 12px 20px; font-size: 14.5px; font-weight: 500; letter-spacing: -.01em; color: var(--strong); }
     .card {
       border-radius: var(--round-card);
       background: var(--card);
@@ -466,6 +468,8 @@
     .autofill-list { display: flex; flex-direction: column; gap: 14px; }
     .autofill-list .control-text { flex: none; }
     .autofill-list > .outline-button { align-self: flex-start; }
+    /* Cards, after the addresses: a new list, so more room above. */
+    .autofill-list > * + .control-text { margin-top: 10px; }
     .autofill-list .site-kind > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     .autofill-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; border-radius: var(--round-card); box-shadow: inset 0 0 0 1px var(--line-hover); }
     .autofill-form > strong { grid-column: 1 / -1; font-size: 12.5px; font-weight: 500; letter-spacing: -.01em; }
@@ -532,6 +536,8 @@
        and version over its description, and its buttons. */
     .extension-list { display: flex; flex-direction: column; gap: 14px; }
     .extension-list > .control-text { flex: none; }
+    /* Installed, after the store's row: a new list, so more room above. */
+    .extension-list > * + .control-text { margin-top: 10px; }
     .extension { display: flex; align-items: center; gap: 12px; padding: 12px 8px 12px 12px; border-radius: var(--round-card); box-shadow: inset 0 0 0 1px var(--line); }
     .extension-icon { flex: none; width: 24px; height: 24px; object-fit: contain; }
     .extension-icon.is-letter {
@@ -754,6 +760,7 @@
       .content h2 { height: 48px; padding: 0 16px; }
       .rows { gap: 28px; padding: 20px 16px 28px; }
       .card > * { padding: 14px 16px; }
+      .rows h3 { margin-left: 16px; }
       .text input { width: 100%; }
       .control-row .text { flex: 1 1 100%; }
     }
@@ -2424,7 +2431,7 @@
       appearance: '<path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>',
       tabs: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>',
       downloads: '<path d="M12 15V3"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
-      passwords: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+      passwords: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>',
       autofill: '<rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/>',
       privacy: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
       cookies: '<path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><path d="M8.5 8.5v.01"/><path d="M16 15.5v.01"/><path d="M12 12v.01"/><path d="M11 17v.01"/><path d="M7 14v.01"/>',
