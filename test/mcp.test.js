@@ -124,4 +124,8 @@ test('lines splits a stream into its lines, wherever the chunks break', () => {
   assert.deepEqual(tooLong, [true])
   assert.deepEqual(got.at(-1), '{"d":4}')
   assert.equal(got.length, 4)
+  // So is one that arrives whole, with its end.
+  feed(`${'y'.repeat(5 * 1024 * 1024)}\n{"e":5}\n`)
+  assert.deepEqual(tooLong, [true, true])
+  assert.deepEqual(got.at(-1), '{"e":5}')
 })

@@ -16,7 +16,8 @@
 //   close(id)       closes its tab `id` (its window's last is left blank,
 //                   to keep the window); false if none
 //   open(url)       a new tab of its own on `url`, made current; answers it
-//   navigate(tab, url)  loads `url` in the tab
+//   navigate(tab, url)  loads `url` in the tab; answers a promise that
+//                   fails if it doesn't (as Electron's loadURL does)
 //   resolve(input)  the address typed `input` opens, as the address bar
 //                   would (a search for anything that isn't one)
 //   describeError(tab)  what went wrong loading the tab's page, or null
@@ -419,9 +420,15 @@ function createBrowserTools(agent) {
       const target = address(url)
       const tab = agent.current()
       if (!tab || tab.page.isDestroyed()) return handlers.open({ url: target })
-      agent.navigate(tab, target)
-      await loadEnd(tab.page)
-      return reply(await read(tab))
+      // The load fails at once if the page stays, as for an address that
+      // downloads or has nothing to show, with no load to wait for.
+      const from = tab.page.getURL()
+      let failed = null
+      const loaded = Promise.resolve(agent.navigate(tab, target)).catch((error) => { failed = error })
+      await Promise.race([loaded, loadEnd(tab.page)])
+      if (!tab.page.isDestroyed() && tab.page.isLoadingMainFrame()) await loadEnd(tab.page)
+      const stayed = Boolean(failed) && target !== from && !tab.page.isDestroyed() && tab.page.getURL() === from
+      return reply(await read(tab, stayed ? 'The page didn’t change: the address had nothing to show, or downloaded a file.' : ''))
     },
     async snapshot({ from }) {
       if (from !== undefined && !(Number.isInteger(from) && from >= 1)) throw new ToolError('`from` is a line number, 1 or more.')

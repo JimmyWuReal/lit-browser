@@ -23,7 +23,8 @@ function lines(onLine, onTooLong = () => {}) {
       const line = buffer.slice(0, end)
       buffer = buffer.slice(end + 1)
       if (skipping) { skipping = false; continue }
-      if (line.trim()) onLine(line)
+      if (line.length > MAX_LINE) onTooLong()
+      else if (line.trim()) onLine(line)
     }
     if (buffer.length > MAX_LINE) {
       buffer = ''

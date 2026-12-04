@@ -1341,12 +1341,14 @@ function createWindows({
         agentsHere.add(agent)
         return addTab({ url, agent, focus: false })
       },
+      // Answers the load's promise (Electron's loadURL), which fails if the
+      // page stays, as it does for a download.
       loadAgentTab(tab, url) {
-        if (!tabs.includes(tab)) return
+        if (!tabs.includes(tab)) return Promise.resolve()
         tab.started = true
         tab.newTabPage = false
         if (tab.id === activeId) show(tab, false)
-        tab.page.loadURL(url).catch(() => {})
+        return tab.page.loadURL(url)
       },
       releaseAgent(agent) {
         agentsHere.delete(agent)

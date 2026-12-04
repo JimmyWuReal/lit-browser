@@ -134,7 +134,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       const tab = mine(id)
       if (!tab) return false
       if (agent.window.tabCount() > 1) agent.window.closeTab(id, false)
-      else agent.window.loadAgentTab(tab, 'about:blank')
+      else agent.window.loadAgentTab(tab, 'about:blank').catch(() => {})
       return true
     }
     // Its first tab opens its window, without taking focus from where the

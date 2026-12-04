@@ -140,6 +140,11 @@ const server = http.createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(AGENT_PAGE)
   }
+  // Nothing to show: a navigation here leaves the page where it was.
+  if (pathname === '/nothing') {
+    response.writeHead(204)
+    return response.end()
+  }
   if (pathname === '/checkout') {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(CHECKOUT_PAGE)
@@ -1428,6 +1433,13 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     const fullPage = await pageAt(`${base}/agent`)
     assert.equal(await fullPage.executeJavaScript('Boolean(document.fullscreenElement)'), false)
     assert.equal(agentWindow.isFullScreen(), false)
+    // An address that loads nothing (as a download doesn't) leaves the
+    // page as it was, and says so, at once.
+    const nowhere = Date.now()
+    const stayed = textOf(await client.call('navigate', { url: `${base}/nothing` }))
+    assert.ok(Date.now() - nowhere < 5000, 'no waiting for a load')
+    assert.match(stayed, /^The page didn’t change/)
+    assert.match(stayed, /- Page URL: .*\/agent\n/)
     // Navigate, then a key pressed on a field by ref; and refs not in the
     // latest snapshot.
     const reloaded = textOf(await client.call('navigate', { url: `${base}/agent` }))

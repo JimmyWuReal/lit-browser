@@ -25,6 +25,19 @@ const PLAIN = new Set(['generic', 'none', 'presentation'])
 const flattens = (role, name) => (PLAIN.has(role) && !name) || (/^[A-Z]/.test(role) && !['StaticText', 'Iframe', 'IframePresentational'].includes(role))
 
 const clip = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text)
+// A long run of text in pieces of at most `most` characters, broken
+// between words where it can be, so every word of it can be read.
+function pieces(text, most) {
+  const out = []
+  let rest = text
+  while (rest.length > most) {
+    const space = rest.lastIndexOf(' ', most)
+    const end = space > most / 2 ? space : most
+    out.push(rest.slice(0, end))
+    rest = rest.slice(end).trimStart()
+  }
+  return [...out, rest]
+}
 // Whitespace as a page shows it: runs of it as one space.
 const squash = (text) => String(text ?? '').replace(/\s+/g, ' ')
 
@@ -94,7 +107,7 @@ function snapshot(nodes, links = new Map(), from = 1) {
     const indent = '  '.repeat(depth)
     for (const item of items) {
       if (item.text !== undefined) {
-        lines.push(`${indent}- text: ${yamlValue(clip(item.text, MAX_NAME))}`)
+        for (const piece of pieces(item.text, MAX_NAME)) lines.push(`${indent}- text: ${yamlValue(piece)}`)
         continue
       }
       const { node, name } = item
@@ -105,7 +118,8 @@ function snapshot(nodes, links = new Map(), from = 1) {
       if (children.length && children.every((child) => child.text !== undefined)) {
         const words = children.map((child) => child.text).join(' ')
         if (words === name) children = []
-        else if (!name && !inline) { inline = words; children = [] }
+        // Too long for one line, it is written as text, in pieces.
+        else if (!name && !inline && words.length <= MAX_NAME) { inline = words; children = [] }
       }
       const href = links.get(node.backendDOMNodeId)
       let ref = ''

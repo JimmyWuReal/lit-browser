@@ -105,6 +105,18 @@ test('hidden and ignored nodes leave nothing but their shown children', () => {
   assert.equal(text, '- text: Shown\n- generic "Labelled" [ref=e1]')
 })
 
+test('a long run of text is written in pieces, every word of it kept', () => {
+  const words = Array.from({ length: 200 }, (_, index) => `word${index}`).join(' ')
+  const { text } = snapshot(tree(['RootWebArea', '', {}, ['paragraph', '', {}, ['StaticText', words]]]))
+  const lines = text.split('\n')
+  assert.equal(lines[0], '- paragraph [ref=e1]:')
+  assert.ok(lines.length > 3)
+  assert.ok(lines.slice(1).every((line) => line.startsWith('  - text: ') && line.length <= 312))
+  assert.equal(lines.slice(1).map((line) => line.slice('  - text: '.length)).join(' '), words)
+  // A short one still reads inline.
+  assert.equal(snapshot(tree(['RootWebArea', '', {}, ['paragraph', '', {}, ['StaticText', 'Short']]])).text, '- paragraph [ref=e1]: Short')
+})
+
 test('an empty page says so, and a long one is cut', () => {
   assert.equal(snapshot(tree(['RootWebArea', ''])).text, '# The page has nothing to show yet.')
   const rows = Array.from({ length: 3000 }, (_, index) => ['button', `Button number ${index}`])
