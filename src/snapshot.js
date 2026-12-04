@@ -84,6 +84,11 @@ function snapshot(nodes, links = new Map(), from = 1) {
     const children = () => (node.childIds ?? []).flatMap((id) => itemsOf(byId.get(id)))
     if (node.ignored || node === root) return children()
     if (role === 'StaticText') return name ? [{ text: name }] : []
+    // An editor of the page's own (contenteditable) with no role is still a
+    // field, even empty: where its editing starts, as what is in it is
+    // editable too.
+    const editor = property(node, 'editable') && !property(byId.get(node.parentId) ?? {}, 'editable')
+    if (editor && PLAIN.has(role)) return [{ node, role: 'textbox', name, value: '', children: merged(children()) }]
     if (flattens(role, name)) return children()
     // A field's value stands for what is inside it: Chromium's own editor.
     const value = node.value?.value

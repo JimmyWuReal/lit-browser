@@ -186,7 +186,8 @@ const CHECKOUT_PAGE = `<!doctype html><title>Checkout</title>
 </form>`
 // A page for an agent to read and use: a counter, a select, a password
 // already in its field, a form that greets, a button under a cover, one
-// that asks for full screen, and a field in a shadow root.
+// that asks for full screen, a field in a shadow root, and an editor of
+// the page's own.
 const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <h1>Agent page</h1>
 <p id="count">Count: 0</p>
@@ -196,6 +197,7 @@ const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <div style="position: relative"><button>Covered</button><div class="cover" style="position: absolute; inset: 0; background: white"><input type="password" value="coversecret" style="width: 0; padding: 0; border: 0"></div></div>
 <button onclick="document.documentElement.requestFullscreen()">Full screen</button>
 <div id="host"></div>
+<div contenteditable></div>
 <script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow field">'</script>
 <script>window.clicks = 0</script>`
 // A video drawn from a canvas, with a sound of its own: a 20 Hz hum 60 dB
@@ -1417,6 +1419,10 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     // Type picks an option, and replaces a field's text, then sends its form.
     const picked = textOf(await client.call('type', { ref: refOf(clicked, 'combobox "Color"'), text: 'blue' }))
     assert.match(picked, /- Page Title: Picked Blue/)
+    // An editor of the page's own, empty, is a field to type into.
+    const editor = picked.split('\n').filter((line) => line.startsWith('- textbox [ref=')).at(-1).match(/ref=(e\d+)/)[1]
+    const edited = textOf(await client.call('type', { ref: editor, text: 'Hello editor' }))
+    assert.match(edited, new RegExp(`- textbox (\\[active\\] )?\\[ref=${editor}\\]: Hello editor`))
     const deep = textOf(await client.call('type', { ref: refOf(picked, 'textbox "Shadow field"'), text: 'deep' }))
     assert.match(deep, /- textbox "Shadow field" (\[active\] )?\[ref=e\d+\]: deep/)
     const greeted = textOf(await client.call('type', { ref: refOf(picked, 'textbox "Name"'), text: 'Ada Lovelace', submit: true }))

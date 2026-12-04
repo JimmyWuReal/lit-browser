@@ -117,6 +117,20 @@ test('a long run of text is written in pieces, every word of it kept', () => {
   assert.equal(snapshot(tree(['RootWebArea', '', {}, ['paragraph', '', {}, ['StaticText', 'Short']]])).text, '- paragraph [ref=e1]: Short')
 })
 
+test('an editor of the page’s own is a field, even with no role or name, or empty', () => {
+  const { text } = snapshot(tree(['RootWebArea', '', {},
+    ['generic', '', { props: { editable: 'richtext' } }],
+    ['generic', '', { props: { editable: 'richtext' } }, ['paragraph', '', { props: { editable: 'richtext' } }, ['StaticText', 'Draft']]],
+    ['textbox', 'Name', { value: 'Ada', props: { editable: 'plaintext' } }],
+  ]))
+  assert.equal(text, [
+    '- textbox [ref=e1]',
+    '- textbox [ref=e2]:',
+    '  - paragraph [ref=e3]: Draft',
+    '- textbox "Name" [ref=e4]: Ada',
+  ].join('\n'))
+})
+
 test('an empty page says so, and a long one is cut', () => {
   assert.equal(snapshot(tree(['RootWebArea', ''])).text, '# The page has nothing to show yet.')
   const rows = Array.from({ length: 3000 }, (_, index) => ['button', `Button number ${index}`])

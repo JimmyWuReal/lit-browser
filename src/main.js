@@ -735,6 +735,7 @@ const agents = createAgents({
   createWindow: (options) => createWindow(options),
   isOpen: (controls) => openWindows.has(controls),
   version: app.getVersion(),
+  warn: (message, detail) => dialog.showMessageBox({ type: 'warning', message, detail }).catch(() => {}),
 })
 
 // Cookies, for Settings (src/site-cookies.js).

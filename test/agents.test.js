@@ -71,6 +71,7 @@ function fakeWindows() {
 function setUp(answer = () => PROFILES[0]) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-agents-'))
   const asked = []
+  const warned = []
   const windows = fakeWindows()
   const agents = createAgents({
     folder: () => folder,
@@ -79,8 +80,9 @@ function setUp(answer = () => PROFILES[0]) {
     createWindow: windows.createWindow,
     isOpen: windows.isOpen,
     version: '9.9.9',
+    warn: (message) => warned.push(message),
   })
-  return { folder, asked, windows, agents, socket: path.join(folder, 'agent.sock') }
+  return { folder, asked, warned, windows, agents, socket: path.join(folder, 'agent.sock') }
 }
 const PROFILES = [
   { id: 'default', name: 'Personal', settings: { searchEngine: 'duckduckgo' } },
@@ -283,6 +285,37 @@ test('Stop in its window lets the agent go, and forgets it was allowed', async (
   const back = await connect(socket)
   await back.call('tabs')
   assert.deepEqual(asked, ['Claude Code', 'other-agent', 'Claude Code'])
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('Stop that can’t be saved takes the saved answers away, or says so', async () => {
+  const { agents, socket, windows, folder, warned } = setUp()
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  await client.call('open', { url: 'https://example.com/' })
+  const file = path.join(folder, 'agents.json')
+  // Its rewrite fails (a folder is in the way of the temporary file), so
+  // the file goes.
+  fs.mkdirSync(`${file}.tmp`)
+  agents.stopIn(windows.opened[0])
+  await client.closed
+  assert.equal(fs.existsSync(file), false)
+  assert.deepEqual(warned, [])
+  // Where Lit can neither rewrite nor remove it, the person is told.
+  fs.rmdirSync(`${file}.tmp`)
+  const again = await connect(socket)
+  await again.call('open', { url: 'https://example.com/' })
+  fs.chmodSync(folder, 0o500)
+  try {
+    agents.stopIn(windows.opened[1])
+    await again.closed
+  } finally {
+    fs.chmodSync(folder, 0o700)
+  }
+  assert.equal(fs.existsSync(file), true)
+  assert.deepEqual(warned, ['Lit couldn’t forget that Claude Code was allowed'])
   agents.enable(false)
   fs.rmSync(folder, { recursive: true })
 })

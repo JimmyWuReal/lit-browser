@@ -24,6 +24,7 @@
 // - createWindow(options): opens a window, as main does; isOpen(controls):
 //   whether one is still open.
 // - version: Lit's version, for the agent.
+// - warn(message, detail): tells the person something went wrong.
 const fs = require('node:fs')
 const net = require('node:net')
 const path = require('node:path')
@@ -51,7 +52,7 @@ function nameOf(client) {
   return given ? given.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) : 'An agent'
 }
 
-function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '' }) {
+function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '', warn = () => {} }) {
   // Whether Lit should be listening (the setting), and the server, while it
   // is or is trying to.
   let wanted = false
@@ -78,12 +79,21 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     }
     return allowed
   }
+  // Unsaved, the file goes, so it never keeps an answer since taken back
+  // (by Stop): every harness is asked again after Lit restarts. Answers
+  // whether what is on disk grants no more than `next`.
   function setAllowed(next) {
     allowed = next
     try {
       settingsStore.save(allowedFile(), next)
+      return true
     } catch {
-      // Unsaved, it asks again after Lit restarts.
+      try {
+        fs.rmSync(allowedFile(), { force: true })
+        return true
+      } catch {
+        return false
+      }
     }
   }
 
@@ -211,7 +221,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     const { key } = agent
     if (forget && key && Object.hasOwn(allowedNow(), key)) {
       const { [key]: _gone, ...rest } = allowedNow()
-      setAllowed(rest)
+      if (!setAllowed(rest)) warn(`Lit couldn’t forget that ${agent.name} was allowed`, `It is stopped for now, but after Lit restarts it can control Lit again without asking. Check that Lit can change ${allowedFile()}.`)
     }
     agent.socket.destroy()
   }
