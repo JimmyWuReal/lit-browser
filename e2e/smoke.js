@@ -357,6 +357,41 @@ test('the New Tab button follows the last sidebar tab', async (win) => {
   }
 })
 
+test('the sidebar button shows with vertical tabs and hides or shows the sidebar', async (win) => {
+  const button = () => inToolbar(win, `(() => {
+    const button = document.getElementById('toggle-sidebar')
+    const box = button.getBoundingClientRect()
+    return { shown: box.width > 0, x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2),
+      pressed: button.getAttribute('aria-pressed'), title: button.title }
+  })()`)
+  const click = async () => {
+    const { x, y } = await button()
+    for (const type of ['mouseDown', 'mouseUp']) win.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 })
+  }
+  assert.equal((await button()).shown, false)
+  clickMenu('Show Tab Sidebar', win)
+  try {
+    await waitFor(() => inToolbar(win, "state.tabsAt === 'side'"), 'the sidebar')
+    const shown = await button()
+    assert.ok(shown.shown)
+    assert.equal(shown.pressed, 'true')
+    assert.match(shown.title, /^Hide Tab Sidebar/)
+    await click()
+    await waitFor(() => inToolbar(win, "state.tabsAt === 'none'"), 'the hidden sidebar')
+    const hidden = await button()
+    assert.ok(hidden.shown, 'the button stays with the sidebar hidden')
+    assert.equal(hidden.pressed, 'false')
+    assert.match(hidden.title, /^Show Tab Sidebar/)
+    await click()
+    await waitFor(() => inToolbar(win, "state.tabsAt === 'side'"), 'the sidebar again')
+  } finally {
+    await lit(win, 'openSettings')
+    const settings = await waitFor(() => webContents.getAllWebContents().find(each => each.getURL().endsWith('/settings.html')), 'Settings')
+    await settings.executeJavaScript("window.lit.settings.set('verticalTabs', false)")
+    await settings.executeJavaScript("window.lit.settings.set('tabSidebar', true)")
+  }
+})
+
 test('turning vertical tabs off and on keeps the toolbar alive', async (win) => {
   // Moving New Tab between the sidebar and the strip once crashed the
   // toolbar's renderer, closing the window.

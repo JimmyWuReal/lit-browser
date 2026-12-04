@@ -12,7 +12,7 @@
 //   runCommand: what the picker and popups draw, and the palette's commands.
 // - createWindow, switchProfile, addProfile, updateProfile, deleteProfile,
 //   changeSetting, chooseBackground, setBackground, choosePermission,
-//   forgetClosed: as in main.
+//   forgetClosed, toggleTabSidebar: as in main.
 // - setPasswords, setAutofill, setQuickSearch, setVisited: save into a profile
 //   (src/profile-data.js).
 // - cookiesState, removeCookies (src/site-cookies.js); removeExtension,
@@ -39,7 +39,7 @@ function registerMessages({
   windowsByToolbar, windowsByPopup, openWindows, windowsOf,
   profiles, picker,
   pickerState, popupState, settingsState, historyState, paletteSearch, runCommand,
-  createWindow, switchProfile, addProfile, updateProfile, deleteProfile, changeSetting, chooseBackground, setBackground, choosePermission, forgetClosed,
+  createWindow, switchProfile, addProfile, updateProfile, deleteProfile, changeSetting, chooseBackground, setBackground, choosePermission, forgetClosed, toggleTabSidebar,
   setPasswords, setAutofill, setQuickSearch, setVisited,
   cookiesState, removeCookies,
   removeExtension, setExtensionShortcut, openForProfile,
@@ -67,6 +67,7 @@ function registerMessages({
   ipcMain.on('close-find', fromToolbar((c, tabId) => c.isActive(tabId) && c.closeFind()))
   ipcMain.on('open-settings', fromToolbar((c) => c.openPopup('settings')))
   ipcMain.on('open-downloads', fromToolbar((c) => c.openPopup('downloads')))
+  ipcMain.on('toggle-sidebar', fromToolbar((c) => toggleTabSidebar(c.profile)))
   ipcMain.on('mute-tab', fromToolbar((c, id) => Number.isInteger(id) && c.toggleMute(id)))
   ipcMain.on('tab-menu', fromToolbar((c, id) => c.showTabMenu(id)))
   ipcMain.on('profile-menu', fromToolbar((c, at) => isPoint(at) && c.showProfileMenu(at)))

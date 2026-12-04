@@ -86,6 +86,8 @@ contextBridge.exposeInMainWorld('lit', {
   onFocusError: (callback) => ipcRenderer.on('focus-error', () => callback()),
   focusPage: (tabId) => ipcRenderer.send('focus-page', tabId),
   openSettings: () => ipcRenderer.send('open-settings'),
+  // The strip's sidebar button: View › Show Tab Sidebar.
+  toggleSidebar: () => ipcRenderer.send('toggle-sidebar'),
   // The profile button: { name, color, shown }, not shown while there is only
   // one profile. Its menu opens at { x, y }, in the window.
   onProfile: (callback) => on('profile', callback),

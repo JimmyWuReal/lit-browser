@@ -201,12 +201,17 @@
     .tab-audio path { transition: opacity 180ms ease-out, transform 240ms var(--settle); transform-origin: 18px 12px; }
     .tab-audio:not(.is-muted) .cross,
     .tab-audio.is-muted .wave { opacity: 0; transform: scale(.5); }
+    .toggle-sidebar,
     .new-tab,
     .open-downloads,
     .open-profile,
     .open-ads,
     .open-settings { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 999px; }
     .open-downloads { margin-left: auto; }
+    /* Shows or hides the tab sidebar, just right of the window buttons; only
+       with vertical tabs, as ⌘B, which also turns them on, stays in the menu. */
+    .toggle-sidebar { display: none; }
+    .vertical .toggle-sidebar { display: grid; }
 
     /* The window's profile, shown once there is more than one. */
     .open-profile[hidden] { display: none; }
@@ -1114,6 +1119,10 @@
 </head>
 <body class="home">
   <div class="strip" id="strip">
+    <button class="icon-button toggle-sidebar" id="toggle-sidebar" type="button" aria-label="Tab sidebar" title="Show Tab Sidebar" data-shortcut="shortcuts.tabSidebar">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18"></path></svg>
+    </button>
     <div class="tabs" id="tabs">
       <span class="tab-thumb" id="thumb" aria-hidden="true"></span>
       <div class="tab-items" id="tab-list" role="tablist" aria-label="Tabs"></div>
@@ -1342,6 +1351,7 @@
     const address = document.getElementById('address')
     const zoomButton = document.getElementById('zoom')
     const downloadsButton = document.getElementById('open-downloads')
+    const sidebarButton = document.getElementById('toggle-sidebar')
     const adsButton = document.getElementById('open-ads')
     const findBox = document.getElementById('find')
     const findInput = document.getElementById('find-input')
@@ -1485,6 +1495,9 @@
         else strip.insertBefore(newTabButton, tabScroller.nextElementSibling)
       }
       tabList.setAttribute('aria-orientation', tabsAt === 'top' ? 'horizontal' : 'vertical')
+      sidebarButton.setAttribute('aria-pressed', String(tabsAt === 'side'))
+      sidebarButton.dataset.name = tabsAt === 'side' ? 'Hide Tab Sidebar' : 'Show Tab Sidebar'
+      labelShortcut(sidebarButton)
       // Hiding the sidebar takes focus from a tab in it; the page gets it.
       if (tabsAt === 'none' && focused) window.lit.focusActive()
       // The address field moves, so its list would be left where it was.
@@ -2441,6 +2454,7 @@
     })
 
     newTabButton.addEventListener('click', () => window.lit.newTab())
+    sidebarButton.addEventListener('click', () => window.lit.toggleSidebar())
     document.getElementById('open-settings').addEventListener('click', () => window.lit.openSettings())
     downloadsButton.addEventListener('click', () => window.lit.openDownloads())
 

@@ -712,7 +712,7 @@ registerMessages({
   profiles: () => profiles,
   picker: () => picker,
   pickerState, popupState, settingsState, historyState, paletteSearch, runCommand,
-  createWindow, switchProfile, addProfile, updateProfile, deleteProfile, changeSetting, chooseBackground, setBackground, choosePermission, forgetClosed,
+  createWindow, switchProfile, addProfile, updateProfile, deleteProfile, changeSetting, chooseBackground, setBackground, choosePermission, forgetClosed, toggleTabSidebar,
   setPasswords, setAutofill, setQuickSearch, setVisited,
   cookiesState, removeCookies,
   removeExtension, setExtensionShortcut, openForProfile,
