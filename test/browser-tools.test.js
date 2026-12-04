@@ -161,7 +161,17 @@ test('a click on an element under another is refused, saying what is over it', a
   const result = await tools.call('click', { ref: 'e2' })
   assert.equal(result.isError, true)
   assert.match(result.content[0].text, /cookie-banner/)
-  assert.deepEqual(agent.list[0].page.sent('Input.dispatchMouseEvent'), [])
+  // The pointer moved there, which may have opened what is over it, but
+  // the button never went down.
+  assert.deepEqual(agent.list[0].page.sent('Input.dispatchMouseEvent').map(({ type }) => type), ['mouseMoved'])
+  // Nor does it where Lit can't tell what is there.
+  const unknown = fakeAgent({ 'DOM.getNodeForLocation': () => { throw new Error('No node found at given location') } })
+  const blind = createBrowserTools(unknown)
+  await blind.call('open', { url: 'https://example.com/' })
+  const refused = await blind.call('click', { ref: 'e2' })
+  assert.equal(refused.isError, true)
+  assert.match(refused.content[0].text, /couldn’t tell what is at/)
+  assert.deepEqual(unknown.list[0].page.sent('Input.dispatchMouseEvent').map(({ type }) => type), ['mouseMoved'])
 })
 
 test('refs are checked against the latest snapshot', async () => {

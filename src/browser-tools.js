@@ -340,7 +340,8 @@ function createBrowserTools(agent) {
   }
 
   // Clicks the element's middle, once it is in view, unless something else
-  // is over it there.
+  // is over it there as the button goes down (after the pointer moves
+  // there, which can open a menu over it).
   async function click(page, backendNodeId) {
     await cdp(page, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
     const { quads } = await cdp(page, 'DOM.getContentQuads', { backendNodeId })
@@ -350,16 +351,19 @@ function createBrowserTools(agent) {
     if (!point) throw new ToolError('That element takes up no room on the page, so it can’t be clicked.')
     const x = Math.round(point.x)
     const y = Math.round(point.y)
+    const mouse = (type) => cdp(page, 'Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 })
+    await painted(page)
+    await mouse('mouseMoved')
+    await painted(page)
     const hit = await cdp(page, 'DOM.getNodeForLocation', { x, y, includeUserAgentShadowDOM: true }).catch(() => null)
-    if (hit?.backendNodeId && hit.backendNodeId !== backendNodeId) {
+    if (!hit?.backendNodeId) throw new ToolError('Lit couldn’t tell what is at that element’s middle, so it didn’t click. Take a new snapshot.')
+    if (hit.backendNodeId !== backendNodeId) {
       const [target, over] = await Promise.all([backendNodeId, hit.backendNodeId].map((id) => cdp(page, 'DOM.resolveNode', { backendNodeId: id })))
       const { result } = await cdp(page, 'Runtime.callFunctionOn', { objectId: target.object.objectId, functionDeclaration: COVERED_BY, arguments: [{ objectId: over.object.objectId }], returnByValue: true })
       if (result?.value) throw new ToolError(`Something else is over that element and would take the click: ${result.value}`)
     }
-    await painted(page)
-    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-      await cdp(page, 'Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 })
-    }
+    await mouse('mousePressed')
+    await mouse('mouseReleased')
   }
 
   async function type(page, backendNodeId, text, submit) {

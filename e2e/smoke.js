@@ -1393,6 +1393,11 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(toolbar.tabs[0].agent, 'Claude Code')
     // The person's own window is none of the agent's.
     assert.deepEqual((await state(win)).agents, [])
+    // A link from another app opens in it, not in the agent's newer window.
+    const external = `${base}/page/External`
+    app.emit('open-url', { preventDefault() {} }, external)
+    await waitFor(async () => (await state(win)).tabs.some((tab) => tab.url === external), 'the link in the person’s window')
+    assert.equal((await state(agentWindow)).tabs.length, 1)
 
     // Click, by ref.
     const clicked = textOf(await client.call('click', { ref: refOf(opened, 'button "Add one"') }))
