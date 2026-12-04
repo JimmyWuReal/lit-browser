@@ -967,6 +967,16 @@ test('an installed extension runs in pages, shows its button and menu item, open
     assert.ok(!fs.existsSync(update))
     dialog.showMessageBox = async () => ({ response: 0 })
     assert.equal((await install()).version, '1.1.0')
+    // Now with tabs, its popup sees a tab on the new tab page at Chrome's
+    // address: AdBlock's says it isn't working when there is none.
+    clickMenu('New Tab', win)
+    await waitForActive(win, (tab) => !tab.started, 'a new tab')
+    for (const each of webContents.getAllWebContents()) if (each.getURL().endsWith('/popup.html')) each.close()
+    await waitFor(() => !webContents.getAllWebContents().some((each) => each.getURL().endsWith('/popup.html')), 'the popup to close')
+    await waitFor(() => button(), 'the updated extension\'s button')
+    await inToolbar(win, "document.querySelector('.extension-action').click()")
+    const reopened = await pageAt(`chrome-extension://${extensionId}/popup.html`)
+    assert.deepEqual(await reopened.executeJavaScript('chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => tabs.map((tab) => tab.url))'), ['chrome://newtab/'])
     const after = await settings.executeJavaScript(`window.lit.settings.removeExtension('${extensionId}')`)
     assert.ok(!after.extensions.some(({ id }) => id === extensionId))
   } finally {

@@ -84,6 +84,7 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
       hasActiveTab: (id, tabId) => Boolean(profile.extensionRequests?.hasActiveTab(id, tabId)),
       indexOf: (tabId) => { const tab = tabOf(tabId); return tab ? tab.controls.indexOfPage(tab.page) : -1 },
       urlOf: (tabId) => tabOf(tabId)?.page.getURL(),
+      isNewTab: (tabId) => { const tab = tabOf(tabId); return Boolean(tab?.controls.isBlankPage(tab.page)) },
       closeTab: (tabId) => { const tab = tabOf(tabId); if (tab) tab.controls.closePage(tab.page) },
       // The profile's window used last, for chrome.tabs.query's currentWindow.
       currentWindowId: () => windowsOf(profile).filter((each) => !each.isPrivate).at(-1)?.win.id,

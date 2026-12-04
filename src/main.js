@@ -2910,6 +2910,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       if (tab) closeTab(tab.id)
     },
     indexOfPage: (page) => tabs.findIndex((tab) => tab.page === page),
+    // Whether the tab showing `page` is on the new tab page, its page
+    // having loaded nothing.
+    isBlankPage: (page) => tabOf(page)?.started === false,
     pageAt: (index) => tabs[index]?.page,
     // chrome.tabs.duplicate and move, and search.query in a tab.
     duplicatePage(page) {

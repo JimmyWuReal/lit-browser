@@ -198,6 +198,8 @@ function matches(pattern, url) {
 const reaches = (granted, url) => typeof url === 'string' && granted.origins.some((pattern) => matches(pattern, url))
 const sees = (granted, url) => granted.permissions.includes('tabs') || reaches(granted, url)
 const TAB_PRIVATE = ['url', 'pendingUrl', 'title', 'favIconUrl']
+// Where Chrome's new tab page is, which extensions know to leave alone.
+const NEW_TAB_URL = 'chrome://newtab/'
 // Whether an extension reaches a cookie's site: a Secure cookie by https
 // only, any other by either.
 function reachesCookie(granted, { domain = '', path, secure } = {}) {
@@ -218,7 +220,9 @@ function reachesCookie(granted, { domain = '', path, secure } = {}) {
 // the window chrome.tabs.query's currentWindow and lastFocusedWindow mean,
 // which the library ignores. A window's tabs are its tabs now, not the
 // library's copy from when it opened. `urlOf(tabId)` is the address its page
-// is on now, and `closeTab(tabId)` closes it as Lit does (the page may ask
+// is on now, `isNewTab(tabId)` whether it is still Lit's new tab page (a
+// page that loaded nothing, so its address is empty; extensions see
+// Chrome's, NEW_TAB_URL, and some, like AdBlock, fail on none), and `closeTab(tabId)` closes it as Lit does (the page may ask
 // to stay; the library hears it went once it has). `extensionOf(id)` is the
 // loaded extension. Throws if the library no longer
 // has a handler it guards, so an update to it can't drop a check unseen.
@@ -238,7 +242,7 @@ function rightsOf(router) {
 // Events only extensions with a permission hear, by API.
 const EVENT_PERMISSIONS = { webNavigation: 'webNavigation', bookmarks: 'bookmarks', history: 'history', downloads: 'downloads', sessions: 'sessions' }
 
-function guard(router, { extensionOf, indexOf, isActive = () => undefined, currentWindowId = () => undefined, urlOf = () => undefined, closeTab = () => {}, hasActiveTab = () => false }) {
+function guard(router, { extensionOf, indexOf, isActive = () => undefined, currentWindowId = () => undefined, urlOf = () => undefined, isNewTab = () => false, closeTab = () => {}, hasActiveTab = () => false }) {
   const permissionsOf = router.handlers.get('permissions.getAll')?.callback
   const rightsFor = rightsOf(router)
   // Its rights, and the extension's id, for the tabs it was given.
@@ -247,14 +251,16 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
   // person gave it (activeTab).
   const given = (rights, tabId) => rights.permissions.includes('activeTab') && Number.isInteger(tabId) && hasActiveTab(rights.id, tabId)
   const seesTab = (rights, tab) => sees(rights, tab?.url) || given(rights, tab?.id)
+  // A tab on Lit's new tab page, at Chrome's.
+  const newTabAt = (tab) => (tab && typeof tab === 'object' && !tab.url && isNewTab(tab.id) ? { ...tab, url: NEW_TAB_URL, title: tab.title || 'New Tab' } : tab)
   const shownTab = (rights, tab) => {
     if (!tab || typeof tab !== 'object') return tab
-    const shown = { ...tab }
+    const shown = { ...newTabAt(tab) }
     const index = indexOf(tab.id)
     if (index >= 0) shown.index = index
     const active = isActive(tab.id)
     if (typeof active === 'boolean') shown.active = active
-    if (!seesTab(rights, tab)) for (const key of TAB_PRIVATE) delete shown[key]
+    if (!seesTab(rights, shown)) for (const key of TAB_PRIVATE) delete shown[key]
     return shown
   }
   const clickedTab = (rights, tab) => shownTab(rights.permissions.includes('activeTab') ? { ...rights, permissions: [...rights.permissions, 'tabs'] } : rights, tab)
@@ -335,6 +341,7 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
       if (rest.windowId === -2 && current !== undefined) rest.windowId = current
       let tabs = await (name === 'tabs.query' ? run(rest) : run(...args))
       if (!Array.isArray(tabs)) return tabs
+      tabs = tabs.map(newTabAt)
       // Asking by address or title tells what a tab shows, so only those it may see answer.
       if (asked.url !== undefined || asked.title !== undefined) tabs = tabs.filter((tab) => seesTab(rights, tab))
       if (url !== undefined) tabs = tabs.filter((tab) => typeof tab.url === 'string' && [url].flat().some((pattern) => matches(pattern, tab.url)))
@@ -407,7 +414,7 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
       case 'tabs.onCreated': return [shownTab(rights, args[0])]
       case 'tabs.onUpdated': {
         const [tabId, change = {}, tab] = args
-        const shown = seesTab(rights, tab) ? change : Object.fromEntries(Object.entries(change).filter(([key]) => !TAB_PRIVATE.includes(key)))
+        const shown = seesTab(rights, newTabAt(tab)) ? change : Object.fromEntries(Object.entries(change).filter(([key]) => !TAB_PRIVATE.includes(key)))
         return Object.keys(shown).length ? [tabId, shown, shownTab(rights, tab)] : null
       }
       case 'windows.onCreated':
@@ -440,4 +447,4 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
   }
 }
 
-module.exports = { STORE_URL, FOLDER, UPDATE_EVERY, describe, optionsUrl, iconFile, warnings, asks, addedWarnings, matches, reaches, rightsOf, guard }
+module.exports = { STORE_URL, NEW_TAB_URL, FOLDER, UPDATE_EVERY, describe, optionsUrl, iconFile, warnings, asks, addedWarnings, matches, reaches, rightsOf, guard }
