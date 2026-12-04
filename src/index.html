@@ -63,7 +63,7 @@
       bottom: 0;
       left: 0;
       width: var(--thumb-width, 0);
-      border-radius: 8px;
+      border-radius: 999px;
       background: #1a1a1a;
       transform: translateX(var(--thumb-x, 0));
       pointer-events: none;
@@ -92,7 +92,7 @@
       gap: 8px;
       padding: 0 10px;
       border: 0;
-      border-radius: 8px;
+      border-radius: 999px;
       background: transparent;
       color: #8a8a8a;
       font-size: 12.5px;
@@ -455,7 +455,8 @@
       height: 32px;
       padding: 0 14px 0 36px;
       border: 0;
-      border-radius: 8px;
+      /* Fully round, like the tabs and the home search box. */
+      border-radius: 999px;
       outline: 0;
       color: #ededed;
       background: transparent;
@@ -510,7 +511,7 @@
       right: 4px;
       width: 24px;
       height: 24px;
-      border-radius: 6px;
+      border-radius: 999px;
       opacity: 0;
       visibility: hidden;
       transform: translateY(-50%) scale(.8);
@@ -534,7 +535,7 @@
       gap: 6px;
       height: 22px;
       padding: 0 8px 0 6px;
-      border-radius: 6px;
+      border-radius: 999px;
       color: #ededed;
       background: rgba(255, 255, 255, .08);
       box-shadow: inset 0 0 0 1px var(--line);
@@ -562,7 +563,7 @@
       right: 33px;
       height: 22px;
       padding: 0 7px;
-      border-radius: 6px;
+      border-radius: 999px;
       color: #bdbdbd;
       font-size: 11.5px;
       font-weight: 500;
@@ -604,9 +605,9 @@
     .home.has-background .chip { z-index: 1; }
     .home.has-background .private-note { color: #ddd6fe; text-shadow: 0 1px 12px rgba(0, 0, 0, .9); }
     .home .address { flex: 0 1 600px; }
-    .home .address input { height: 52px; padding: 0 18px 0 46px; border-radius: 12px; font-size: 15px; }
+    .home .address input { height: 52px; padding: 0 18px 0 46px; border-radius: 999px; font-size: 15px; }
     .home .address svg { left: 18px; width: 16px; height: 16px; }
-    .home .chip { left: 42px; height: 28px; gap: 7px; padding: 0 10px 0 8px; border-radius: 7px; font-size: 13px; }
+    .home .chip { left: 42px; height: 28px; gap: 7px; padding: 0 10px 0 8px; border-radius: 999px; font-size: 13px; }
     .home .chip img { width: 16px; height: 16px; }
     .home .address.has-chip input { padding-left: calc(50px + var(--chip-width, 0px)); }
 
@@ -707,7 +708,7 @@
       align-items: center;
       gap: 2px;
       padding-right: 4px;
-      border-radius: 8px;
+      border-radius: 999px;
       box-shadow: inset 0 0 0 1px var(--line);
       transition: box-shadow 200ms ease;
     }
@@ -748,7 +749,7 @@
       body:not(.home) .bar:has(.find.is-open) .address:not(.has-chip) input { padding-left: 12px; }
       .bar:has(.find.is-open) .shown { left: 12px; }
     }
-    .find .icon-button { width: 24px; height: 24px; flex: 0 0 auto; border-radius: 6px; }
+    .find .icon-button { width: 24px; height: 24px; flex: 0 0 auto; border-radius: 999px; }
     .find .icon-button:disabled { opacity: .4; pointer-events: none; }
 
     /* The bookmark bar: a row under the address row (over the home search
