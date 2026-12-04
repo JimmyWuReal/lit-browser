@@ -36,8 +36,10 @@
     .is-open .backdrop { opacity: 1; animation: popup-fade 160ms ease-out; }
     .panel {
       position: relative;
-      width: min(1120px, 100%);
-      height: min(860px, 100%);
+      /* Four-fifths of a smaller window, so it still reads as a popup; a
+         big window shows it at full size. */
+      width: min(1120px, 100%, 80vw);
+      height: min(860px, 100%, 80vh);
       display: grid;
       grid-template-columns: 240px minmax(0, 1fr);
       border-radius: var(--round-popup);
