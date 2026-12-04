@@ -13,7 +13,8 @@
 //                   being the WebContents
 //   current()       the tab it acts on, or null
 //   select(id)      makes its tab `id` current, and shows it; false if none
-//   close(id)       closes its tab `id`; false if none
+//   close(id)       closes its tab `id` (its window's last is left blank,
+//                   to keep the window); false if none
 //   open(url)       a new tab of its own on `url`, made current; answers it
 //   navigate(tab, url)  loads `url` in the tab
 //   resolve(input)  the address typed `input` opens, as the address bar
@@ -31,7 +32,7 @@ const TOOLS = [
     description: 'Lists your tabs in Lit, the current one marked. Give `select` to make another of them current, or `close` to close one.',
     inputSchema: object({
       select: { type: 'integer', description: 'The id of a tab to make current.' },
-      close: { type: 'integer', description: 'The id of a tab to close.' },
+      close: { type: 'integer', description: 'The id of a tab to close. Your last tab is left on a blank page instead.' },
     }),
   },
   {
@@ -377,7 +378,7 @@ function createBrowserTools(agent) {
     tabs({ select, close }) {
       if (select !== undefined && !agent.select(select)) throw new ToolError(`You have no tab ${select}.`)
       if (close !== undefined && !agent.close(close)) throw new ToolError(`You have no tab ${close}.`)
-      const tabs = agent.tabs().filter((tab) => tab.id !== close)
+      const tabs = agent.tabs()
       if (!tabs.length) return reply('You have no tabs. Use open to start one.')
       const now = agent.current()
       // A tab off the web says nothing of where it is.

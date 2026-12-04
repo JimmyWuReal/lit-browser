@@ -263,11 +263,11 @@ Coding agents on your Mac (Claude Code, Codex, T3 Code, or any other that speaks
 
 The first time an agent uses Lit, Lit comes to the front and asks whether to allow it, and as which profile (with one profile, just Allow or Don’t Allow). It remembers the answer for that agent, by the name the agent’s harness gives, in `agents.json` in the app’s data folder. The agent then works in a window of its own, which opens without taking focus from where you are: each of its tabs wears a dot of the accent color on its icon and a ring, and the strip says which agent is using Lit, with a Stop button. Tabs its pages open are its tabs too. Stop disconnects the agent and forgets that it was allowed, so it asks again next time; its tabs stay, as your own, as they do when the agent disconnects by itself. Closing its window disconnects it too, without forgetting, and turning the setting off disconnects every agent.
 
-An agent can’t use your other tabs or windows, private windows, Lit’s own pages or anything but web (http and https) pages, even in its own tab, and never sees or fills your saved passwords, addresses or cards: the list of them under login, address and card fields doesn’t show in its tabs, and password fields read as dots. It can’t paste, as the clipboard is yours, or run scripts in pages. Its tabs never go to sleep while it works in them.
+An agent can’t use your other tabs or windows, private windows, Lit’s own pages or anything but web (http and https) pages, even in its own tab, and never sees or fills your saved passwords, addresses or cards: the list of them under login, address and card fields doesn’t show in its tabs, and password fields read as dots. It can’t paste, as the clipboard is yours, or run scripts in pages. Its tabs are refused what sites ask for in Lit’s permission prompts (the clipboard, camera, microphone, location, notifications, sharing your screen, opening other apps), even on sites you allowed, so nothing of yours reaches the agent through the page. Its tabs never go to sleep while it works in them.
 
 | Tool | What it does |
 | --- | --- |
-| `tabs` | Lists the agent’s tabs; picks (`select`) or closes (`close`) one by its id |
+| `tabs` | Lists the agent’s tabs; picks (`select`) or closes (`close`) one by its id, leaving its window’s last tab on a blank page so the window stays |
 | `open` | Opens a new tab on an address (or a search with the profile’s engine) and makes it current |
 | `navigate` | Loads an address in the current tab |
 | `snapshot` | The page as an accessibility tree, as Playwright MCP gives it: each element’s role, name and state, with a ref such as `e12`, and where each link goes |

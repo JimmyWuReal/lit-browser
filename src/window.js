@@ -1329,10 +1329,13 @@ function createWindows({
         tab.page.loadURL(url).catch(() => {})
       },
       // An agent's tabs here (see src/agents.js): those it opened, and those
-      // their pages opened; a new one, on `url`, made active without taking
-      // focus; loading `url` in one; and, once the agent is gone, its tabs
-      // left as plain ones.
-      agentTabs: (agent) => tabs.filter((tab) => tab.agent === agent),
+      // their pages opened, less any closing; whether a page is one of an
+      // agent's; how many tabs the window has; a new one, on `url`, made
+      // active without taking focus; loading `url` in one; and, once the
+      // agent is gone, its tabs left as plain ones.
+      agentTabs: (agent) => tabs.filter((tab) => tab.agent === agent && !tab.closedByUser),
+      isAgentPage: (contents) => Boolean(tabOf(contents)?.agent),
+      tabCount: () => tabs.length,
       openAgentTab(agent, url) {
         agentsHere.add(agent)
         return addTab({ url, agent, focus: false })

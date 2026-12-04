@@ -128,9 +128,13 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       agent.last = id
       return true
     }
+    // Closing the window's last tab would close the window, and so let the
+    // agent go; that one is left on a blank page instead.
     agent.close = (id) => {
-      if (!mine(id)) return false
-      agent.window.closeTab(id, false)
+      const tab = mine(id)
+      if (!tab) return false
+      if (agent.window.tabCount() > 1) agent.window.closeTab(id, false)
+      else agent.window.loadAgentTab(tab, 'about:blank')
       return true
     }
     // Its first tab opens its window, without taking focus from where the

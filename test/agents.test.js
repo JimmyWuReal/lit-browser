@@ -50,6 +50,7 @@ function fakeWindows() {
         controls.activeId = tab.id
         return tab
       },
+      tabCount: () => tabs.length,
       isActive: (id) => id === controls.activeId,
       activate(id) { controls.activeId = id },
       closeTab(id) { tabs.splice(tabs.findIndex((tab) => tab.id === id), 1) },
@@ -263,6 +264,27 @@ test('closing its window lets the agent go, without forgetting it', async () => 
   assert.ok(!(await back.call('tabs')).isError)
   assert.deepEqual(asked, ['Claude Code'])
   agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('closing its last tab leaves it blank, and keeps the agent', async () => {
+  const { agents, socket, windows, folder } = setUp()
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  await client.call('open', { url: 'https://one.example/' })
+  await client.call('open', { url: 'https://two.example/' })
+  const [controls] = windows.opened
+  const [first, second] = controls.tabs
+  let listed = await client.call('tabs', { close: first.id })
+  assert.deepEqual(controls.tabs, [second])
+  assert.match(listed.content[0].text, new RegExp(`^- ${second.id}: Page — https://two.example/ \\(current\\)$`))
+  listed = await client.call('tabs', { close: second.id })
+  assert.deepEqual(controls.tabs, [second])
+  assert.equal(second.url, 'about:blank')
+  assert.ok(!listed.isError)
+  agents.enable(false)
+  await client.closed
   fs.rmSync(folder, { recursive: true })
 })
 

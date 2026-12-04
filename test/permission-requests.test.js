@@ -12,11 +12,12 @@ const fakePage = (url = `${SITE}/room`) => ({
 })
 // A window holding `tabs`, which records what it was asked; `takes` says
 // whether it puts up the prompt.
-function fakeWindow(tabs, { takes = true } = {}) {
+function fakeWindow(tabs, { takes = true, agentPages = [] } = {}) {
   const asked = []
   return {
     asked,
     hasTab: (page) => tabs.includes(page),
+    isAgentPage: (page) => agentPages.includes(page),
     startedByFrame: () => false,
     askPermission: (page, site, kinds, callback) => {
       if (!takes || !tabs.includes(page)) return false
@@ -108,6 +109,32 @@ test('checks read as allowed only once the site was allowed', () => {
   assert.equal(onPermissionCheck(allowed, page, 'notifications', SITE, { isMainFrame: true }), true)
   assert.equal(onPermissionCheck(allowed, page, 'notifications', SITE, { isMainFrame: false }), false)
   assert.equal(onPermissionCheck(storeOf(), page, 'fullscreen', SITE, { isMainFrame: true }), true)
+})
+
+test('an agent’s tab is refused what Lit guards, whatever the site was allowed', () => {
+  const page = fakePage()
+  const win = fakeWindow([page], { agentPages: [page] })
+  const { onPermissionRequest, onPermissionCheck } = createPermissionRequests({ windows: () => [win] })
+  const store = storeOf([[SITE, { clipboard: 'allow', location: 'allow', camera: 'allow', notifications: 'allow' }]])
+  for (const permission of ['clipboard-read', 'geolocation', 'notifications', 'display-capture']) {
+    const got = answer()
+    onPermissionRequest(store, page, permission, got.callback, { isMainFrame: true, requestingUrl: `${SITE}/room`, mediaTypes: [] })
+    assert.deepEqual(got.answers, [false], permission)
+  }
+  const media = answer()
+  onPermissionRequest(store, page, 'media', media.callback, { isMainFrame: true, requestingUrl: `${SITE}/room`, mediaTypes: ['video'] })
+  assert.deepEqual(media.answers, [false])
+  assert.equal(win.asked.length, 0)
+  assert.equal(onPermissionCheck(store, page, 'clipboard-read', SITE, { isMainFrame: true }), false)
+  assert.equal(onPermissionCheck(store, page, 'notifications', SITE, { isMainFrame: true }), false)
+  // What Lit doesn't guard, it still has.
+  const full = answer()
+  onPermissionRequest(store, page, 'fullscreen', full.callback, { isMainFrame: true, requestingUrl: `${SITE}/room` })
+  assert.deepEqual(full.answers, [true])
+  assert.equal(onPermissionCheck(store, page, 'fullscreen', SITE, { isMainFrame: true }), true)
+  // The same page, not an agent's, has what the site was allowed.
+  const { onPermissionCheck: plainCheck } = createPermissionRequests({ windows: () => [fakeWindow([page])] })
+  assert.equal(plainCheck(store, page, 'clipboard-read', SITE, { isMainFrame: true }), true)
 })
 
 test('screen capture goes only to the page being granted it', () => {
