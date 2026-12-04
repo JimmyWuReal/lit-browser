@@ -2,7 +2,7 @@
 // asks), each through electron-chrome-extensions' router: those the library
 // leaves out or only pretends to answer, made from Lit's own tabs,
 // bookmarks, history, downloads and toolbar. `setUpHost` takes what it needs
-// of Lit as callbacks (`lit`, see setUpExtensions in src/main.js); the rest
+// of Lit as callbacks (`lit`, see setUpExtensions in src/profile-extensions.js); the rest
 // here is plain and tested in test/extension-host.test.js. The network APIs
 // are src/extension-requests.js's.
 const shortcuts = require('./shortcuts')
@@ -267,7 +267,7 @@ function checkSenders(router) {
 
 // Registers the handlers for a profile's extensions. `router` is the
 // library's, `api` its APIs (browserAction, contextMenus), and `lit` what
-// main lends (see setUpExtensions there).
+// main lends (see setUpExtensions in src/profile-extensions.js).
 function setUpHost({ router, api, ses, lit }) {
   checkSenders(router)
   // A page's event listeners go when another page loads in its place, which
@@ -551,7 +551,7 @@ function setUpHost({ router, api, ses, lit }) {
     return lit.visited().slice(0, 10).map(({ url, title }) => ({ url, title }))
   })
 
-  // Downloads, from the profile's (see trackDownload in src/main.js).
+  // Downloads, from the profile's (see trackDownload in src/download-list.js).
   const downloads = (name, callback) => handle(`downloads.${name}`, (event, ...args) => {
     needs(event.extension, 'downloads')
     return callback(event.extension, ...args)
