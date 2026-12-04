@@ -69,6 +69,13 @@ const SECTIONS = [
         type: 'toggle',
         default: true,
       },
+      {
+        key: 'searchSuggestions',
+        label: 'Suggest searches as you type',
+        description: 'In the address bar, show what your search engine suggests, after bookmarks and visited pages. What you type is sent to it, except addresses. Not in private windows.',
+        type: 'toggle',
+        default: true,
+      },
       ...group('Quick search', [
         {
           key: 'quickSearch',

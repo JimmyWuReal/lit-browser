@@ -1,8 +1,11 @@
 // Search engines the address bar can use. Settings offers these by name.
+// `suggest` is where the address bar asks for search suggestions (see
+// src/search-suggestions.js); the query goes on the end of each.
 const SEARCH_ENGINES = {
-  google: { name: 'Google', url: 'https://www.google.com/search?q=' },
-  duckduckgo: { name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=' },
-  bing: { name: 'Bing', url: 'https://www.bing.com/search?q=' },
+  google: { name: 'Google', url: 'https://www.google.com/search?q=', suggest: 'https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=' },
+  duckduckgo: { name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=', suggest: 'https://duckduckgo.com/ac/?type=list&q=' },
+  // Bing answers nothing without its form name (or a browser's user agent).
+  bing: { name: 'Bing', url: 'https://www.bing.com/search?q=', suggest: 'https://www.bing.com/osjson.aspx?form=OSDJAS&query=' },
 }
 
 // Turn whatever was typed into a URL: keep full URLs, add https:// to
@@ -11,6 +14,12 @@ const SEARCH_ENGINES = {
 function toUrl(input, engine = 'google') {
   const url = addressOf(input.trim())
   return url && URL.canParse(url) ? url : searchUrl(input, engine)
+}
+
+// Whether `text` opens as an address rather than a search.
+const isAddress = (text) => {
+  const url = addressOf(text.trim())
+  return Boolean(url && URL.canParse(url))
 }
 
 function addressOf(text) {
@@ -52,4 +61,4 @@ function addressParts(url, full = false) {
   }
 }
 
-module.exports = { toUrl, webAddress, searchUrl, engineOf, addressParts, SEARCH_ENGINES }
+module.exports = { toUrl, isAddress, webAddress, searchUrl, engineOf, addressParts, SEARCH_ENGINES }

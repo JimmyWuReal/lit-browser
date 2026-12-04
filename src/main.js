@@ -28,6 +28,7 @@ const quickSearch = require('./quicksearch')
 const { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit } = require('./tabs')
 const settingsStore = require('./settings')
 const historyStore = require('./history')
+const searchSuggestions = require('./search-suggestions')
 const bookmarkStore = require('./bookmarks')
 const tileStore = require('./tiles')
 const icons = require('./icons')
@@ -1937,6 +1938,10 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     tab.page.loadURL(destination(input, profile.settings)).catch(() => {})
   }
 
+  // Searches for `text` with the chosen engine, even one that looks like
+  // an address: a search suggestion such as python.org.
+  const search = (text) => navigate(searchUrl(text, profile.settings.searchEngine))
+
   // Pops up a right-click menu of items from src/menus.js, at `at` ({ x, y },
   // in the window) or the pointer; `run` gets each chosen item's command and
   // arg. Shortcuts are only shown, since the application menu already answers
@@ -2346,8 +2351,13 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // Counts each list shown; a click names the list it was on, so a click
   // on a list that has since changed opens nothing.
   let suggestionsGeneration = 0
+  // Aborts the search engine's suggestions on their way, if any.
+  let searchLookup = null
 
-  function showSuggestions(items, text, { x, y, width }) {
+  // `grown` is the open list with the engine's searches added after it:
+  // the rows already there stay as they were, so it counts as the same
+  // list, and a click or selection on one still holds.
+  function showSuggestions(items, text, { x, y, width }, grown = false) {
     if (!suggestionsView) {
       suggestionsView = new WebContentsView({ webPreferences: { preload: PRELOAD, session: ses } })
       suggestionsView.setBackgroundColor('#00000000')
@@ -2375,7 +2385,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (!suggestionsView.getVisible()) win.contentView.addChildView(suggestionsView)
     suggestionsView.setVisible(true)
     suggestionsOpen = true
-    suggestionsGeneration++
+    if (!grown) suggestionsGeneration++
     suggestionsView.webContents.send('suggestions-show', { items, text, generation: suggestionsGeneration })
   }
 
@@ -2384,6 +2394,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // while the list fades. Any other close (Escape, a tab switch, opening a
   // page) ends clicks on it at once.
   function hideSuggestions(blur = false) {
+    searchLookup?.abort()
+    searchLookup = null
     if (!blur) suggestionsGeneration++
     if (!suggestionsOpen) return
     suggestionsOpen = false
@@ -2405,7 +2417,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   // shortcut could be ({ kind: 'site', id, name, alias, icon, shortcut },
   // `shortcut` being `!yt`), else
   // bookmarks and pages from history ({ url, title, bookmarked }; only
-  // bookmarks in a private window). Answers with the items shown.
+  // bookmarks in a private window). Answers with the items shown; the
+  // search engine's suggestions follow later (see suggestSearches).
   function suggest(text, rect) {
     const fits = rect && ['x', 'y', 'width'].every((key) => Number.isFinite(rect[key]))
     const ok = fits && !popupOpen && typeof text === 'string' && text.length <= 2048
@@ -2413,9 +2426,37 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       ? quickSearch.complete(text, profile.settings.quickSearchPrefix).map((site) => ({ kind: 'site', ...site, shortcut: profile.settings.quickSearchPrefix + site.alias }))
       : []
     const items = sites.length ? sites : ok && profile.settings.addressSuggestions ? historyStore.suggestWithBookmarks(bookmarkStore.pages(profile.bookmarks), isPrivate ? [] : profile.visited, text) : []
+    // The last lookup was for text that is gone.
+    searchLookup?.abort()
+    searchLookup = null
     if (items.length) showSuggestions(items, text, rect)
     else hideSuggestions()
+    if (ok && !sites.length && !isPrivate && profile.settings.searchSuggestions && searchSuggestions.wanted(text)) suggestSearches(text, rect, items)
     return items
+  }
+
+  // Asks the search engine what it suggests for `text` and adds its
+  // searches ({ kind: 'search', text }) after `items`, the list shown for
+  // it, then tells the toolbar the whole list. Without cookies, so the
+  // engine can't tie what is typed to an account. Anything that changes or
+  // closes the list first aborts it.
+  async function suggestSearches(text, rect, items) {
+    const lookup = new AbortController()
+    searchLookup = lookup
+    let found = []
+    try {
+      const response = await ses.fetch(searchSuggestions.suggestionsUrl(text, profile.settings.searchEngine), {
+        credentials: 'omit',
+        signal: AbortSignal.any([lookup.signal, AbortSignal.timeout(3000)]),
+      })
+      if (response.ok) found = searchSuggestions.parse(await response.text(), text)
+    } catch {}
+    if (searchLookup !== lookup || win.isDestroyed()) return
+    searchLookup = null
+    if (!found.length) return
+    const all = [...items, ...found.map((search) => ({ kind: 'search', text: search }))]
+    showSuggestions(all, text, rect, items.length > 0)
+    win.webContents.send('suggestions-grown', { text, items: all })
   }
 
   function pickSuggestion(index, generation) {
@@ -2426,7 +2467,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     if (item.kind === 'site') {
       win.webContents.focus()
       win.webContents.send('quick-search-pick', { id: item.id, alias: item.alias })
-    } else navigate(item.url)
+    } else if (item.kind === 'search') search(item.text)
+    else navigate(item.url)
   }
 
   // Bookmarks. The popup shows one of two things at `at` ({ x, y } in the
@@ -2774,6 +2816,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     // Every tab but the active one, for the command palette.
     otherTabs: () => tabs.filter((tab) => tab.id !== activeId).map((tab) => ({ id: tab.id, title: tab.title, url: tab.pageUrl() })),
     navigate,
+    search,
     focusAddress,
     step: (delta) => activate(step(ids(), activeId, delta)),
     byNumber: (number) => activate(byNumber(ids(), number)),
@@ -3336,6 +3379,7 @@ const fromToolbar = (handler) => (event, ...args) => {
   if (controls) handler(controls, ...args)
 }
 ipcMain.on('navigate', fromToolbar((c, input) => typeof input === 'string' && c.navigate(input)))
+ipcMain.on('search', fromToolbar((c, text) => typeof text === 'string' && c.search(text)))
 // The + button, which always adds the tab at the end.
 ipcMain.on('new-tab', fromToolbar((c) => c.newTab(true)))
 ipcMain.on('close-tab', fromToolbar((c, id, focus) => c.closeTab(id, focus !== false)))
