@@ -229,9 +229,23 @@
     /* Downloads: shown once this session has any. While some are on their
        way, a ring around the arrow fills with their progress, or spins
        while a size is unknown. Stays mounted and eases in and out like
-       the zoom button. The ad blocking button does too. */
+       the zoom button. The ad blocking button does too. Hidden, each
+       folds to no width, its gap too, so it leaves no hole in the strip. */
+    .open-downloads,
+    .open-ads {
+      transition:
+        color 180ms ease-out,
+        background-color 200ms ease,
+        box-shadow 200ms ease,
+        opacity 160ms ease-out,
+        transform 140ms var(--settle),
+        width 200ms var(--settle),
+        margin-right 200ms var(--settle);
+    }
     .open-downloads.is-hidden,
     .open-ads.is-hidden {
+      width: 0;
+      margin-right: -4px;
       opacity: 0;
       visibility: hidden;
       transform: scale(.8);
@@ -240,6 +254,8 @@
         box-shadow 200ms ease,
         opacity 160ms ease-out,
         transform 200ms var(--settle),
+        width 200ms var(--settle),
+        margin-right 200ms var(--settle),
         visibility 0s linear 200ms;
     }
     .open-downloads > svg { grid-area: 1 / 1; }
