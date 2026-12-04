@@ -206,8 +206,11 @@ test('guard shows a tab on the new tab page at Chrome\'s, to those that may see 
   assert.equal((await call('tabs', 'tabs.get', 4)).url, 'chrome://newtab/')
   // No site reaches it, so an extension without tabs sees no address.
   assert.equal((await call('site', 'tabs.get', 4)).url, undefined)
+  router.listeners.set('tabs.onCreated', [{ extensionId: 'tabs' }])
+  router.sendEvent(undefined, 'tabs.onCreated', { id: 4, url: '', title: '' })
   router.sendEvent(undefined, 'tabs.onUpdated', 4, { status: 'complete' }, { id: 4, url: '', title: '' })
-  assert.deepEqual(sent.filter(({ target }) => target === 'tabs').map(({ args }) => args[2].url), ['chrome://newtab/'])
+  assert.deepEqual(sent.filter(({ target }) => target === 'tabs').map(({ name, args }) => [name, name === 'tabs.onCreated' ? args[0].url : args[2].url]),
+    [['tabs.onCreated', 'chrome://newtab/'], ['tabs.onUpdated', 'chrome://newtab/']])
 })
 
 test('guard answers which tabs are active by each window, not the library\'s one active tab', async () => {

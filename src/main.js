@@ -2717,15 +2717,17 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       const view = new WebContentsView(webContents
         ? { webContents, webPreferences: PAGE_PREFERENCES }
         : { webPreferences: { ...PAGE_PREFERENCES, session: ses, devTools: !isPrivate } })
+      return view
+    },
+    // Once the tab holds the view's page, so tabs.onCreated can tell
+    // whether it is on the new tab page.
+    addView(view) {
       // Extensions see each page as a tab (chrome.tabs), until it closes.
       if (!isPrivate) {
         profile.extensions.addTab(view.webContents, win)
         const tabId = view.webContents.id
         view.webContents.once('destroyed', () => profile.extensionRequests.tabClosed(tabId))
       }
-      return view
-    },
-    addView(view) {
       view.setVisible(false)
       win.contentView.addChildView(view)
       // Re-adding a view moves it to the top, so popups stay over new tabs.

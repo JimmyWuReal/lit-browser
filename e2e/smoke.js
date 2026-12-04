@@ -58,6 +58,8 @@ for (const [name, content] of Object.entries({
   browser.contextMenus.create({ id: 'lit-elsewhere', title: 'Lit Elsewhere Item', contexts: ['page'], documentUrlPatterns: ['https://elsewhere.example/*'] })
 })
 browser.commands.onCommand.addListener(() => {})
+// Its title says where a new tab was, once it may see (with tabs).
+browser.tabs.onCreated.addListener((tab) => { if (tab.url) browser.action.setTitle({ title: tab.url }) })
 browser.action.setBadgeText({ text: '7' })`,
   'content.js': "document.documentElement.dataset.litTest = 'on'",
   'popup.html': '<!doctype html><title>Lit Test Popup</title><p>Hello</p>',
@@ -967,10 +969,13 @@ test('an installed extension runs in pages, shows its button and menu item, open
     assert.ok(!fs.existsSync(update))
     dialog.showMessageBox = async () => ({ response: 0 })
     assert.equal((await install()).version, '1.1.0')
-    // Now with tabs, its popup sees a tab on the new tab page at Chrome's
-    // address: AdBlock's says it isn't working when there is none.
+    // Now with tabs, it and its popup see a tab on the new tab page at
+    // Chrome's address: AdBlock's popup says it isn't working when there is none.
+    const { router } = ElectronChromeExtensions.fromSession(session.defaultSession).ctx
+    await waitFor(() => router.listeners.get('tabs.onCreated')?.some((listener) => listener.extensionId === extensionId), 'the update\'s tabs.onCreated listener')
     clickMenu('New Tab', win)
     await waitForActive(win, (tab) => !tab.started, 'a new tab')
+    await waitFor(async () => (await button())?.title === 'chrome://newtab/', 'the new tab in tabs.onCreated')
     for (const each of webContents.getAllWebContents()) if (each.getURL().endsWith('/popup.html')) each.close()
     await waitFor(() => !webContents.getAllWebContents().some((each) => each.getURL().endsWith('/popup.html')), 'the popup to close')
     await waitFor(() => button(), 'the updated extension\'s button')
