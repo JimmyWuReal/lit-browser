@@ -17,10 +17,13 @@ test('asks only for words, not addresses', () => {
   assert.equal(wanted('example.com/path'), false)
   assert.equal(wanted('https://example.com'), false)
   assert.equal(wanted('localhost:5173'), false)
-  // Nor what only starts like one, though it would be searched for.
-  for (const text of ['example.com?token=abc', 'localhost:3000?token=abc', 'example.com#a', 'me@example.com', 'me@intranet.corp/x', '10.0.0.1?a', 'mailto:me', 'node.js', 'example.com:99999'])
+  // Nor a word that only looks like one, though it would be searched for.
+  for (const text of ['example.com?token=abc', 'localhost:3000?token=abc', 'example.com#a', 'me@example.com', 'me@intranet.corp/x',
+    '10.0.0.1?a', 'mailto:me', 'node.js', 'example.com:99999', '[::1]:8080/?token=abc', '例子.台灣/?token=abc', '例子.台灣',
+    'intranet/reset?token=abc', 'intranet\\reset', 'page#section'])
     assert.equal(wanted(text), false, text)
-  for (const text of ['hello.world tour', 'v1.2 release', 'e.g. kiwi', '10:30 pm', 'what is node.js']) assert.equal(wanted(text), true, text)
+  for (const text of ['hello.world tour', 'v1.2', 'e.g. kiwi', '10:30 pm', 'what is node.js', 'c#', 'c++', 'AT&T', 'kiwi'])
+    assert.equal(wanted(text), true, text)
 })
 
 test('reads the searches from an OpenSearch answer', () => {

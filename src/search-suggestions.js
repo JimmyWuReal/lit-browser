@@ -10,14 +10,19 @@ const LIMIT = 4
 
 const suggestionsUrl = (text, engine) => `${engineOf(engine).suggest}${encodeURIComponent(text.trim().toWellFormed())}`
 
-// What starts like an address, even one that would not open as one
-// (example.com?token=1, localhost:3000#a, me@example.com, a scheme): a
-// host and then a port, path, query or fragment, or nothing more.
-const ADDRESS_LIKE = /^(?:[a-z][\w+.-]*:\S|(?:[^\s/?#@]+@)?(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|[^\s/?#@:]+\.[a-z]{2,})(?:[:/?#]|$))/i
-
 // Only words: an address being typed, which can hold a token or a private
-// host, is not sent to the engine.
-const wanted = (text) => typeof text === 'string' && text.trim() !== '' && !isAddress(text) && !ADDRESS_LIKE.test(text.trim())
+// host, is not sent to the engine. Rather than tell every kind of address
+// apart (example.com?token=1, intranet/reset, [::1]:8080, 例子.台灣, me@host),
+// a single word is held back when it has an address's punctuation, or ends
+// in a dot and letters like a domain. A fragment's # counts, but not a
+// trailing one, so c# is still asked about.
+function wanted(text) {
+  if (typeof text !== 'string') return false
+  const trimmed = text.trim()
+  if (!trimmed || isAddress(trimmed)) return false
+  if (/\s/.test(trimmed)) return true
+  return !/[/\\?@:[\]]|#./.test(trimmed) && !/\.\p{L}{2,}$/u.test(trimmed)
+}
 
 // The searches in an engine's answer `body`, each once (ignoring case),
 // without what was typed itself, which the field already searches for.
