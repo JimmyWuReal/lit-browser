@@ -508,6 +508,13 @@
     .address input::placeholder { color: var(--dim); }
     .address input:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
     .address input:focus { background: var(--card); box-shadow: inset 0 0 0 1px var(--accent); }
+    /* Dark, the field is filled instead of outlined: its ring sat too close
+       to the strip's own lines on black. Focused, it keeps the accent ring. */
+    @media (prefers-color-scheme: dark) {
+      .address input { background: var(--hover-strong); box-shadow: none; }
+      .address input:hover { background: var(--press); box-shadow: none; }
+      .address input:focus { background: var(--card); box-shadow: inset 0 0 0 1px var(--accent); }
+    }
     .address svg {
       position: absolute;
       top: 50%;
