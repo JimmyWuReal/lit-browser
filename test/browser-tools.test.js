@@ -246,6 +246,26 @@ test('an action that opens a tab answers the new tab’s snapshot', async () => 
   assert.match(reply, /- Page URL: https:\/\/popup\.example\//)
 })
 
+test('refs go as the page goes to another document, before or during an action', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  page.emit('did-navigate')
+  assert.match((await tools.call('click', { ref: 'e2' })).content[0].text, /no e2/)
+  // Gone while the click is aimed: the button never goes down.
+  await tools.call('snapshot')
+  page.debugger.sendCommand = new Proxy(page.debugger.sendCommand, {
+    apply(target, self, args) {
+      if (args[0] === 'DOM.getNodeForLocation') page.emit('did-navigate')
+      return Reflect.apply(target, self, args)
+    },
+  })
+  const result = await tools.call('click', { ref: 'e2' })
+  assert.match(result.content[0].text, /page changed before Lit could act/)
+  assert.deepEqual(page.sent('Input.dispatchMouseEvent').map(({ type }) => type), ['mouseMoved'])
+})
+
 test('an action that closes its tab answers the snapshot of the one now current', async () => {
   const agent = fakeAgent()
   const tools = createBrowserTools(agent)

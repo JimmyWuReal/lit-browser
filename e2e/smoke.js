@@ -192,7 +192,7 @@ const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <h1>Agent page</h1>
 <p id="count">Count: 0</p>
 <button onclick="count.textContent = 'Count: ' + (++window.clicks)">Add one</button>
-<label>Color <select name="color" onchange="document.title = 'Picked ' + this.value"><option>Red</option><option>Blue</option></select></label>
+<label>Color <select name="color" onchange="document.title = 'Picked ' + this.value"><option>Red</option><option>Blue</option><optgroup label="Sold out" disabled><option>Green</option></optgroup></select></label>
 <form action="/page/Greeted"><label>Name <input name="name" value="old"></label><input type="password" aria-label="Secret" value="hunter2secret"><label>Size <select name="size"><option>S</option><option>L</option></select></label><button name="via" value="send">Send</button></form>
 <div style="position: relative"><button>Covered</button><div class="cover" style="position: absolute; inset: 0; background: white"><input type="password" value="coversecret" style="width: 0; padding: 0; border: 0"></div></div>
 <button onclick="document.documentElement.requestFullscreen()">Full screen</button>
@@ -1417,6 +1417,9 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.match(covered.content[0].text, /Something else is over that element and would take the click: <div class="cover">$/)
     assert.doesNotMatch(covered.content[0].text, /coversecret/)
     // Type picks an option, and replaces a field's text, then sends its form.
+    const soldOut = await client.call('type', { ref: refOf(clicked, 'combobox "Color"'), text: 'green' })
+    assert.equal(soldOut.isError, true)
+    assert.match(soldOut.content[0].text, /option "Green" is disabled/)
     const picked = textOf(await client.call('type', { ref: refOf(clicked, 'combobox "Color"'), text: 'blue' }))
     assert.match(picked, /- Page Title: Picked Blue/)
     // An editor of the page's own, empty, is a field to type into.

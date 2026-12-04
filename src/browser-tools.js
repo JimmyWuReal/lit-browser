@@ -177,8 +177,10 @@ const PREPARE_FIELD = `function (text, submit) {
     const option = [...this.options].find((each) => each.label.trim().toLowerCase() === wanted || each.value.toLowerCase() === wanted)
     if (!option) return { error: 'It has no option ' + JSON.stringify(text) + '. Its options: ' + [...this.options].map((each) => JSON.stringify(each.label.trim())).join(', ') + '.' }
     if (this.disabled) return { error: 'It is disabled.' }
+    if (option.disabled || option.closest('optgroup')?.disabled) return { error: 'Its option ' + JSON.stringify(option.label.trim()) + ' is disabled.' }
     this.focus()
-    this.value = option.value
+    // By its place, as two options may share a value.
+    this.selectedIndex = option.index
     this.dispatchEvent(new Event('input', { bubbles: true }))
     this.dispatchEvent(new Event('change', { bubbles: true }))
     // Enter on a select submits nothing (on a Mac it opens its menu), so
@@ -237,7 +239,11 @@ function createBrowserTools(agent) {
         throw new ToolError(`Lit can’t control this tab: ${error.message}`)
       }
       attached.add(page)
-      page.debugger.once('detach', () => { attached.delete(page); refsOf.delete(page) })
+      // Refs name the document they were read from; another, as the page
+      // goes somewhere else (whoever sent it), has none.
+      const forget = () => refsOf.delete(page)
+      page.on('did-navigate', forget)
+      page.debugger.once('detach', () => { attached.delete(page); forget(); page.removeListener('did-navigate', forget) })
       await page.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
     }
     let timer
@@ -288,6 +294,11 @@ function createBrowserTools(agent) {
     const id = refsOf.get(page)?.get(name)
     if (id === undefined) throw new ToolError(`There is no ${name} in this tab’s latest snapshot. Take a snapshot and use a ref from it.`)
     return id
+  }
+  // Just before input meant for an element by ref: the page must still be
+  // the document the ref was read from.
+  function stillThere(page) {
+    if (!refsOf.has(page)) throw new ToolError('The page changed before Lit could act on it. Take a new snapshot.')
   }
 
   // The tab's page as text, its refs kept for the actions that follow.
@@ -384,6 +395,7 @@ function createBrowserTools(agent) {
       const { result } = await cdp(page, 'Runtime.callFunctionOn', { objectId: target.object.objectId, functionDeclaration: COVERED_BY, arguments: [{ objectId: over.object.objectId }], returnByValue: true })
       if (result?.value) throw new ToolError(`Something else is over that element and would take the click: ${result.value}`)
     }
+    stillThere(page)
     await mouse('mousePressed')
     await mouse('mouseReleased')
   }
@@ -396,6 +408,7 @@ function createBrowserTools(agent) {
     if (exceptionDetails || !answer) throw new ToolError('That element can’t be typed into.')
     if (answer.error) throw new ToolError(answer.error)
     if (!answer.ready) return
+    stillThere(page)
     if (text) await cdp(page, 'Input.insertText', { text })
     else await press(page, 'Backspace')
     if (submit) await press(page, 'Enter')
@@ -455,7 +468,10 @@ function createBrowserTools(agent) {
       const tab = current()
       const node = name === undefined ? null : nodeOf(tab.page, name)
       return reply(await act(tab, async () => {
-        if (node !== null) await focus(tab.page, node)
+        if (node !== null) {
+          await focus(tab.page, node)
+          stillThere(tab.page)
+        }
         await press(tab.page, key)
       }))
     },
