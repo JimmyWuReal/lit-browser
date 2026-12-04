@@ -115,11 +115,11 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     const agent = { id: ++count, name: nameOf(null), client: {}, profile: null, window: null, last: null, ended: false, refused: null, key: '', socket }
     const windowOpen = () => Boolean(agent.window) && isOpen(agent.window)
     agent.tabs = () => (windowOpen() ? agent.window.agentTabs(agent) : [])
-    // The tab on show in its window, if it is the agent's; else the one it
-    // used last, or its newest.
+    // The tab it picked or opened last, whichever tab the person looks at;
+    // once that is closed, the one on show, else its newest.
     agent.current = () => {
       const tabs = agent.tabs()
-      return tabs.find((tab) => agent.window.isActive(tab.id)) ?? tabs.find((tab) => tab.id === agent.last) ?? tabs.at(-1) ?? null
+      return tabs.find((tab) => tab.id === agent.last) ?? tabs.find((tab) => agent.window.isActive(tab.id)) ?? tabs.at(-1) ?? null
     }
     const mine = (id) => agent.tabs().find((tab) => tab.id === id)
     agent.select = (id) => {

@@ -232,7 +232,12 @@ test('an action that opens a tab answers the new tab’s snapshot', async () => 
   const { page } = agent.list[0]
   page.debugger.sendCommand = new Proxy(page.debugger.sendCommand, {
     apply(target, self, args) {
-      if (args[0] === 'Input.dispatchMouseEvent' && args[1].type === 'mouseReleased') agent.open('https://popup.example/')
+      // The page opens it, which leaves the agent's current tab as it was.
+      if (args[0] === 'Input.dispatchMouseEvent' && args[1].type === 'mouseReleased') {
+        const now = agent.now
+        agent.open('https://popup.example/')
+        agent.now = now
+      }
       return Reflect.apply(target, self, args)
     },
   })

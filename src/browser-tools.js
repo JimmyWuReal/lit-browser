@@ -189,7 +189,9 @@ const PREPARE_FIELD = `function (text, submit) {
   if (!field && !this.isContentEditable) return { error: 'It isn’t a text field. Click it instead.' }
   if (this.disabled || this.readOnly) return { error: 'It is disabled or read-only.' }
   this.focus()
-  if (document.activeElement !== this && !this.contains(document.activeElement)) return { error: 'It wouldn’t take focus.' }
+  // In a shadow root, the document's active element is the root's host.
+  const active = this.getRootNode().activeElement
+  if (active !== this && !this.contains(active)) return { error: 'It wouldn’t take focus.' }
   if (field) this.select()
   else document.execCommand('selectAll')
   return { ready: true }
@@ -303,10 +305,11 @@ function createBrowserTools(agent) {
   }
 
   // Does `act` on the tab, gives the page a moment to react, waits for a
-  // load it started, then answers the snapshot of the current tab: another,
-  // if the action opened one.
+  // load it started, then answers the snapshot of the current tab: a tab
+  // the action opened, made current, else the same one.
   async function act(tab, action) {
     const { page } = tab
+    const before = new Set(agent.tabs().map((each) => each.id))
     // A load the action started, until it is done.
     let loading = false
     const started = (details) => { if (details?.isMainFrame && !details.isSameDocument) loading = true }
@@ -321,6 +324,8 @@ function createBrowserTools(agent) {
       page.removeListener('did-start-navigation', started)
       page.removeListener('did-stop-loading', stopped)
     }
+    const opened = agent.tabs().find((each) => !before.has(each.id))
+    if (opened) agent.select(opened.id)
     const now = agent.current()
     if (!now || now.page.isDestroyed()) return 'The tab closed. Use tabs to pick another, or open one.'
     if (now === tab) return read(tab)

@@ -154,6 +154,10 @@ test('an agent is asked about on its first tool, then works in a window of its o
   await client.call('open', { url: 'https://example.com/' })
   assert.equal(windows.opened.length, 1)
   assert.equal(controls.agentTabs(controls.tabs[0].agent).length, 2)
+  // The person looking at another of its tabs doesn't change which one it
+  // acts on.
+  controls.activate(controls.tabs[0].id)
+  assert.match((await client.call('snapshot')).content[0].text, new RegExp(`- Tab: ${controls.tabs[1].id}\\n`))
   // The answer is kept for the harness.
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder, 'agents.json'), 'utf8')), { 'claude-code': 'work' })
   const again = await connect(socket)
