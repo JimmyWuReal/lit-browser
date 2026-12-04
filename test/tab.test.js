@@ -636,6 +636,19 @@ test('an address offer saved meanwhile elsewhere is not saved twice', () => {
   assert.equal(host.profile.autofill.addresses.length, 1)
 })
 
+test('saving an address saves the one offered, never another sent with it', () => {
+  const host = fakeHost()
+  const tab = openTab(host, { url: 'https://shop.test/' })
+  host.pages[0].visit('https://shop.test/', 'Shop')
+  tab.autofillSubmitted('https://shop.test', { addresses: [{ 'street-address': '1 Main St', 'postal-code': '1' }, { 'street-address': '2 Elm Rd', 'postal-code': '2' }], card: null })
+  const { prompt } = tab.forToolbar()
+  assert.equal(prompt.says, '— save address 1 Main St?')
+  // Saved elsewhere meanwhile.
+  host.profile.autofill = { addresses: [{ id: 'x', name: '', organization: '', street: '1 Main St', city: '', region: '', postal: '1', country: '', phone: '', email: '' }], cards: [] }
+  tab.answerPrompt(prompt.id, undefined, 'allow')
+  assert.deepEqual(host.profile.autofill.addresses.map((each) => each.street), ['1 Main St'])
+})
+
 test('nothing is offered when saving is off, and turning it off drops an offer', () => {
   const host = fakeHost()
   const tab = openTab(host, { url: 'https://shop.test/' })

@@ -183,6 +183,18 @@ function optionFor(options, kind, value) {
   })
 }
 
+// Whether a form sending to `url` would send it where someone on the network
+// can read it: plain http, but to this Mac. A card never goes in such a form,
+// even on a secure page (src/autofill.js has the same rule for pages).
+function insecureUrl(url) {
+  try {
+    const { protocol, hostname } = new URL(url)
+    return protocol === 'http:' && !(hostname === 'localhost' || hostname.endsWith('.localhost') || /^127(\.\d+){3}$/.test(hostname) || hostname === '[::1]')
+  } catch {
+    return false
+  }
+}
+
 // What a sent form's select holds: its option's text for a country or region
 // (its value may be a code), its value otherwise.
 const selectedOf = (kind, { value, text }) => (kind === 'country' || kind === 'address-level1' ? text || value : value || text)
@@ -231,7 +243,14 @@ function start({ ipcRenderer }) {
     const fields = all.flatMap((field, i) => (sections[i] === sections[at] ? [{ field, kind: described[i].kind }] : []))
     const kinds = new Set(fields.map((each) => each.kind))
     const group = groupOf(described[at].kind)
+    if (group === 'card' && sendsInsecurely(target.form ?? target.closest('form'))) return null
     return fills(group, kinds, described[at].explicit) ? { group, fields, kinds } : null
+  }
+  // Whether a form, or any of its buttons, sends where a card isn't safe.
+  function sendsInsecurely(form) {
+    if (!form) return false
+    const actions = [form.action, ...[...form.elements].filter((each) => each.hasAttribute('formaction')).map((each) => each.formAction)]
+    return actions.some(insecureUrl)
   }
 
   // The list of saved addresses or cards shows when someone clicks such a
@@ -290,7 +309,8 @@ function start({ ipcRenderer }) {
     return true
   }
   // Fills the part `target` is in from `values`, but for what is already
-  // typed, and empties what it filled before that `values` has nothing for.
+  // typed in an address, and empties what it filled before that `values` has
+  // nothing for.
   // A box of a number split in several gets its share. Answers the kinds of
   // the selects it couldn't fill.
   function fill(target, group, values, only = null) {
@@ -300,7 +320,8 @@ function start({ ipcRenderer }) {
     const { fields, kinds } = part
     for (const [i, { field, kind }] of fields.entries()) {
       if (only && !only.has(kind)) continue
-      const empty = field instanceof HTMLSelectElement || !field.value || filled.has(field) || field === target
+      // A card is filled whole, so its number never goes with another's expiry.
+      const empty = group === 'card' || field instanceof HTMLSelectElement || !field.value || filled.has(field) || field === target
       const value = valueFor(kind, values, { tag: field.localName, maxLength: field.maxLength, placeholder: field.getAttribute('placeholder') || '' }, kinds)
       if (!value) {
         // What the last one picked filled and this one has nothing for goes.
@@ -382,4 +403,4 @@ function start({ ipcRenderer }) {
 
 if (typeof window !== 'undefined') {
   if (window === window.top && /^https?:$/.test(location.protocol)) start(require('electron'))
-} else module.exports = { kindOf, sectionsOf, fills, valueFor, optionFor, selectedOf, words }
+} else module.exports = { kindOf, sectionsOf, fills, valueFor, optionFor, selectedOf, insecureUrl, words }

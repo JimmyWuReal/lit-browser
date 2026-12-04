@@ -285,5 +285,5 @@ function save(file, store) {
 
 module.exports = {
   ADDRESS_FIELDS, cleanAddress, cleanCard, luhn, brandOf, secureSite, putAddress, putCard, remove,
-  addressFrom, cardFrom, readSent, offerFor, describeAddress, describeCard, addressValues, cardValues, list, load, save,
+  addressFrom, cardFrom, readSent, sameAddress, offerFor, describeAddress, describeCard, addressValues, cardValues, list, load, save,
 }

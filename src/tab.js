@@ -1192,19 +1192,23 @@ class Tab {
     if (choice === 'allow') this.saveFillOffer(fillOffer)
     if (fillOffer.kind === 'card') this.autofillSubmitted(fillOffer.site, { ...fillOffer.sent, card: null })
   }
-  saveFillOffer({ site, sent, kind }) {
+  saveFillOffer({ site, sent, kind, address }) {
     const { host } = this
-    // Saved or changed meanwhile (in another tab or Settings): saved as
-    // things are now, if there is still reason to.
-    const offer = autofill.offerFor(host.profile.autofill, sent, host.decrypt, { ...this.autofillAsks(site), [kind === 'card' ? 'address' : 'card']: false })
-    if (!offer) return
+    const store = host.profile.autofill
     let next
-    if (offer.kind === 'address') next = autofill.putAddress(host.profile.autofill, offer.address).store
-    else {
+    // Saved meanwhile (in another tab or Settings): not saved twice.
+    if (kind === 'address') {
+      if (store.addresses.some((each) => autofill.sameAddress(each, address))) return
+      next = autofill.putAddress(store, address).store
+    } else {
+      // Saved or changed meanwhile: saved as things are now, if there is
+      // still reason to.
+      const offer = autofill.offerFor(store, { card: sent.card }, host.decrypt, this.autofillAsks(site))
+      if (!offer) return
       const secret = host.encrypt(offer.card.number)
-      next = secret === null ? null : autofill.putCard(host.profile.autofill, { ...offer.card, secret }, offer.id ?? null).store
+      next = secret === null ? null : autofill.putCard(store, { ...offer.card, secret }, offer.id ?? null).store
     }
-    if (!next || !host.setAutofill(next)) host.warn(offer.kind === 'card' ? 'Couldn’t save the card' : 'Couldn’t save the address', 'Nothing was changed.')
+    if (!next || !host.setAutofill(next)) host.warn(kind === 'card' ? 'Couldn’t save the card' : 'Couldn’t save the address', 'Nothing was changed.')
   }
 
   // Saving addresses or cards was turned off (`saves` says which may still

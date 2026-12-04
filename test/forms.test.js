@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { kindOf, sectionsOf, fills, valueFor, optionFor, selectedOf, words } = require('../src/forms')
+const { kindOf, sectionsOf, fills, valueFor, optionFor, selectedOf, insecureUrl, words } = require('../src/forms')
 
 const kind = (text, rest = {}) => kindOf({ text, ...rest })?.kind ?? null
 
@@ -111,4 +111,9 @@ test('a sent country or region is its option\'s text, anything else its value', 
   assert.equal(selectedOf('country', { value: 'TW', text: 'Taiwan' }), 'Taiwan')
   assert.equal(selectedOf('address-level1', { value: 'CA', text: 'California' }), 'California')
   assert.equal(selectedOf('cc-exp-month', { value: '04', text: 'April' }), '04')
+})
+
+test('a form sending over plain http is insecure, but to this Mac', () => {
+  assert.equal(insecureUrl('http://shop.com/pay'), true)
+  for (const url of ['https://shop.com/pay', 'http://localhost:3000/pay', 'http://127.0.0.1/pay', 'javascript:void(0)', '']) assert.equal(insecureUrl(url), false, url)
 })
