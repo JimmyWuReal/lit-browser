@@ -100,7 +100,7 @@ function createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen
     const fits = rect && ['x', 'y', 'width'].every((key) => Number.isFinite(rect[key]))
     const ok = fits && !popupOpen() && typeof text === 'string' && text.length <= 2048
     const sites = ok && profile.settings.quickSearch
-      ? quickSearch.complete(text, profile.settings.quickSearchPrefix).map((site) => ({ kind: 'site', ...site, shortcut: profile.settings.quickSearchPrefix + site.alias }))
+      ? quickSearch.complete(text, profile.settings.quickSearchPrefix, profile.quickSearch).map((site) => ({ kind: 'site', ...site, shortcut: profile.settings.quickSearchPrefix + site.alias }))
       : []
     const items = sites.length ? sites : ok && profile.settings.addressSuggestions ? historyStore.suggestWithBookmarks(bookmarkStore.pages(profile.bookmarks), isPrivate ? [] : profile.visited, text) : []
     // The last lookup was for text that is gone.

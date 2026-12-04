@@ -13,7 +13,7 @@
 // - createWindow, switchProfile, addProfile, updateProfile, deleteProfile,
 //   changeSetting, chooseBackground, setBackground, choosePermission,
 //   forgetClosed: as in main.
-// - setPasswords, setAutofill, setVisited: save into a profile
+// - setPasswords, setAutofill, setQuickSearch, setVisited: save into a profile
 //   (src/profile-data.js).
 // - cookiesState, removeCookies (src/site-cookies.js); removeExtension,
 //   setExtensionShortcut, openForProfile (src/profile-extensions.js);
@@ -27,6 +27,7 @@ const downloadsStore = require('./downloads')
 const permissions = require('./permissions')
 const passwords = require('./passwords')
 const autofill = require('./autofill')
+const quickSearch = require('./quicksearch')
 const findState = require('./find')
 const extensionStore = require('./extensions')
 const { openScreenPermission } = require('./permission-requests')
@@ -39,7 +40,7 @@ function registerMessages({
   profiles, picker,
   pickerState, popupState, settingsState, historyState, paletteSearch, runCommand,
   createWindow, switchProfile, addProfile, updateProfile, deleteProfile, changeSetting, chooseBackground, setBackground, choosePermission, forgetClosed,
-  setPasswords, setAutofill, setVisited,
+  setPasswords, setAutofill, setQuickSearch, setVisited,
   cookiesState, removeCookies,
   removeExtension, setExtensionShortcut, openForProfile,
   downloadsOf, downloadsState, removeDownloads,
@@ -226,6 +227,20 @@ function registerMessages({
     return settingsState(c.profile, setAutofill(c.profile, store) ? undefined : 'Couldn’t save cards, so nothing was changed.')
   }))
   ipcMain.handle('autofill-remove', fromSettings((c, id) => settingsState(c.profile, setAutofill(c.profile, autofill.remove(c.profile.autofill, id)) ? undefined : 'Couldn’t save autofill, so nothing was removed.')))
+  // Quick search sites: changing one or adding one (`id` null adds),
+  // turning one off or on, and removing one (a built-in one goes back to how
+  // it comes). Each answers with the state, with `error` if nothing changed.
+  const saveQuickSearch = (c, next, error) => {
+    if (error) return settingsState(c.profile, error)
+    if (next === c.profile.quickSearch) return settingsState(c.profile)
+    return settingsState(c.profile, setQuickSearch(c.profile, next) ? undefined : 'Couldn’t save quick search sites, so nothing was changed.')
+  }
+  ipcMain.handle('quick-search-save', fromSettings((c, id, values) => {
+    const { store, error } = quickSearch.put(c.profile.quickSearch, typeof id === 'string' ? id : null, values)
+    return saveQuickSearch(c, store, error)
+  }))
+  ipcMain.handle('quick-search-switch', fromSettings((c, id, on) => saveQuickSearch(c, quickSearch.setOn(c.profile.quickSearch, id, on === true))))
+  ipcMain.handle('quick-search-remove', fromSettings((c, id) => saveQuickSearch(c, quickSearch.remove(c.profile.quickSearch, id))))
   ipcMain.handle('passwords-copy', fromSettings(async (c, id) => {
     const { password, error } = await readPassword(c.profile, id)
     if (password !== undefined) clipboard.writeText(password)

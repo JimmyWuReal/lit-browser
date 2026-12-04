@@ -93,6 +93,8 @@ let currentProfile
 // - autofill: saved addresses and cards (src/autofill.js), the same way.
 // - bookmarks (src/bookmarks.js), which its private windows share.
 // - tiles: the new tab's shortcuts (src/tiles.js).
+// - quickSearch: its quick search sites, as changed and added (see
+//   src/quicksearch.js).
 // - closed: recently closed tabs and windows, newest last, for Reopen Closed
 //   Tab (see rememberClosed).
 // - folder: where its files are, its new tab background among them; and
@@ -104,7 +106,7 @@ let currentProfile
 function openProfile({ id, name, color }) {
   const folder = profileStore.folder(app.getPath('userData'), id)
   const partition = profileStore.partition(id)
-  const files = Object.fromEntries(['settings', 'zoom', 'permissions', 'passwords', 'autofill', 'history', 'bookmarks', 'tiles', 'extension-shortcuts'].map((file) => [file, path.join(folder, `${file}.json`)]))
+  const files = Object.fromEntries(['settings', 'zoom', 'permissions', 'passwords', 'autofill', 'history', 'bookmarks', 'tiles', 'quick-search', 'extension-shortcuts'].map((file) => [file, path.join(folder, `${file}.json`)]))
   // A profile other than the first takes the first's for settings that
   // were once shared (see load in src/settings.js).
   const own = settingsStore.load(files.settings, profiles[0]?.settings)
@@ -121,6 +123,7 @@ function openProfile({ id, name, color }) {
     autofill: autofill.load(files.autofill),
     bookmarks: bookmarkStore.load(files.bookmarks),
     tiles: tileStore.load(files.tiles),
+    quickSearch: quickSearch.load(files['quick-search']),
     closed: [],
     background: null,
     deleted: false,
@@ -385,7 +388,7 @@ const { setUpSession, privateSession, forgetSession, applyDoNotTrack, sessionsOf
 })
 
 // What each profile saves of what is done in it (src/profile-data.js).
-const { saveVisited, setVisited, recordVisit, takeBack, setBookmarks, setTiles, setPasswords, setAutofill, changeBookmarks, changeTiles, addIcon, addTileIcon, findTileIcon } = createProfileData({ windowsOf })
+const { saveVisited, setVisited, recordVisit, takeBack, setBookmarks, setTiles, setPasswords, setAutofill, setQuickSearch, changeBookmarks, changeTiles, addIcon, addTileIcon, findTileIcon } = createProfileData({ windowsOf })
 
 // Chrome extensions: each profile's own, in its session, and never in its
 // private windows (as in Chrome, where Incognito runs none until allowed).
@@ -491,7 +494,7 @@ function settingsState(profile, error) {
   }
   // Each image setting's preview (only the new tab background so far).
   const previews = { newTabBackground: backgroundOf(profile).preview }
-  return { sections: settingsStore.SECTIONS, values: settings, labels, previews, sitePermissions: permissions.list(sitePermissions), passwords: passwords.list(profile.passwords), autofill: autofill.list(profile.autofill), extensions: extensionsOf(profile), quickSearchSites: quickSearch.list(), profileId: profile.id, profiles: profileList.profiles, profileColors: profileStore.COLORS, defaultBrowser: defaultBrowser(), ...(error && { error }) }
+  return { sections: settingsStore.SECTIONS, values: settings, labels, previews, sitePermissions: permissions.list(sitePermissions), passwords: passwords.list(profile.passwords), autofill: autofill.list(profile.autofill), extensions: extensionsOf(profile), quickSearchSites: quickSearch.forSettings(profile.quickSearch), profileId: profile.id, profiles: profileList.profiles, profileColors: profileStore.COLORS, defaultBrowser: defaultBrowser(), ...(error && { error }) }
 }
 
 // Whether Lit is the default browser (src/default-browser.js).
@@ -710,7 +713,7 @@ registerMessages({
   picker: () => picker,
   pickerState, popupState, settingsState, historyState, paletteSearch, runCommand,
   createWindow, switchProfile, addProfile, updateProfile, deleteProfile, changeSetting, chooseBackground, setBackground, choosePermission, forgetClosed,
-  setPasswords, setAutofill, setVisited,
+  setPasswords, setAutofill, setQuickSearch, setVisited,
   cookiesState, removeCookies,
   removeExtension, setExtensionShortcut, openForProfile,
   downloadsOf, downloadsState, removeDownloads,
