@@ -244,7 +244,7 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
     })
     const changed = () => {
       for (const controls of windowsOf(profile)) controls.extensionsChanged()
-      // Their keyboard shortcuts are in the menu (see buildMenu in src/main.js).
+      // Their keyboard shortcuts are in the menu (see buildMenu in src/app-menu.js).
       menuChanged(profile)
     }
     ses.extensions.on('extension-loaded', changed)

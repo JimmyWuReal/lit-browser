@@ -360,7 +360,7 @@ function setUpHost({ router, api, ses, lit }) {
   })
 
   // Keyboard shortcuts: commands.getAll says each command's, in Chrome's
-  // words, and a shortcut pressed (see buildMenu in src/main.js) runs one.
+  // words, and a shortcut pressed (see buildMenu in src/app-menu.js) runs one.
   handle('commands.getAll', ({ extension }) => lit.commands(extension.id).map(({ name, description, accelerator }) => ({ name, description, shortcut: accelerator ? shortcuts.label(accelerator) : '' })))
 
   // Tabs: what the library leaves out.

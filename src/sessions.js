@@ -4,9 +4,10 @@
 // onPermissionCheck, onDisplayMedia, onAppRedirect; see
 // src/permission-requests.js), `trackDownload`, which follows a download into
 // the Downloads list (src/download-list.js), and `adblock`, the ad blocker
-// (src/adblock.js), once made.
+// (src/adblock.js), once made; `session` is Electron's, given otherwise only
+// by tests.
 const path = require('node:path')
-const { session } = require('electron')
+const electron = require('electron')
 const { requests } = require('./requests')
 
 // What runs in web pages.
@@ -14,7 +15,7 @@ const PAGE_PRELOAD = path.join(__dirname, 'page.js')
 const FORMS_PRELOAD = path.join(__dirname, 'forms.js')
 const PASSKEYS_PRELOAD = path.join(__dirname, 'passkeys.js')
 
-function createSessions({ onPermissionRequest, onPermissionCheck, onDisplayMedia, onAppRedirect, trackDownload, adblock }) {
+function createSessions({ onPermissionRequest, onPermissionCheck, onDisplayMedia, onAppRedirect, trackDownload, adblock, session = electron.session }) {
   // What every session browsing pages needs: Lit's permission prompts, Do
   // Not Track, downloads followed into the Downloads list, and what runs in
   // its pages.

@@ -2,7 +2,7 @@
 // another app, the screen): each session's permission handlers, answered
 // from the saved choices (src/permissions.js) or by a prompt on the tab that
 // asked. `createPermissionRequests` takes `windows`, which lists the open
-// windows' controls (see createWindow in src/main.js), where tabs ask.
+// windows' controls (see createWindow in src/window.js), where tabs ask.
 const { desktopCapturer, shell, systemPreferences } = require('electron')
 const permissions = require('./permissions')
 

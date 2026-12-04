@@ -48,6 +48,7 @@ const { createFillList } = require('./fill-list')
 const { createSuggestionList } = require('./suggestion-list')
 const { createSharePicker } = require('./share-picker')
 const { createBookmarkPopup } = require('./bookmark-popup')
+const { print } = require('./app-menu')
 
 // The preload of Lit's own pages: the toolbar, its popups and the picker.
 const PRELOAD = path.join(__dirname, 'preload.js')
@@ -92,14 +93,6 @@ const SIDE_PANEL_WIDTH = 360
 // an address or a search with the chosen engine.
 const destination = (input, settings) =>
   (settings.quickSearch && quickSearch.resolve(input, settings.quickSearchPrefix)) || toUrl(input, settings.searchEngine)
-
-// Opens the system print dialog for a page. Cancelling it is not a failure
-// worth reporting; anything else is logged.
-function print(page) {
-  page.print({}, (printed, reason) => {
-    if (!printed && reason && !/cancel/i.test(reason)) console.error(`Print failed: ${reason}`)
-  })
-}
 
 function createWindows({
   windowsByToolbar, windowsByPopup, openWindows,
@@ -1495,4 +1488,4 @@ function createWindows({
   return { createWindow }
 }
 
-module.exports = { createWindows, PRELOAD, print }
+module.exports = { createWindows, PRELOAD }

@@ -153,7 +153,7 @@ contextBridge.exposeInMainWorld('lit', {
   // Lists what is in a folder, or (an array of ids) the bookmarks that do
   // not fit the bar, at `at`.
   listBookmarks: (folderOrIds, at) => ipcRenderer.send('bookmark-list', folderOrIds, at),
-  // The new tab's shortcuts: { visible, room, items } (see sendTiles in main).
+  // The new tab's shortcuts: { visible, room, items } (see sendTiles in src/window.js).
   onTiles: (callback) => on('tiles', callback),
   // Opens one here, or (`newTab`) in a new tab.
   openTile: (id, newTab = false) => ipcRenderer.send('tile-open', id, newTab),
@@ -164,7 +164,7 @@ contextBridge.exposeInMainWorld('lit', {
   // Moves one before `beforeId`, or (null) last.
   moveTile: (id, beforeId) => ipcRenderer.send('tile-move', id, beforeId),
   // For the Bookmarks popup only: a list of bookmarks, or the form that
-  // edits one (see bookmarksState in main).
+  // edits one (see bookmarksState in src/bookmark-popup.js).
   bookmarks: {
     get: () => ipcRenderer.invoke('bookmarks-get'),
     // { title, url?, folderId? }; answers { error } when it can't be saved.
@@ -224,7 +224,7 @@ contextBridge.exposeInMainWorld('lit', {
     // Asks macOS to make Lit the default browser; answers with the state.
     makeDefaultBrowser: () => ipcRenderer.invoke('default-browser-make'),
     // Import from other browsers: their profiles, with how much each holds
-    // (see importSources in main), and importing { source, bookmarks,
+    // (see importSources in src/browser-import.js), and importing { source, bookmarks,
     // history, passwords } from one, which answers with the state and
     // `imported`, the counts added. Reading Safari takes Full Disk Access,
     // which openDiskAccess shows in System Settings.
@@ -311,7 +311,7 @@ contextBridge.exposeInMainWorld('lit', {
     show: (on) => ipcRenderer.invoke('picker-show', on),
   },
   // For the screen sharing picker only. State is { id, site, audio, allowed,
-  // tabs, windows, screens } (see shareState in main), or null once it is over.
+  // tabs, windows, screens } (see shareState in src/share-picker.js), or null once it is over.
   // Each call names the request it answers, `shareId`.
   share: {
     get: () => ipcRenderer.invoke('share-get'),

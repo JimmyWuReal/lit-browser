@@ -11,7 +11,14 @@
 const { Menu, dialog } = require('electron')
 const { tabsPlace } = require('./tabs')
 const extensionStore = require('./extensions')
-const { print } = require('./window')
+
+// Opens the system print dialog for a page. Cancelling it is not a failure
+// worth reporting; anything else is logged.
+function print(page) {
+  page.print({}, (printed, reason) => {
+    if (!printed && reason && !/cancel/i.test(reason)) console.error(`Print failed: ${reason}`)
+  })
+}
 
 function createAppMenu({ appName, controlsOf, openWindows, profiles, currentProfile, picker, createWindow, newWindow, switchProfile, addProfile, reopenClosed, toggleTabSidebar, toggleBookmarkBar, extensionCommands, runExtensionCommand }) {
   const inFocused = (action) => (_item, win) => {
@@ -222,4 +229,4 @@ function createAppMenu({ appName, controlsOf, openWindows, profiles, currentProf
   return { buildMenu, menuTemplate, profileItems }
 }
 
-module.exports = { createAppMenu }
+module.exports = { createAppMenu, print }

@@ -7,7 +7,8 @@
 // `isPrivate`, `tabs` and `popups` (its popup views by name); `active`, its
 // active tab, and `popupOpen`, the popup open; `openPopup`, `closePopup`,
 // `navigate`, `addTab`, `popup` (a right-click menu) and `createWindow`, as in
-// src/window.js; `underStar`, where a form goes when the pointer didn't say; `changeSetting` and `toggleBookmarkBar`, as in main; and
+// src/window.js; `underStar`, where a form goes when the pointer didn't
+// say; `changeSetting` and `toggleBookmarkBar`, as in main; and
 // setBookmarks, setTiles, changeBookmarks, changeTiles, addIcon and
 // findTileIcon (src/profile-data.js).
 const { clipboard, dialog } = require('electron')
