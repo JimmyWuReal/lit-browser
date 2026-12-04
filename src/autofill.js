@@ -139,9 +139,13 @@ function addressFrom(values) {
   })
   return address?.street && (address.city || address.postal) ? address : null
 }
-// An expiry typed in one field: 04/27, 04 / 2027, 0427.
+// An expiry typed in one field: 04/27, 04 / 2027, 0427, or a month field's
+// 2027-04.
 function expiryOf(value) {
-  const match = String(value ?? '').match(/^\s*(\d{1,2})\s*[/\-.]?\s*(\d{2}|\d{4})\s*$/)
+  const text = String(value ?? '')
+  const field = text.match(/^(\d{4})-(\d{2})$/)
+  if (field) return { month: monthOf(field[2]), year: yearOf(field[1]) }
+  const match = text.match(/^\s*(\d{1,2})\s*[/\-.]?\s*(\d{2}|\d{4})\s*$/)
   return match ? { month: monthOf(match[1]), year: yearOf(match[2]) } : { month: '', year: '' }
 }
 function cardFrom(values) {
@@ -167,9 +171,9 @@ function readSent(value) {
   return addresses.length || card?.['cc-number'] ? { addresses, card: card?.['cc-number'] ? card : null } : null
 }
 
-// Whether two addresses are the same place, however it was typed: the
-// same street, every line of it, and a postal code or city the same in both,
-// with neither differing.
+// Whether two addresses are the same, however they were typed: the same
+// street, every line of it, and a postal code or city the same in both, with
+// neither differing; and not for two people by name.
 const loose = (value) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 function sameAddress(a, b) {
   if (loose(a.street) !== loose(b.street)) return false
@@ -177,7 +181,7 @@ function sameAddress(a, b) {
   const agree = (key) => (loose(a[key]) && loose(b[key]) ? (loose(a[key]) === loose(b[key]) ? 1 : -1) : 0)
   const postal = agree('postal')
   const city = agree('city')
-  return postal >= 0 && city >= 0 && postal + city > 0
+  return postal >= 0 && city >= 0 && postal + city > 0 && agree('name') >= 0
 }
 
 // What to offer to save from a form just sent, { addresses, card } as

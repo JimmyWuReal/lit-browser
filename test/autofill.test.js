@@ -74,6 +74,7 @@ test('addressFrom and cardFrom read a form by autocomplete name', () => {
   assert.deepEqual(a.cardFrom({ 'cc-number': VISA, 'cc-exp': '04 / 27', 'cc-name': 'Ana' }), { name: 'Ana', number: VISA, month: '04', year: '2027' })
   assert.deepEqual(a.cardFrom({ 'cc-number': VISA, 'cc-exp-month': '4', 'cc-exp-year': '2027' }), { name: '', number: VISA, month: '04', year: '2027' })
   assert.equal(a.cardFrom({ 'cc-number': VISA, 'cc-exp': '0427' }).month, '04')
+  assert.deepEqual(a.cardFrom({ 'cc-number': VISA, 'cc-exp': '2027-04' }), { name: '', number: VISA, month: '04', year: '2027' })
   assert.equal(a.cardFrom({ 'cc-number': '4242', 'cc-exp': '04/27' }), null)
   assert.equal(a.cardFrom({ 'cc-number': VISA }), null)
 })
@@ -109,6 +110,8 @@ test('offerFor offers what is new: a card first, then an address', () => {
   assert.equal(a.offerFor(store, { addresses: [{ ...address, 'street-address': '2 Main St' }] }, hide).address.street, '2 Main St')
   // Another flat in the building is another address.
   assert.equal(a.offerFor(store, { addresses: [{ ...address, 'street-address': '1 Main St\nApt 3' }] }, hide).address.street, '1 Main St\nApt 3')
+  // Someone else's at the same place is theirs.
+  assert.equal(a.offerFor(store, { addresses: [{ ...address, name: 'Bo Lima' }] }, hide).address.name, 'Bo Lima')
   // As is the same street in another city, and one whose postal code differs.
   store = a.putAddress(empty, a.addressFrom({ 'street-address': '1 Main St', 'address-level2': 'Springfield' })).store
   assert.equal(a.offerFor(store, { addresses: [{ 'street-address': '1 Main St', 'address-level2': 'Shelbyville' }] }, hide).kind, 'address')

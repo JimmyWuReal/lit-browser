@@ -65,11 +65,14 @@ const TYPES = ['text', 'email', 'tel', 'number', 'search', '']
 // `token` keeps forms' shipping and billing parts apart; `explicit` is a
 // kind the site named itself.
 function kindOf({ autocomplete = '', type = 'text', tag = 'input', text = '' }) {
-  if (tag === 'input' && !TYPES.includes(type)) return null
+  // A month field is a card's expiry only when the site says so.
+  const monthField = tag === 'input' && type === 'month'
+  if (tag === 'input' && !TYPES.includes(type) && !monthField) return null
   const tokens = autocomplete.toLowerCase().trim().split(/\s+/).filter(Boolean)
   const token = tokens.filter((each) => /^section-|^(shipping|billing)$/.test(each)).join(' ')
   const named = tokens.map((each) => ALIASES[each] || each).findLast((each) => groupOf(each) || OTHERS.test(each))
-  if (named) return groupOf(named) ? { kind: named, token, explicit: true } : null
+  if (named) return groupOf(named) && (!monthField || named === 'cc-exp') ? { kind: named, token, explicit: true } : null
+  if (monthField) return null
   const said = words(text)
   if (SKIP.test(said)) return null
   const found = (kind) => ({ kind, token, explicit: false })
@@ -126,9 +129,9 @@ function fills(group, kinds, explicit) {
 
 // What a field of `kind` gets from `values` (by autocomplete name, as main
 // sends them): its street in lines, in one, or split; its card's expiry in the
-// form the field asks for. `field` is { tag, maxLength, placeholder }, and
-// `kinds` every kind in its part of the form.
-function valueFor(kind, values, { tag = 'input', maxLength = -1, placeholder = '' }, kinds) {
+// form the field asks for. `field` is { tag, type, maxLength, placeholder },
+// and `kinds` every kind in its part of the form.
+function valueFor(kind, values, { tag = 'input', type = 'text', maxLength = -1, placeholder = '' }, kinds) {
   const street = (values['street-address'] || '').split('\n').filter(Boolean)
   const year = values['cc-exp-year'] || ''
   const short = tag !== 'select' && (maxLength === 2 || /^\s*(yy|aa|jj)\s*$/i.test(placeholder))
@@ -140,6 +143,7 @@ function valueFor(kind, values, { tag = 'input', maxLength = -1, placeholder = '
     case 'cc-exp-year': return short ? year.slice(2) : year
     case 'cc-exp': {
       if (!year || !values['cc-exp-month']) return ''
+      if (type === 'month') return `${year}-${values['cc-exp-month']}`
       const long = maxLength >= 7 || /yyyy|aaaa|jjjj/i.test(placeholder)
       const separator = maxLength === 4 ? '' : placeholder.match(/\s*[/\-.]\s*/)?.[0] ?? '/'
       return `${values['cc-exp-month']}${separator}${long ? year : year.slice(2)}`
@@ -260,8 +264,8 @@ function start({ ipcRenderer }) {
   let asked = null
   let anchor = null
   function ask(target) {
-    // A select's own keys and list stay its own.
-    const part = target instanceof HTMLSelectElement ? null : partAt(target)
+    // A select's or month field's own keys and picker stay its own.
+    const part = target instanceof HTMLSelectElement || target.type === 'month' ? null : partAt(target)
     if (!part) return dismiss()
     asked = { target, group: part.group }
     anchor = target
@@ -308,9 +312,9 @@ function start({ ipcRenderer }) {
     field.dispatchEvent(new Event('change', { bubbles: true }))
     return true
   }
-  // Fills the part `target` is in from `values`, but for what is already
-  // typed in an address, and empties what it filled before that `values` has
-  // nothing for.
+  // Fills the whole part `target` is in from `values`, over what was there, so
+  // an address or card is never mixed with another; and empties what it
+  // filled before that `values` has nothing for, leaving what was typed.
   // A box of a number split in several gets its share. Answers the kinds of
   // the selects it couldn't fill.
   function fill(target, group, values, only = null) {
@@ -321,15 +325,13 @@ function start({ ipcRenderer }) {
     for (const [i, { field, kind }] of fields.entries()) {
       if (only && !only.has(kind)) continue
       // A card is filled whole, so its number never goes with another's expiry.
-      const empty = group === 'card' || field instanceof HTMLSelectElement || !field.value || filled.has(field) || field === target
-      const value = valueFor(kind, values, { tag: field.localName, maxLength: field.maxLength, placeholder: field.getAttribute('placeholder') || '' }, kinds)
+      const value = valueFor(kind, values, { tag: field.localName, type: field.type, maxLength: field.maxLength, placeholder: field.getAttribute('placeholder') || '' }, kinds)
       if (!value) {
         // What the last one picked filled and this one has nothing for goes.
         if (!only && filled.has(field) && !(field instanceof HTMLSelectElement) && field.value) put(field, kind, '')
         filled.delete(field)
         continue
       }
-      if (!empty) continue
       // A split number: this box's share is what the boxes before it left.
       const run = fields.slice(0, i).reverse()
       const before = run.findIndex((each) => each.kind !== kind)

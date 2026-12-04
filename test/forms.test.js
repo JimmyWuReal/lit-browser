@@ -44,6 +44,11 @@ test('the type helps, and some types are never filled', () => {
   assert.equal(kind('city', { type: 'checkbox' }), null)
   assert.equal(kind('name', { type: 'password' }), null)
   assert.equal(kind('State', { tag: 'select', type: 'select-one' }), 'address-level1')
+  // A month field is an expiry only when the site says so.
+  assert.equal(kind('', { type: 'month', autocomplete: 'cc-exp' }), 'cc-exp')
+  assert.equal(kind('Expiry', { type: 'month' }), null)
+  assert.equal(kind('', { type: 'month', autocomplete: 'bday' }), null)
+  assert.equal(kind('', { type: 'month', autocomplete: 'email' }), null)
   // A select for an expiry is a month or a year, never both.
   assert.equal(kind('Expiration', { tag: 'select', type: 'select-one' }), null)
 })
@@ -82,6 +87,7 @@ test('valueFor fits a street and an expiry to the field', () => {
   assert.equal(valueFor('cc-exp', values, { placeholder: 'MM / YYYY' }, kinds()), '04 / 2027')
   assert.equal(valueFor('cc-exp', values, { maxLength: 4 }, kinds()), '0427')
   assert.equal(valueFor('cc-exp', values, { maxLength: 7 }, kinds()), '04/2027')
+  assert.equal(valueFor('cc-exp', values, { type: 'month' }, kinds()), '2027-04')
   assert.equal(valueFor('cc-exp-year', values, { maxLength: 2 }, kinds()), '27')
   assert.equal(valueFor('cc-exp-year', values, { placeholder: 'YY' }, kinds()), '27')
   assert.equal(valueFor('cc-exp-year', values, { tag: 'select', maxLength: 2 }, kinds()), '2027')
