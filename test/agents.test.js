@@ -400,6 +400,10 @@ test('closing its last tab leaves it blank, and keeps the agent', async () => {
   assert.equal(second.url, 'about:blank')
   assert.ok(!listed.isError)
   assert.match(listed.content[0].text, new RegExp(`^Tab ${second.id} is the last in your window, so it was left on a blank page instead\\.\n`))
+  // One whose page won't leave says so.
+  controls.loadAgentTab = () => Promise.reject(new Error('ERR_ABORTED'))
+  listed = await client.call('tabs', { close: second.id })
+  assert.match(listed.content[0].text, new RegExp(`^Tab ${second.id} didn’t close`))
   agents.enable(false)
   await client.closed
   fs.rmSync(folder, { recursive: true })

@@ -151,8 +151,9 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       const tab = mine(id)
       if (!tab) return false
       if (agent.window.tabCount() === 1) {
-        await agent.window.loadAgentTab(tab, 'about:blank').catch(() => {})
-        return 'cleared'
+        // Kept where it was if the page wouldn't leave, as if it stayed.
+        const cleared = await agent.window.loadAgentTab(tab, 'about:blank').then(() => true, () => false)
+        return cleared || tab.page.isDestroyed() || tab.page.getURL() === 'about:blank' ? 'cleared' : true
       }
       if (tab.page.isDestroyed()) {
         agent.window.closeTab(id, false)
