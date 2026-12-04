@@ -1,0 +1,256 @@
+// Coding agents (Claude Code, Codex, T3 Code, any that speaks MCP) driving
+// Lit with the browser tools (src/browser-tools.js). While the Allow agents
+// to control Lit setting is on, Lit listens on a Unix socket in its data
+// folder (agent.sock), which only its own user can open, and never on a
+// network port. An agent reaches it through src/agent-bridge.js, which its
+// harness runs as an MCP server, and each connection is one agent with an
+// MCP session of its own (src/mcp.js).
+//
+// The first time an agent calls a tool, Lit asks the person whether to let
+// it, and as which profile; the answer is kept in agents.json, by the name
+// the agent's harness gives (its MCP clientInfo), so it asks once per
+// harness. The agent then works in a window of its own in that profile,
+// signed in to what the profile is, in tabs marked as its own, and only in
+// those: never another tab, a private window, or the profile's saved
+// passwords, addresses and cards. Stop, in its window, disconnects it and
+// forgets the answer, so it asks again next time.
+//
+// createAgents takes:
+// - folder(): Lit's data folder.
+// - profiles(): the profiles open, each as main keeps it.
+// - ask(name): asks the person whether to let the agent `name` control Lit;
+//   answers the profile picked, or null.
+// - createWindow(options): opens a window, as main does; isOpen(controls):
+//   whether one is still open.
+// - version: Lit's version, for the agent.
+const fs = require('node:fs')
+const net = require('node:net')
+const path = require('node:path')
+const { createSession, lines } = require('./mcp')
+const { TOOLS, createBrowserTools } = require('./browser-tools')
+const { toUrl } = require('./url')
+const errors = require('./errors')
+const settingsStore = require('./settings')
+
+const SOCKET = 'agent.sock'
+const ALLOWED = 'agents.json'
+
+// What the agent is told of Lit as it connects.
+const INSTRUCTIONS = 'Lit is the web browser of the person you work for. Your tabs open in a Lit window of your own, signed in to sites as the Lit profile they picked, so you can do on the web what they can. Start with open, read the page with snapshot, and act with click, type and press, naming elements by the refs a snapshot gives. They can watch you, and stop you at any time.'
+
+// How harnesses name themselves in their clientInfo, and the names people
+// know them by.
+const KNOWN_NAMES = { 'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex', codex: 'Codex', 't3-code': 'T3 Code', t3code: 'T3 Code' }
+
+// The name to show for an agent, from its clientInfo: one of KNOWN_NAMES,
+// else the title or name it gives, else 'An agent'.
+function nameOf(client) {
+  const given = [KNOWN_NAMES[client?.name], client?.title, client?.name].find((each) => typeof each === 'string' && each.trim())
+  // eslint-disable-next-line no-control-regex
+  return given ? given.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) : 'An agent'
+}
+
+function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '' }) {
+  let server = null
+  // Each agent connected, and how many there have been, to number them.
+  const live = new Set()
+  let count = 0
+  // One question to the person at a time.
+  let asking = Promise.resolve()
+
+  const socketPath = () => path.join(folder(), SOCKET)
+
+  // Which profile each harness was let in as, by the name in its
+  // clientInfo, read on first use.
+  let allowed = null
+  const allowedFile = () => path.join(folder(), ALLOWED)
+  function allowedNow() {
+    if (allowed) return allowed
+    try {
+      const read = JSON.parse(fs.readFileSync(allowedFile(), 'utf8'))
+      allowed = read && typeof read === 'object' && !Array.isArray(read) ? read : {}
+    } catch {
+      allowed = {}
+    }
+    return allowed
+  }
+  function setAllowed(next) {
+    allowed = next
+    try {
+      settingsStore.save(allowedFile(), next)
+    } catch {
+      // Unsaved, it asks again after Lit restarts.
+    }
+  }
+
+  // Lets the agent in, as the profile it was let in as before, or as the
+  // person answers; throws a refusal for the agent to read.
+  async function admit(agent) {
+    if (agent.profile && !agent.profile.deleted) return
+    if (agent.profile) throw new Error('The Lit profile you were using was deleted.')
+    const key = typeof agent.client.name === 'string' ? agent.client.name : ''
+    const saved = key && profiles().find((profile) => profile.id === allowedNow()[key] && !profile.deleted)
+    if (saved) {
+      agent.profile = saved
+      return
+    }
+    const answer = asking.then(() => (agent.ended ? null : ask(agent.name)))
+    asking = answer.catch(() => {})
+    const profile = await answer
+    if (agent.ended) throw new Error('Lit stopped you.')
+    if (!profile || profile.deleted) throw new Error(`The person using Lit didn’t let ${agent.name} control it.`)
+    agent.profile = profile
+    if (key) setAllowed({ ...allowedNow(), [key]: profile.id })
+  }
+
+  // An agent, connected on `socket`: what browser-tools needs of it (see
+  // there), kept to its own window and the tabs it opened there.
+  function connect(socket) {
+    const agent = { id: ++count, name: nameOf(null), client: {}, profile: null, window: null, last: null, ended: false, socket }
+    const windowOpen = () => Boolean(agent.window) && isOpen(agent.window)
+    agent.tabs = () => (windowOpen() ? agent.window.agentTabs(agent) : [])
+    // The tab on show in its window, if it is the agent's; else the one it
+    // used last, or its newest.
+    agent.current = () => {
+      const tabs = agent.tabs()
+      return tabs.find((tab) => agent.window.isActive(tab.id)) ?? tabs.find((tab) => tab.id === agent.last) ?? tabs.at(-1) ?? null
+    }
+    const mine = (id) => agent.tabs().find((tab) => tab.id === id)
+    agent.select = (id) => {
+      if (!mine(id)) return false
+      agent.window.activate(id, false)
+      agent.last = id
+      return true
+    }
+    agent.close = (id) => {
+      if (!mine(id)) return false
+      agent.window.closeTab(id, false)
+      return true
+    }
+    // Its first tab opens its window, without taking focus from where the
+    // person is.
+    agent.open = (url) => {
+      const tab = windowOpen()
+        ? agent.window.openAgentTab(agent, url)
+        : (agent.window = createWindow({ profile: agent.profile, url, agent, inactive: true })).agentTabs(agent)[0]
+      agent.last = tab.id
+      return tab
+    }
+    agent.navigate = (tab, url) => agent.window.loadAgentTab(tab, url)
+    agent.resolve = (input) => toUrl(input, agent.profile.settings.searchEngine)
+    agent.describeError = (tab) => (tab.error ? errors.describe(tab.error, tab.url).title : null)
+
+    const tools = createBrowserTools(agent)
+    agent.release = tools.release
+    // Its calls run one at a time, in order.
+    let queue = Promise.resolve()
+    const session = createSession({
+      serverInfo: { name: 'lit', title: 'Lit', version },
+      instructions: INSTRUCTIONS,
+      tools: TOOLS,
+      send(message) {
+        if (!socket.destroyed) socket.write(`${JSON.stringify(message)}\n`)
+      },
+      initialized(client) {
+        agent.client = client
+        agent.name = nameOf(client)
+      },
+      call(name, args) {
+        const run = queue.then(async () => {
+          if (agent.ended) return { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
+          try {
+            await admit(agent)
+          } catch (refusal) {
+            // Refused, it is let go once it has the answer.
+            setImmediate(() => end(agent))
+            return { content: [{ type: 'text', text: refusal.message }], isError: true }
+          }
+          return tools.call(name, args)
+        })
+        queue = run.catch(() => {})
+        return run
+      },
+    })
+    socket.setEncoding('utf8')
+    socket.on('data', lines(session.receive, () => end(agent)))
+    socket.on('error', () => {})
+    socket.on('close', () => end(agent))
+    live.add(agent)
+  }
+
+  // Disconnects the agent; its tabs stay, as the profile's own. Stopped by
+  // the person (`forget`), it is asked about again next time.
+  function end(agent, forget = false) {
+    if (agent.ended) return
+    agent.ended = true
+    live.delete(agent)
+    agent.release()
+    if (agent.window && isOpen(agent.window)) agent.window.releaseAgent(agent)
+    const key = agent.client.name
+    if (forget && typeof key === 'string' && Object.hasOwn(allowedNow(), key)) {
+      const { [key]: _gone, ...rest } = allowedNow()
+      setAllowed(rest)
+    }
+    agent.socket.destroy()
+  }
+
+  // Stop, in the window `controls`: every agent working there.
+  function stopIn(controls) {
+    for (const agent of [...live]) if (agent.window === controls) end(agent, true)
+  }
+
+  // Listens while `on`, else stops listening and lets every agent go. A
+  // socket file left by a Lit that crashed is replaced; one another Lit
+  // is listening on is left to it.
+  function enable(on) {
+    if (on && !server) listen(false)
+    else if (!on && server) {
+      const closing = server
+      server = null
+      closing.close()
+      for (const agent of [...live]) end(agent)
+      try {
+        fs.rmSync(socketPath(), { force: true })
+      } catch {}
+    }
+  }
+
+  function listen(retry) {
+    const at = socketPath()
+    const next = net.createServer(connect)
+    server = next
+    next.on('error', (error) => {
+      if (server !== next) return
+      server = null
+      if (error.code !== 'EADDRINUSE' || retry) return
+      const probe = net.connect(at)
+      probe.on('connect', () => probe.destroy())
+      probe.on('error', () => {
+        if (server) return
+        try {
+          fs.rmSync(at, { force: true })
+        } catch {}
+        listen(true)
+      })
+    })
+    try {
+      fs.mkdirSync(path.dirname(at), { recursive: true })
+    } catch {}
+    // Made only its user's from the start (bind is synchronous), and so again.
+    const mask = process.umask(0o177)
+    try {
+      next.listen(at, () => {
+        if (server !== next) return next.close()
+        try {
+          fs.chmodSync(at, 0o600)
+        } catch {}
+      })
+    } finally {
+      process.umask(mask)
+    }
+  }
+
+  return { enable, stopIn, socketPath, listening: () => Boolean(server?.listening) }
+}
+
+module.exports = { createAgents, nameOf, SOCKET }

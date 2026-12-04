@@ -16,6 +16,7 @@
     "appId": "app.jimmywu.lit",
     "directories": { "output": "out" },
     "files": ["src/**/*"],
+    "extraResources": [{ "from": "src/agent-bridge.js", "to": "agent-bridge.js" }],
     "mac": {
       "target": "dir",
       "icon": "build/icon.png",

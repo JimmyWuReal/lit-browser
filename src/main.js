@@ -19,6 +19,7 @@
 // sites' permission requests answered in src/permission-requests.js,
 // downloads followed in src/download-list.js, the application menu built in
 // src/app-menu.js, and messages from Lit's pages answered in src/messages.js.
+// Coding agents drive Lit through src/agents.js.
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeImage, nativeTheme, session, webContents } = require('electron')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
@@ -57,6 +58,7 @@ const { createSiteCookies } = require('./site-cookies')
 const { createWindows, PRELOAD } = require('./window')
 const { createAppMenu } = require('./app-menu')
 const { registerMessages } = require('./messages')
+const { createAgents } = require('./agents')
 
 // The toolbar's webContents -> its window's controls, so toolbar messages
 // only ever act on their own window. Each popup's webContents ->
@@ -570,6 +572,7 @@ function reopenClosed(focused) {
 function applySettings() {
   Menu.setApplicationMenu(buildMenu())
   applyTheme()
+  agents.enable(shared().allowAgents)
   for (const profile of profiles) {
     for (const ses of sessionsOf(profile)) {
       applyDoNotTrack(ses, profile)
@@ -702,6 +705,34 @@ const { buildMenu, profileItems } = createAppMenu({
   createWindow, newWindow, switchProfile, addProfile, reopenClosed, toggleTabSidebar, toggleBookmarkBar, extensionCommands, runExtensionCommand,
 })
 
+// Asks the person whether to let the agent `name` control Lit, and as which
+// profile (src/agents.js); answers the profile, or null. Lit comes to the
+// front for it, as the agent waits on the answer.
+async function askAgent(name) {
+  const choices = profiles.filter((profile) => !profile.deleted)
+  const allow = choices.length > 1 ? choices.map((profile) => `Allow as ${profile.name}`) : ['Allow']
+  app.focus({ steal: true })
+  const { response } = await dialog.showMessageBox({
+    type: 'question',
+    buttons: [...allow, 'Don’t Allow'],
+    defaultId: allow.length,
+    cancelId: allow.length,
+    message: `Let ${name} control Lit?`,
+    detail: `${name} asks to browse in a Lit window of its own: to open pages, read them, and click and type in them, signed in to sites as ${choices.length > 1 ? 'the profile you pick' : 'you are in Lit'}. It never sees your other tabs, private windows, or saved passwords, addresses and cards. Stop it from its window at any time.`,
+  })
+  return choices[response] ?? null
+}
+
+// Coding agents driving Lit, while Allow agents to control Lit is on.
+const agents = createAgents({
+  folder: () => app.getPath('userData'),
+  profiles: () => profiles,
+  ask: askAgent,
+  createWindow: (options) => createWindow(options),
+  isOpen: (controls) => openWindows.has(controls),
+  version: app.getVersion(),
+})
+
 // Cookies, for Settings (src/site-cookies.js).
 const { cookiesState, removeCookies } = createSiteCookies({ profileCount: () => profiles.length })
 
@@ -719,6 +750,7 @@ registerMessages({
   downloadsOf, downloadsState, removeDownloads,
   makeDefaultBrowser,
   importSources, importFrom, openDiskAccess,
+  stopAgents: (controls) => agents.stopIn(controls),
 })
 
 // Other apps opening links, and HTML and PDF files. Registered before Lit is ready,
@@ -778,6 +810,7 @@ app.whenReady().then(async () => {
   waitingLinks = null
   links.forEach(openExternalLink)
   noteDefaultBrowser()
+  agents.enable(shared().allowAgents)
   app.on('did-become-active', checkDefaultBrowser)
   // Like other Mac browsers, Lit keeps running with no windows open;
   // clicking the Dock icon opens a fresh one, or the profile picker.
@@ -793,5 +826,8 @@ app.on('before-quit', () => {
   for (const controls of openWindows) controls.settleAll()
 })
 // A save still waiting when Lit quits is written now.
-app.on('will-quit', () => { for (const profile of profiles) if (profile.historySave) saveVisited(profile) })
+app.on('will-quit', () => {
+  for (const profile of profiles) if (profile.historySave) saveVisited(profile)
+  agents.enable(false)
+})
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

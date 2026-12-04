@@ -9,6 +9,7 @@
 // needs the network, the Keychain or a window on screen.
 const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, systemPreferences, webContents } = require('electron')
 const assert = require('node:assert/strict')
+const { spawn } = require('node:child_process')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
 const http = require('node:http')
@@ -75,8 +76,15 @@ for (const [version, permissions] of [['1.0.0', []], ['1.1.0', ['tabs']]]) {
   fs.writeFileSync(path.join(folder, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Lit Pending', version, key: pending.key.toString('base64'), permissions }))
 }
 let launchQuestion = null
+// Each time an agent asks to control Lit: the question. It is let in
+// (Allow, the first button).
+const agentQuestions = []
 const showMessageBox = dialog.showMessageBox
 dialog.showMessageBox = (...args) => {
+  if (/^Let .* control Lit\?$/.test(args.at(-1).message)) {
+    agentQuestions.push(args.at(-1))
+    return Promise.resolve({ response: 0 })
+  }
   if (!args.at(-1).message?.includes('Lit Pending')) return showMessageBox(...args)
   launchQuestion = args.at(-1)
   return Promise.resolve({ response: 1 })
@@ -128,6 +136,10 @@ const server = http.createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end('<!doctype html><title>Sign in by email</title><form action="/login"><input id="email" type="email" autocomplete="email"><button>Next</button></form>')
   }
+  if (pathname === '/agent') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end(AGENT_PAGE)
+  }
   if (pathname === '/checkout') {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(CHECKOUT_PAGE)
@@ -167,6 +179,16 @@ const CHECKOUT_PAGE = `<!doctype html><title>Checkout</title>
   <input id="csc" name="c" autocomplete="cc-csc">
   <button>Place order</button>
 </form>`
+// A page for an agent to read and use: a counter, a select, a password
+// already in its field, a form that greets, and a button under a cover.
+const AGENT_PAGE = `<!doctype html><title>Agent page</title>
+<h1>Agent page</h1>
+<p id="count">Count: 0</p>
+<button onclick="count.textContent = 'Count: ' + (++window.clicks)">Add one</button>
+<label>Color <select name="color" onchange="document.title = 'Picked ' + this.value"><option>Red</option><option>Blue</option></select></label>
+<form action="/page/Greeted"><label>Name <input name="name" value="old"></label><input type="password" aria-label="Secret" value="hunter2secret"><button>Send</button></form>
+<div style="position: relative"><button>Covered</button><div style="position: absolute; inset: 0; background: white"></div></div>
+<script>window.clicks = 0</script>`
 // A video drawn from a canvas, with a sound of its own: a 20 Hz hum 60 dB
 // down, which no one hears but makes the tab count as playing sound. The
 // page replaces requestPictureInPicture, as a site could to use the click
@@ -301,6 +323,55 @@ const middleOf = (contents, selector) => contents.executeJavaScript(`(({ left, t
 // shows, and its rows' text.
 const fillList = () => pageAt(new URL('../src/fill.html', `file://${__filename}`).href)
 const rowsOf = (list) => list.executeJavaScript(`[...document.querySelectorAll('#rows .row')].map((row) => row.textContent.trim().replace(/\\s+/g, ' '))`)
+
+// An MCP client of Lit, through the bridge a harness would run
+// (src/agent-bridge.js), on Lit's binary in Node mode. request(method,
+// params) answers the reply; call(name, args) a tool's result; `exited`
+// settles with the bridge's exit code.
+function agentClient() {
+  const bridge = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'agent-bridge.js')], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', LIT_AGENT_SOCKET: path.join(userData, 'agent.sock') },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  const waiting = new Map()
+  let nextId = 1
+  let buffer = ''
+  bridge.stdout.setEncoding('utf8')
+  bridge.stdout.on('data', (chunk) => {
+    buffer += chunk
+    let end
+    while ((end = buffer.indexOf('\n')) >= 0) {
+      const message = JSON.parse(buffer.slice(0, end))
+      buffer = buffer.slice(end + 1)
+      waiting.get(message.id)?.(message)
+      waiting.delete(message.id)
+    }
+  })
+  const exited = new Promise((resolve) => bridge.on('exit', resolve))
+  const request = (method, params = {}) => new Promise((resolve) => {
+    const id = nextId++
+    waiting.set(id, resolve)
+    bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
+  })
+  const call = async (name, args = {}) => {
+    const { result, error } = await request('tools/call', { name, arguments: args })
+    assert.ok(!error, error?.message)
+    return result
+  }
+  return { bridge, request, call, exited, close: () => bridge.kill() }
+}
+// A tool's text, which must not be an error.
+const textOf = (result) => {
+  assert.ok(!result.isError, result.content[0].text)
+  return result.content[0].text
+}
+// The ref of the snapshot's element that starts `start`, as in 'button "Go"'.
+const refOf = (text, start) => {
+  const line = text.split('\n').find((each) => each.trimStart().startsWith(`- ${start} `))
+  const found = line && /\[ref=(e\d+)\]/.exec(line)
+  assert.ok(found, `no ${start} in\n${text}`)
+  return found[1]
+}
 
 // The tests, run in order; each gets a window of its own.
 
@@ -1271,6 +1342,119 @@ test('with two profiles, the Dock icon and New Window open the profile picker, w
   assert.equal(next.webContents.session, plain.webContents.session)
   await closeWindow(next)
   await closeWindow(plain)
+})
+
+test('an agent drives tabs of its own through the MCP bridge, until Stop lets it go', async (win) => {
+  const socket = path.join(userData, 'agent.sock')
+  // Off by default: nothing listens, and the bridge says why.
+  const early = agentClient()
+  const refused = await early.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
+  assert.match(refused.error.message, /Allow agents to control Lit/)
+  early.bridge.stdin.end()
+  assert.equal(await early.exited, 1)
+
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  await settings.executeJavaScript("window.lit.settings.set('allowAgents', true)")
+  await waitFor(() => fs.existsSync(socket), 'Lit to listen')
+  assert.equal(fs.statSync(socket).mode & 0o777, 0o600)
+  await lit(win, 'closePopup').catch(() => {})
+
+  const before = new Set(litWindows())
+  const client = agentClient()
+  let agentWindow = null
+  try {
+    const { result } = await client.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
+    assert.equal(result.protocolVersion, '2025-06-18')
+    assert.equal(result.serverInfo.name, 'lit')
+    client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
+    const { result: { tools } } = await client.request('tools/list')
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+    assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
+
+    // The first tool asks the person; the page opens in a window of the
+    // agent's own, its tab marked as the agent's.
+    const opened = textOf(await client.call('open', { url: `${base}/agent` }))
+    assert.equal(agentQuestions.length, 1)
+    assert.equal(agentQuestions[0].message, 'Let Claude Code control Lit?')
+    assert.match(opened, /- heading "Agent page" \[level=1\] \[ref=e\d+\]/)
+    assert.match(opened, /- paragraph \[ref=e\d+\]: "Count: 0"/)
+    // A password is never read out.
+    assert.doesNotMatch(opened, /hunter2secret/)
+    agentWindow = await waitFor(() => litWindows().find((each) => !before.has(each)), 'the agent’s window')
+    const toolbar = await waitFor(async () => {
+      const shown = await state(agentWindow)
+      return shown.agents?.length && shown
+    }, 'the agent’s tab in its toolbar')
+    assert.deepEqual(toolbar.agents, ['Claude Code'])
+    assert.equal(toolbar.tabs.length, 1)
+    assert.equal(toolbar.tabs[0].agent, 'Claude Code')
+    // The person's own window is none of the agent's.
+    assert.deepEqual((await state(win)).agents, [])
+
+    // Click, by ref.
+    const clicked = textOf(await client.call('click', { ref: refOf(opened, 'button "Add one"') }))
+    assert.match(clicked, /Count: 1/)
+    // Something over an element keeps the click from it.
+    const covered = await client.call('click', { ref: refOf(clicked, 'button "Covered"') })
+    assert.equal(covered.isError, true)
+    assert.match(covered.content[0].text, /Something else is over that element/)
+    // Type picks an option, and replaces a field's text, then sends its form.
+    const picked = textOf(await client.call('type', { ref: refOf(clicked, 'combobox "Color"'), text: 'blue' }))
+    assert.match(picked, /- Page Title: Picked Blue/)
+    const greeted = textOf(await client.call('type', { ref: refOf(picked, 'textbox "Name"'), text: 'Ada Lovelace', submit: true }))
+    assert.match(greeted, /- Page Title: Greeted/)
+    assert.match(greeted, /name=Ada\+Lovelace/)
+    // Navigate, then a key pressed on a field by ref; and refs not in the
+    // latest snapshot.
+    const reloaded = textOf(await client.call('navigate', { url: `${base}/agent` }))
+    assert.match(reloaded, /Count: 0/)
+    const pressed = textOf(await client.call('press', { ref: refOf(reloaded, 'textbox "Name"'), key: 'Enter' }))
+    assert.match(pressed, /- Page URL: .*\/page\/Greeted\?name=old/)
+    const stale = await client.call('click', { ref: 'e999' })
+    assert.equal(stale.isError, true)
+    assert.match(stale.content[0].text, /no e999/)
+    // A screenshot of the page, as a PNG.
+    const shot = await client.call('screenshot')
+    assert.equal(shot.content[0].type, 'image')
+    const png = Buffer.from(shot.content[0].data, 'base64')
+    assert.equal(png.subarray(1, 4).toString(), 'PNG')
+    assert.ok(png.readUInt32BE(16) > 100, 'the screenshot has a width')
+    // Only web pages.
+    const file = await client.call('navigate', { url: 'file:///etc/hosts' })
+    assert.equal(file.isError, true)
+    // A second tab, listed and picked.
+    textOf(await client.call('open', { url: `${base}/page/Second` }))
+    const listed = textOf(await client.call('tabs'))
+    assert.equal(listed.split('\n').length, 2)
+    assert.match(listed, /Second — .*\(current\)/)
+
+    // Let in once, a harness isn't asked again.
+    const again = agentClient()
+    await again.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
+    textOf(await again.call('tabs'))
+    assert.equal(agentQuestions.length, 1)
+    again.close()
+
+    // Stop lets the agent go: its bridge ends, its tabs stay as plain ones,
+    // and it is asked about again next time.
+    await lit(agentWindow, 'stopAgents')
+    assert.equal(await client.exited, 0)
+    await waitFor(async () => (await state(agentWindow)).agents.length === 0, 'the agent’s mark to go')
+    assert.equal((await state(agentWindow)).tabs.length, 2)
+    const returning = agentClient()
+    await returning.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
+    textOf(await returning.call('tabs'))
+    assert.equal(agentQuestions.length, 2)
+
+    // Turning the setting off lets every agent go, and stops listening.
+    await settings.executeJavaScript("window.lit.settings.set('allowAgents', false)")
+    assert.equal(await returning.exited, 0)
+    assert.equal(fs.existsSync(socket), false)
+  } finally {
+    client.close()
+    if (agentWindow) await closeWindow(agentWindow)
+  }
 })
 
 async function main() {

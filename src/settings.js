@@ -425,6 +425,17 @@ const SECTIONS = [
           shared: true,
         },
       ]),
+      ...group('Agents', [
+        {
+          key: 'allowAgents',
+          label: 'Allow agents to control Lit',
+          description: 'Coding agents on this Mac, such as Claude Code, Codex and T3 Code, can browse in a Lit window of their own, signed in as the profile you pick when each first asks. Never in your other tabs or private windows, and never with your saved passwords, addresses or cards. For every profile.',
+          type: 'toggle',
+          default: false,
+          // One socket serves every profile (src/agents.js).
+          shared: true,
+        },
+      ]),
     ],
   },
   {

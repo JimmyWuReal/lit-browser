@@ -1,0 +1,291 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { EventEmitter } = require('node:events')
+const { TOOLS, createBrowserTools, parseKey } = require('../src/browser-tools')
+
+// A stand-in page, with a DevTools protocol that answers from `answers`
+// (by method; a function gets the params) and keeps every command sent.
+class FakePage extends EventEmitter {
+  constructor(url, answers = {}) {
+    super()
+    this.url = url
+    this.title = 'Fake'
+    this.destroyed = false
+    this.loading = false
+    this.commands = []
+    const page = this
+    const debuggerEvents = new EventEmitter()
+    this.debugger = Object.assign(debuggerEvents, {
+      attached: false,
+      isAttached() { return this.attached },
+      attach() { this.attached = true },
+      detach() { this.attached = false; this.emit('detach') },
+      async sendCommand(method, params) {
+        page.commands.push([method, params])
+        const answer = answers[method] ?? FAKE_ANSWERS[method]
+        return typeof answer === 'function' ? answer(params) : answer ?? {}
+      },
+    })
+  }
+
+  isDestroyed() { return this.destroyed }
+  getURL() { return this.url }
+  getTitle() { return this.title }
+  isLoading() { return this.loading }
+  isLoadingMainFrame() { return this.loading }
+  sent(method) { return this.commands.filter(([each]) => each === method).map(([, params]) => params) }
+}
+
+// A page with a heading, a button and a field.
+const FAKE_ANSWERS = {
+  'Accessibility.getFullAXTree': {
+    nodes: [
+      { nodeId: '1', role: { value: 'RootWebArea' }, name: { value: 'Fake' }, childIds: ['2', '3', '4'], backendDOMNodeId: 1 },
+      { nodeId: '2', parentId: '1', role: { value: 'heading' }, name: { value: 'Hello' }, properties: [{ name: 'level', value: { value: 1 } }], childIds: [], backendDOMNodeId: 20 },
+      { nodeId: '3', parentId: '1', role: { value: 'button' }, name: { value: 'Go' }, childIds: [], backendDOMNodeId: 30 },
+      { nodeId: '4', parentId: '1', role: { value: 'textbox' }, name: { value: 'Name' }, childIds: [], backendDOMNodeId: 40 },
+    ],
+  },
+  'DOM.getDocument': { root: { nodeName: '#document', backendNodeId: 1, children: [] } },
+  'DOM.getContentQuads': { quads: [[10, 20, 30, 20, 30, 40, 10, 40]] },
+  'Page.getLayoutMetrics': { cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } },
+  'DOM.getNodeForLocation': { backendNodeId: 30 },
+  'DOM.resolveNode': ({ backendNodeId }) => ({ object: { objectId: `object-${backendNodeId}` } }),
+  'Runtime.callFunctionOn': { result: { value: { ready: true } } },
+}
+
+// An agent with tabs of stand-in pages; `open` loads at once.
+function fakeAgent(answers) {
+  let next = 1
+  const agent = {
+    list: [],
+    now: null,
+    tabs: () => agent.list,
+    current: () => agent.now,
+    select(id) {
+      const tab = agent.list.find((each) => each.id === id)
+      if (tab) agent.now = tab
+      return Boolean(tab)
+    },
+    close(id) {
+      const tab = agent.list.find((each) => each.id === id)
+      if (!tab) return false
+      agent.list = agent.list.filter((each) => each !== tab)
+      if (agent.now === tab) agent.now = agent.list.at(-1) ?? null
+      return true
+    },
+    open(url) {
+      const page = new FakePage(url, answers)
+      const tab = { id: next++, title: 'Fake', url, page }
+      agent.list.push(tab)
+      agent.now = tab
+      setImmediate(() => page.emit('did-stop-loading'))
+      return tab
+    },
+    navigate(tab, url) {
+      tab.page.url = url
+      setImmediate(() => tab.page.emit('did-stop-loading'))
+    },
+    resolve: (input) => (/^[a-z]+:/i.test(input) ? input : `https://${input}`),
+    describeError: () => null,
+  }
+  return agent
+}
+const text = (result) => {
+  assert.ok(!result.isError, result.content[0].text)
+  return result.content[0].text
+}
+
+test('the tools are described for MCP, each with an object schema', () => {
+  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+  for (const tool of TOOLS) {
+    assert.equal(tool.inputSchema.type, 'object')
+    assert.ok(tool.description.length > 20)
+  }
+})
+
+test('open loads a web address in a new tab, and answers its snapshot', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  const reply = text(await tools.call('open', { url: 'example.com' }))
+  assert.equal(agent.list[0].url, 'https://example.com')
+  assert.match(reply, /- Page URL: https:\/\/example\.com/)
+  assert.match(reply, /- heading "Hello" \[level=1\] \[ref=e1\]/)
+  // The page acts as if it had focus, its window may not.
+  assert.deepEqual(agent.list[0].page.sent('Emulation.setFocusEmulationEnabled'), [{ enabled: true }])
+})
+
+test('only web addresses open', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  for (const url of ['file:///etc/hosts', 'chrome://settings', 'javascript:alert(1)', 'data:text/html,hi', '']) {
+    const result = await tools.call('open', { url })
+    assert.equal(result.isError, true, url)
+  }
+  assert.equal(agent.list.length, 0)
+  const navigated = await tools.call('navigate', { url: 'file:///etc/hosts' })
+  assert.equal(navigated.isError, true)
+})
+
+test('navigate loads in the current tab, or opens one', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  text(await tools.call('navigate', { url: 'https://one.example/' }))
+  assert.equal(agent.list.length, 1)
+  text(await tools.call('navigate', { url: 'https://two.example/' }))
+  assert.equal(agent.list.length, 1)
+  assert.equal(agent.list[0].page.url, 'https://two.example/')
+})
+
+test('click lands in the middle of the element, by its ref', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  text(await tools.call('click', { ref: 'e2' }))
+  assert.deepEqual(page.sent('DOM.scrollIntoViewIfNeeded'), [{ backendNodeId: 30 }])
+  assert.deepEqual(page.sent('Input.dispatchMouseEvent').map(({ type, x, y, button }) => [type, x, y, button]), [
+    ['mouseMoved', 20, 30, 'none'],
+    ['mousePressed', 20, 30, 'left'],
+    ['mouseReleased', 20, 30, 'left'],
+  ])
+})
+
+test('a click on an element under another is refused, saying what is over it', async () => {
+  const agent = fakeAgent({
+    'DOM.getNodeForLocation': { backendNodeId: 99 },
+    'Runtime.callFunctionOn': { result: { value: '<div class="cookie-banner">' } },
+  })
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const result = await tools.call('click', { ref: 'e2' })
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /cookie-banner/)
+  assert.deepEqual(agent.list[0].page.sent('Input.dispatchMouseEvent'), [])
+})
+
+test('refs are checked against the latest snapshot', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  assert.match((await tools.call('click', { ref: 'e1' })).content[0].text, /no tab open/)
+  await tools.call('open', { url: 'https://example.com/' })
+  assert.match((await tools.call('click', { ref: 'e9' })).content[0].text, /no e9/)
+  assert.match((await tools.call('click', {})).content[0].text, /ref of an element/)
+  // A node gone from the page says so.
+  const gone = fakeAgent({ 'DOM.scrollIntoViewIfNeeded': () => { throw new Error('No node with given id found') } })
+  const goneTools = createBrowserTools(gone)
+  await goneTools.call('open', { url: 'https://example.com/' })
+  assert.match((await goneTools.call('click', { ref: 'e2' })).content[0].text, /no longer on the page/)
+})
+
+test('type replaces a field’s text, and submit presses Enter', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  text(await tools.call('type', { ref: 'e3', text: 'Ada', submit: true }))
+  assert.equal(page.sent('Runtime.callFunctionOn')[0].arguments[0].value, 'Ada')
+  assert.deepEqual(page.sent('Input.insertText'), [{ text: 'Ada' }])
+  assert.deepEqual(page.sent('Input.dispatchKeyEvent').map(({ type, key }) => [type, key]), [['keyDown', 'Enter'], ['keyUp', 'Enter']])
+})
+
+test('type with no text clears the field, and a page’s refusal is the error', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  text(await tools.call('type', { ref: 'e3', text: '' }))
+  assert.deepEqual(page.sent('Input.insertText'), [])
+  assert.deepEqual(page.sent('Input.dispatchKeyEvent').map(({ key }) => key), ['Backspace', 'Backspace'])
+  const refusing = fakeAgent({ 'Runtime.callFunctionOn': { result: { value: { error: 'It isn’t a text field. Click it instead.' } } } })
+  const refusingTools = createBrowserTools(refusing)
+  await refusingTools.call('open', { url: 'https://example.com/' })
+  assert.match((await refusingTools.call('type', { ref: 'e2', text: 'x' })).content[0].text, /Click it instead/)
+  assert.match((await refusingTools.call('type', { ref: 'e3' })).content[0].text, /text to type/)
+})
+
+test('press focuses the element given, then sends the key', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  text(await tools.call('press', { ref: 'e3', key: 'Shift+Tab' }))
+  assert.deepEqual(page.sent('DOM.focus'), [{ backendNodeId: 40 }])
+  assert.deepEqual(page.sent('Input.dispatchKeyEvent').map(({ type, key, modifiers }) => [type, key, modifiers]), [['rawKeyDown', 'Tab', 8], ['keyUp', 'Tab', 8]])
+  assert.match((await tools.call('press', { key: 'Hyper+x' })).content[0].text, /isn’t a modifier/)
+})
+
+test('an action that opens a tab answers the new tab’s snapshot', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  page.debugger.sendCommand = new Proxy(page.debugger.sendCommand, {
+    apply(target, self, args) {
+      if (args[0] === 'Input.dispatchMouseEvent' && args[1].type === 'mouseReleased') agent.open('https://popup.example/')
+      return Reflect.apply(target, self, args)
+    },
+  })
+  const reply = text(await tools.call('click', { ref: 'e2' }))
+  assert.match(reply, /^A new tab opened, 2, and is now current\./)
+  assert.match(reply, /- Page URL: https:\/\/popup\.example\//)
+})
+
+test('tabs lists, picks and closes the agent’s tabs', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  assert.match(text(await tools.call('tabs')), /no tabs/)
+  await tools.call('open', { url: 'https://one.example/' })
+  await tools.call('open', { url: 'https://two.example/' })
+  assert.equal(text(await tools.call('tabs')), '- 1: Fake — https://one.example/\n- 2: Fake — https://two.example/ (current)')
+  assert.equal(text(await tools.call('tabs', { select: 1 })), '- 1: Fake — https://one.example/ (current)\n- 2: Fake — https://two.example/')
+  assert.equal(text(await tools.call('tabs', { close: 1 })), '- 2: Fake — https://two.example/ (current)')
+  assert.equal((await tools.call('tabs', { select: 7 })).isError, true)
+})
+
+test('screenshot answers a PNG of the page', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const png = Buffer.from('png')
+  agent.list[0].page.capturePage = async () => ({
+    isEmpty: () => false,
+    getSize: () => ({ width: 800, height: 600 }),
+    resize: ({ width }) => ({ toPNG: () => (width === 800 ? png : null) }),
+  })
+  assert.deepEqual(await tools.call('screenshot'), { content: [{ type: 'image', mimeType: 'image/png', data: png.toString('base64') }] })
+})
+
+test('release lets go of every page it attached to', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://one.example/' })
+  await tools.call('open', { url: 'https://two.example/' })
+  assert.ok(agent.list.every((tab) => tab.page.debugger.isAttached()))
+  tools.release()
+  assert.ok(agent.list.every((tab) => !tab.page.debugger.isAttached()))
+})
+
+test('an unknown tool is an error', async () => {
+  const result = await createBrowserTools(fakeAgent()).call('evaluate', {})
+  assert.equal(result.isError, true)
+})
+
+test('parseKey turns a key and its modifiers into a key event', () => {
+  assert.deepEqual(parseKey('Enter'), { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r', modifiers: 0, commands: [] })
+  assert.deepEqual(parseKey('shift+tab'), { key: 'Tab', code: 'Tab', keyCode: 9, text: '', modifiers: 8, commands: [] })
+  assert.deepEqual(parseKey('a'), { key: 'a', code: 'KeyA', keyCode: 65, text: 'a', modifiers: 0, commands: [] })
+  assert.deepEqual(parseKey('Shift+a'), { key: 'A', code: 'KeyA', keyCode: 65, text: 'A', modifiers: 8, commands: [] })
+  assert.deepEqual(parseKey('7'), { key: '7', code: 'Digit7', keyCode: 55, text: '7', modifiers: 0, commands: [] })
+  assert.deepEqual(parseKey('Space'), { key: ' ', code: 'Space', keyCode: 32, text: ' ', modifiers: 0, commands: [] })
+  assert.deepEqual(parseKey('Control++'), { key: '+', code: '', keyCode: 0, text: '', modifiers: 2, commands: [] })
+  assert.equal(parseKey('F5').keyCode, 116)
+  assert.equal(parseKey('Meta+Enter').text, '\r')
+  // ⌘ editing shortcuts are the menu's on a Mac, so they go as commands.
+  assert.deepEqual(parseKey('Meta+a', 'darwin').commands, ['selectAll'])
+  assert.deepEqual(parseKey('Meta+Shift+z', 'darwin').commands, ['redo'])
+  assert.deepEqual(parseKey('Meta+a', 'linux').commands, [])
+  assert.throws(() => parseKey('Hyper+a'), /isn’t a modifier/)
+  assert.throws(() => parseKey('Explode'), /isn’t a key/)
+  assert.throws(() => parseKey(''), /key to press/)
+})
