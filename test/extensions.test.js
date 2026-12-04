@@ -79,11 +79,13 @@ test('matches follows Chrome\'s match patterns', () => {
 })
 
 // A stand-in for electron-chrome-extensions' router, with one extension of
-// each kind of access.
-function fakeRouter() {
+// each kind of access. `newTab` adds tab 4, on Lit's new tab page, which
+// the library knows only by its empty address.
+function fakeRouter({ newTab = false } = {}) {
   const sent = []
   const handlers = new Map()
   const tabs = [{ id: 1, windowId: 1, index: 0, url: 'https://a.com/', title: 'A', favIconUrl: 'https://a.com/i.png' }, { id: 2, windowId: 1, index: 0, url: 'https://b.com/', title: 'B' }, { id: 3, windowId: 2, index: 0, url: 'https://c.com/', title: 'C' }]
+  if (newTab) tabs.push({ id: 4, windowId: 1, index: 0, url: '', title: '' })
   const cookies = [{ name: 'a', domain: '.a.com', path: '/', secure: true }, { name: 'b', domain: 'b.com', path: '/' }]
   const handle = (name, callback) => handlers.set(name, { callback })
   const extensions = {
@@ -126,7 +128,8 @@ function fakeRouter() {
   guard(router, {
     // `active` was given tab 3 with a click.
     hasActiveTab: (id, tabId) => id === 'active' && tabId === 3,
-    extensionOf: (id) => extensions[id], indexOf: (id) => (id === 2 ? 1 : -1), isActive: (id) => id === 2 || id === 3, currentWindowId: () => 1,
+    extensionOf: (id) => extensions[id], indexOf: (id) => (id === 2 ? 1 : -1), isActive: (id) => id === 2 || id === 3 || id === 4, currentWindowId: () => 1,
+    isNewTab: (id) => id === 4,
     // Tab 1 has moved on to b.com since the library last heard.
     urlOf: (id) => (id === 1 ? 'https://b.com/' : tabs.find((tab) => tab.id === id)?.url),
     closeTab: (id) => closed.push(id),
@@ -193,6 +196,21 @@ test('guard matches tabs by title with * itself, only those the extension may se
   assert.deepEqual((await call('tabs', 'tabs.query', { title: '*' })).map((tab) => tab.id), [1, 2, 3])
   assert.deepEqual((await call('tabs', 'tabs.query', { title: 'b' })).map((tab) => tab.id), [])
   assert.deepEqual((await call('none', 'tabs.query', { title: '*' })), [])
+})
+
+test('guard shows a tab on the new tab page at Chrome\'s, to those that may see it', async () => {
+  const { call, router, sent } = fakeRouter({ newTab: true })
+  // AdBlock's popup asks for the active tab and fails on one with no address.
+  assert.deepEqual((await call('tabs', 'tabs.query', { active: true, lastFocusedWindow: true })).map(({ id, url, title }) => ({ id, url, title })),
+    [{ id: 4, url: 'chrome://newtab/', title: 'New Tab' }, { id: 2, url: 'https://b.com/', title: 'B' }])
+  assert.equal((await call('tabs', 'tabs.get', 4)).url, 'chrome://newtab/')
+  // No site reaches it, so an extension without tabs sees no address.
+  assert.equal((await call('site', 'tabs.get', 4)).url, undefined)
+  router.listeners.set('tabs.onCreated', [{ extensionId: 'tabs' }])
+  router.sendEvent(undefined, 'tabs.onCreated', { id: 4, url: '', title: '' })
+  router.sendEvent(undefined, 'tabs.onUpdated', 4, { status: 'complete' }, { id: 4, url: '', title: '' })
+  assert.deepEqual(sent.filter(({ target }) => target === 'tabs').map(({ name, args }) => [name, name === 'tabs.onCreated' ? args[0].url : args[2].url]),
+    [['tabs.onCreated', 'chrome://newtab/'], ['tabs.onUpdated', 'chrome://newtab/']])
 })
 
 test('guard answers which tabs are active by each window, not the library\'s one active tab', async () => {

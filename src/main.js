@@ -1227,6 +1227,8 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
   const ids = () => tabs.map((tab) => tab.id)
   // The tab showing the page in `contents`, if one of this window's does.
   const tabOf = (contents) => tabs.find((tab) => tab.page === contents)
+  // Each page's tab, from the moment the page is made (see newView).
+  const pageTabs = new WeakMap()
   // Split view: two to SPLIT_MOST tabs laid out as a tree of rows and
   // columns (see src/tabs.js), or null. It shows while any of them is the
   // active tab, which the toolbar is for; clicking another page makes that
@@ -2713,12 +2715,15 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       win.webContents.focus()
       win.webContents.send(message)
     },
-    newView(webContents) {
+    newView(webContents, tab) {
       const view = new WebContentsView(webContents
         ? { webContents, webPreferences: PAGE_PREFERENCES }
         : { webPreferences: { ...PAGE_PREFERENCES, session: ses, devTools: !isPrivate } })
       // Extensions see each page as a tab (chrome.tabs), until it closes.
+      // The tab doesn't hold the page yet, so the library's taking a new
+      // page as the active one selects nothing; pageTabs says whose it is.
       if (!isPrivate) {
+        pageTabs.set(view.webContents, tab)
         profile.extensions.addTab(view.webContents, win)
         const tabId = view.webContents.id
         view.webContents.once('destroyed', () => profile.extensionRequests.tabClosed(tabId))
@@ -2910,6 +2915,9 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
       if (tab) closeTab(tab.id)
     },
     indexOfPage: (page) => tabs.findIndex((tab) => tab.page === page),
+    // Whether the tab of `page` is on the new tab page, its page having
+    // loaded nothing; known as the page is made (see newView).
+    isBlankPage: (page) => pageTabs.get(page)?.started === false,
     pageAt: (index) => tabs[index]?.page,
     // chrome.tabs.duplicate and move, and search.query in a tab.
     duplicatePage(page) {
