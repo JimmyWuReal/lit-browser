@@ -381,8 +381,8 @@
        little taller so the row keeps a gap above the pages and off the
        window's top edge (SIDE_BAR_DROP in window.js, which moves the
        window's buttons down as far so the strip's stay level with them). */
-    body.vertical { --strip-height: 46px; }
-    .vertical .strip { margin-left: calc(-1 * var(--side)); padding: 4px var(--edge) 4px 80px; }
+    body.vertical { --strip-height: 48px; }
+    .vertical .strip { margin-left: calc(-1 * var(--side)); padding: 6px var(--edge) 4px 80px; }
     .no-tabs .tabs { display: none; }
     /* Hidden, not gone, so it can slide out; it hides once it has. */
     .vertical.no-tabs .tabs { display: flex; visibility: hidden; }
@@ -468,7 +468,7 @@
     .vertical .bar-slot { display: block; flex: 1; align-self: stretch; anchor-name: --bar-slot; }
     .vertical:not(.home) .bar {
       position: fixed;
-      top: 4px;
+      top: 6px;
       left: max(var(--side), anchor(--bar-slot left));
       right: anchor(--bar-slot right);
       height: 38px;

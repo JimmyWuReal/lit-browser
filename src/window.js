@@ -59,7 +59,7 @@ const PRELOAD = path.join(__dirname, 'preload.js')
 // window's top edge, and the window's buttons move down with it to stay level.
 const STRIP_HEIGHT = 38
 const BAR_HEIGHT = STRIP_HEIGHT + 44
-const SIDE_BAR_DROP = 4
+const SIDE_BAR_DROP = 6
 const SIDE_BAR_HEIGHT = 42 + SIDE_BAR_DROP
 const barHeight = (settings) => (tabsPlace(settings) === 'top' ? BAR_HEIGHT : SIDE_BAR_HEIGHT)
 const windowButtons = (settings) => ({ x: 16, y: 12 + (tabsPlace(settings) === 'top' ? 0 : SIDE_BAR_DROP) })
