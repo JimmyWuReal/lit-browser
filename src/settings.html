@@ -168,9 +168,10 @@
     .search-field.has-value .search-clear { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
     .search-clear:hover { color: var(--strong); background: var(--press); }
 
-    /* The section's title is a bar across the top, after where it is
-       ("Settings /"), beside the close button. The settings scroll under
-       it in a centered column: each group's title, then its card, a row
+    /* The section's title is a bar across the top, beside the close
+       button. The settings scroll under
+       it in a centered column: each group's title, flush with its card,
+       then the card, a row
        per setting split by hairlines. */
     .content { min-height: 0; display: flex; flex-direction: column; }
     .content h2 {
@@ -186,7 +187,6 @@
       color: var(--strong);
       box-shadow: inset 0 -1px 0 var(--rule);
     }
-    .content h2::before { content: 'Settings\00a0\00a0/\00a0\00a0' / ''; color: var(--muted); font-weight: 400; white-space: pre; }
     .rows {
       flex: 1;
       min-height: 0;
@@ -198,7 +198,7 @@
     }
     .rows > * { flex: none; width: 100%; max-width: 760px; align-self: center; }
     @keyframes panel-enter { from { opacity: 0; transform: translateY(4px); } }
-    .rows h3 { margin: 0 0 12px 20px; font-size: 14.5px; font-weight: 500; letter-spacing: -.01em; color: var(--strong); }
+    .rows h3 { margin: 0 0 12px; font-size: 14.5px; font-weight: 500; letter-spacing: -.01em; color: var(--strong); }
     .card {
       border-radius: var(--round-card);
       background: var(--card);
@@ -789,7 +789,6 @@
       .content h2 { height: 48px; padding: 0 16px; }
       .rows { gap: 28px; padding: 20px 16px 28px; }
       .card > * { padding: 14px 16px; }
-      .rows h3 { margin-left: 16px; }
       .text input { width: 100%; }
       .control-row .text { flex: 1 1 100%; }
     }

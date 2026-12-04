@@ -156,8 +156,8 @@
     .search-field.has-value .search-clear { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
     .search-clear:hover { color: var(--strong); background: var(--press); }
 
-    /* The title bar, after where it is ("History / Today", the stretch in
-       view), with Clear History beside the close button. */
+    /* The title bar names the stretch in view ("Today"), or "History"
+       before there is one, with Clear History beside the close button. */
     .content { min-height: 0; display: flex; flex-direction: column; }
     .bar {
       flex: none;
@@ -169,8 +169,7 @@
       box-shadow: inset 0 -1px 0 var(--rule);
     }
     .bar h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: 13.5px; font-weight: 500; letter-spacing: -.01em; color: var(--strong); white-space: nowrap; text-overflow: ellipsis; }
-    .bar h2:has(#where:not(:empty)) .trail { color: var(--muted); font-weight: 400; }
-    #where:not(:empty)::before { content: '\00a0\00a0/\00a0\00a0' / ''; color: var(--muted); font-weight: 400; white-space: pre; }
+    .bar h2:has(#where:not(:empty)) .trail { display: none; }
 
     /* Pages scroll under the bar in a centered column: a note if there is
        one, then each day's title and its card, a row per page split by
