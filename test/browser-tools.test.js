@@ -314,6 +314,30 @@ test('a tab gone off the web is no longer the agent’s to read or use', async (
   text(await tools.call('navigate', { url: 'https://example.com/' }))
 })
 
+test('a tab taken off the web while a tool works in it gives the agent nothing of the new page', async () => {
+  const file = 'file:///Users/someone/notes.txt'
+  // The person goes to a file as the page is read, or captured.
+  const agent = fakeAgent({ 'Accessibility.getFullAXTree': () => { agent.list[0].page.url = file; return FAKE_ANSWERS['Accessibility.getFullAXTree'] } })
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' }).catch(() => {})
+  agent.list[0].page.url = 'https://example.com/'
+  const read = await tools.call('snapshot')
+  assert.equal(read.isError, true)
+  assert.match(read.content[0].text, /isn’t on the web/)
+  assert.doesNotMatch(read.content[0].text, /notes\.txt|Hello/)
+  agent.list[0].page.url = 'https://example.com/'
+  agent.list[0].page.capturePage = async () => { agent.list[0].page.url = file; return { isEmpty: () => false, getSize: () => ({ width: 1 }), resize: () => ({ toPNG: () => Buffer.from('png') }) } }
+  const shot = await tools.call('screenshot')
+  assert.equal(shot.isError, true)
+  assert.equal(shot.content[0].type, 'text')
+  // And a click's button never goes down on it.
+  const clicking = fakeAgent({ 'DOM.getNodeForLocation': () => { clicking.list[0].page.url = file; return { backendNodeId: 30 } } })
+  const clicker = createBrowserTools(clicking)
+  await clicker.call('open', { url: 'https://example.com/' })
+  assert.equal((await clicker.call('click', { ref: 'e2' })).isError, true)
+  assert.deepEqual(clicking.list[0].page.sent('Input.dispatchMouseEvent').map(({ type }) => type), ['mouseMoved'])
+})
+
 test('an unknown tool is an error', async () => {
   const result = await createBrowserTools(fakeAgent()).call('evaluate', {})
   assert.equal(result.isError, true)

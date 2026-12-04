@@ -94,20 +94,19 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     if (agent.profile && !agent.profile.deleted) return
     if (agent.profile) throw new Error('The Lit profile you were using was deleted.')
     const key = typeof agent.client.name === 'string' ? agent.client.name : ''
-    const saved = key && profiles().find((profile) => profile.id === allowedNow()[key] && !profile.deleted)
-    if (saved) {
-      agent.profile = saved
-      agent.key = key
-      return
+    const saved = () => key && profiles().find((profile) => profile.id === allowedNow()[key] && !profile.deleted)
+    // Asked in turn, unless an answer for the same harness came first.
+    let profile = saved()
+    if (!profile) {
+      const answer = asking.then(() => (agent.ended ? null : saved() || ask(agent.name)))
+      asking = answer.catch(() => {})
+      profile = await answer
     }
-    const answer = asking.then(() => (agent.ended ? null : ask(agent.name)))
-    asking = answer.catch(() => {})
-    const profile = await answer
     if (agent.ended) throw new Error('Lit stopped you.')
     if (!profile || profile.deleted) throw new Error(`The person using Lit didn’t let ${agent.name} control it.`)
     agent.profile = profile
     agent.key = key
-    if (key) setAllowed({ ...allowedNow(), [key]: profile.id })
+    if (key && allowedNow()[key] !== profile.id) setAllowed({ ...allowedNow(), [key]: profile.id })
   }
 
   // An agent, connected on `socket`: what browser-tools needs of it (see
@@ -186,6 +185,8 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
             setImmediate(() => end(agent))
             return { content: [{ type: 'text', text: refusal.message }], isError: true }
           }
+          // Or while the person was asked.
+          if (cancelled()) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
           return tools.call(name, args)
         })
         queue = run.catch(() => {})

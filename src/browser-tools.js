@@ -213,7 +213,9 @@ function createBrowserTools(agent) {
   let released = false
 
   // A DevTools protocol command to the page. The first attaches, and makes
-  // the page act as if it has focus, as its window may not.
+  // the page act as if it has focus, as its window may not. The page must
+  // be on the web as it is sent and still as it answers, in case the person
+  // took the tab somewhere else while a tool was working in it.
   async function cdp(page, method, params = {}) {
     if (released) throw new ToolError('Lit stopped you.')
     if (page.isDestroyed()) throw new ToolError('The tab closed.')
@@ -232,7 +234,10 @@ function createBrowserTools(agent) {
       timer = setTimeout(() => reject(new ToolError('The page didn’t answer in time. A dialog in Lit may be waiting for the person using it.')), ANSWER_TIME)
     })
     try {
-      return await Promise.race([page.debugger.sendCommand(method, params), late])
+      onWeb(page)
+      const answer = await Promise.race([page.debugger.sendCommand(method, params), late])
+      onWeb(page)
+      return answer
     } catch (error) {
       if (error instanceof ToolError) throw error
       if (/no node|node .*not found|could not find node|cannot find context/i.test(error.message)) throw new ToolError('That element is no longer on the page. Take a new snapshot.')
@@ -251,8 +256,11 @@ function createBrowserTools(agent) {
 
   // Only web pages are the agent's to read or use, wherever the tab has
   // gone since: never a file, nor one of Lit's or an extension's pages.
+  function onWeb(page) {
+    if (!page.isDestroyed() && !WEB_PAGE.test(page.getURL() || 'about:blank')) throw new ToolError('This tab is on a page that isn’t on the web, which agents can’t use. Use navigate to leave it, or open another tab.')
+  }
   function readable(tab) {
-    if (!WEB_PAGE.test(tab.page.getURL() || 'about:blank')) throw new ToolError('This tab is on a page that isn’t on the web, which agents can’t use. Use navigate to leave it, or open another tab.')
+    onWeb(tab.page)
     return tab
   }
 
@@ -434,6 +442,7 @@ function createBrowserTools(agent) {
     async screenshot() {
       const { page } = current()
       const image = await page.capturePage()
+      onWeb(page)
       if (image.isEmpty()) throw new ToolError('The tab has nothing on show to capture yet.')
       // At the page's own size, not the screen's pixels.
       const { width } = image.getSize()

@@ -216,6 +216,35 @@ test('a call cancelled while it waits its turn never runs', async () => {
   fs.rmSync(folder, { recursive: true })
 })
 
+test('a call cancelled while the person is asked about it never runs', async () => {
+  let allow
+  const { agents, socket, windows, folder } = setUp(() => new Promise((resolve) => { allow = () => resolve(PROFILES[0]) }))
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  client.connection.write(`${JSON.stringify({ jsonrpc: '2.0', id: 50, method: 'tools/call', params: { name: 'open', arguments: { url: 'https://example.com/' } } })}\n`)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  client.connection.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 50 } })}\n`)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  allow()
+  assert.ok(!(await client.call('tabs')).isError)
+  assert.equal(windows.opened.length, 0)
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('two connections from one harness, both new, are asked about once', async () => {
+  const { agents, socket, asked, folder } = setUp()
+  agents.enable(true)
+  await listening(agents)
+  const [one, two] = await Promise.all([connect(socket), connect(socket)])
+  const results = await Promise.all([one.call('tabs'), two.call('tabs')])
+  assert.ok(results.every((result) => !result.isError))
+  assert.deepEqual(asked, ['Claude Code'])
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
 test('turned off while a socket left behind is in the way, Lit neither listens nor removes it', async () => {
   const { agents, socket, folder } = setUp()
   fs.writeFileSync(socket, '')
