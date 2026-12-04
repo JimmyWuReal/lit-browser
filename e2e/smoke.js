@@ -662,6 +662,12 @@ test('a sent address and card are offered to be saved, then listed under their f
   // Another address, with no flat: picking it empties what the first filled there.
   await settings.executeJavaScript(`window.lit.settings.saveAddress(null, { name: 'Bo Chen', street: '9 Elm Rd', city: 'Taipei', postal: '100', country: 'Taiwan' })`)
   await settings.executeJavaScript('window.lit.settings.close()')
+  // On a fresh page, with a flat and a name already there: the place goes
+  // whole, the name is replaced.
+  await page.executeJavaScript(`location.href = '/checkout'`)
+  tab = await waitForActive(win, (each) => loaded('Checkout')(each) && !each.prompt, 'a fresh checkout')
+  page = await pageAt(tab.url)
+  await page.executeJavaScript(`street2.value = 'Apt 9'; name.value = 'Someone'; country.value = 'US'`)
   await click('zip')
   await waitFor(async () => (await listed()).length === 3, 'both addresses')
   await clickAt(list, ...await middleOf(list, '#rows .row:nth-child(2)'))

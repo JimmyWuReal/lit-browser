@@ -88,6 +88,11 @@ test('valueFor fits a street and an expiry to the field', () => {
   assert.equal(valueFor('cc-exp', values, { maxLength: 4 }, kinds()), '0427')
   assert.equal(valueFor('cc-exp', values, { maxLength: 7 }, kinds()), '04/2027')
   assert.equal(valueFor('cc-exp', values, { type: 'month' }, kinds()), '2027-04')
+  // The placeholder's year goes before what fits.
+  assert.equal(valueFor('cc-exp', values, { maxLength: 7, placeholder: 'MM / YY' }, kinds()), '04 / 27')
+  assert.equal(valueFor('cc-exp', values, { maxLength: 9, placeholder: 'MM / YYYY' }, kinds()), '04 / 2027')
+  assert.equal(valueFor('cc-exp', values, { maxLength: 5 }, kinds()), '04/27')
+  assert.equal(valueFor('cc-exp', values, { placeholder: 'MM-YY' }, kinds()), '04-27')
   assert.equal(valueFor('cc-exp-year', values, { maxLength: 2 }, kinds()), '27')
   assert.equal(valueFor('cc-exp-year', values, { placeholder: 'YY' }, kinds()), '27')
   assert.equal(valueFor('cc-exp-year', values, { tag: 'select', maxLength: 2 }, kinds()), '2027')

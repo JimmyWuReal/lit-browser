@@ -56,6 +56,10 @@ const RULES = [
   ['family-name', /\b(last ?name|family ?name|surname|lname)\b|姓氏/],
   ['name', /\b(full ?name|name|recipient)\b|姓名|收件人|氏名/],
 ]
+// The parts of where an address is, emptied when a picked one has nothing for
+// them; and what can be typed in several boxes of a few characters each.
+const PLACE = ['street-address', 'address-line1', 'address-line2', 'address-line3', 'address-level2', 'address-level1', 'postal-code', 'country']
+const SPLITS = ['cc-number', 'tel']
 // Fields that can hold any of these. Others (dates, checkboxes) never do.
 const TYPES = ['text', 'email', 'tel', 'number', 'search', '']
 
@@ -144,8 +148,10 @@ function valueFor(kind, values, { tag = 'input', type = 'text', maxLength = -1, 
     case 'cc-exp': {
       if (!year || !values['cc-exp-month']) return ''
       if (type === 'month') return `${year}-${values['cc-exp-month']}`
-      const long = maxLength >= 7 || /yyyy|aaaa|jjjj/i.test(placeholder)
       const separator = maxLength === 4 ? '' : placeholder.match(/\s*[/\-.]\s*/)?.[0] ?? '/'
+      // A year as the placeholder writes it, else four digits if they fit.
+      const said = placeholder.match(/(yyyy|aaaa|jjjj)|(yy|aa|jj)/i)
+      const long = said ? Boolean(said[1]) : maxLength >= 2 + separator.length + 4
       return `${values['cc-exp-month']}${separator}${long ? year : year.slice(2)}`
     }
     case 'cc-csc': return ''
@@ -330,8 +336,9 @@ function start({ ipcRenderer }) {
     return true
   }
   // Fills the whole part `target` is in from `values`, over what was there, so
-  // an address or card is never mixed with another; and empties what it
-  // filled before that `values` has nothing for, leaving what was typed.
+  // an address or card is never mixed with another: what `values` has nothing
+  // for is emptied if it filled it before or it is part of the place, while
+  // a name, email or phone typed stays.
   // A box of a number split in several gets its share. Answers the kinds of
   // the selects it couldn't fill.
   function fill(target, group, values, only = null) {
@@ -341,23 +348,35 @@ function start({ ipcRenderer }) {
     const { fields, kinds } = part
     for (const [i, { field, kind }] of fields.entries()) {
       if (only && !only.has(kind)) continue
-      // A card is filled whole, so its number never goes with another's expiry.
       const value = valueFor(kind, values, { tag: field.localName, type: field.type, maxLength: field.maxLength, placeholder: field.getAttribute('placeholder') || '' }, kinds)
       if (!value) {
-        // What the last one picked filled and this one has nothing for goes.
-        if (!only && filled.has(field) && !(field instanceof HTMLSelectElement) && field.value) put(field, kind, '')
+        // What the last one picked filled and this one has nothing for goes,
+        // as does any part of a place it has nothing for, so two never mix.
+        if (!only && (filled.has(field) || PLACE.includes(kind))) clear(field)
         filled.delete(field)
         continue
       }
-      // A split number: this box's share is what the boxes before it left.
+      // A number split in boxes: this box's share is what the boxes before
+      // it left.
       const run = fields.slice(0, i).reverse()
       const before = run.findIndex((each) => each.kind !== kind)
       const boxes = (before < 0 ? run : run.slice(0, before)).reverse()
-      const next = fields[i + 1]?.kind === kind
-      const share = boxes.length || next ? splitShare(value, boxes.map((each) => each.field.maxLength), field.maxLength) : value
+      const split = SPLITS.includes(kind) && (boxes.length || fields[i + 1]?.kind === kind) && [...boxes.map((each) => each.field), field].every((each) => each.maxLength > 0)
+      const share = split ? splitShare(value, boxes.map((each) => each.field.maxLength), field.maxLength) : value
       if (!put(field, kind, share) && field instanceof HTMLSelectElement) missed.add(kind)
     }
     return missed
+  }
+  // Empties a field, or a select back to its option for none, if it has one.
+  function clear(field) {
+    if (field instanceof HTMLSelectElement) {
+      const none = [...field.options].findIndex((option) => !option.value)
+      if (none >= 0 && field.selectedIndex !== none) {
+        field.selectedIndex = none
+        field.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+        field.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+    } else if (field.value) put(field, '', '')
   }
   // A split value's part for a box after boxes of `lengths`, of `length`.
   function splitShare(value, lengths, length) {
