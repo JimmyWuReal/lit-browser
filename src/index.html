@@ -179,7 +179,7 @@
       right: 4px;
       width: 20px;
       height: 20px;
-      border-radius: 6px;
+      border-radius: 999px;
       opacity: 0;
     }
     .tab.is-active .tab-close,
@@ -193,7 +193,7 @@
       right: 26px;
       width: 20px;
       height: 20px;
-      border-radius: 6px;
+      border-radius: 999px;
       animation: profile-in 200ms var(--settle);
     }
     .tab-audio[hidden] { display: none; }
@@ -205,7 +205,7 @@
     .open-downloads,
     .open-profile,
     .open-ads,
-    .open-settings { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 8px; }
+    .open-settings { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 999px; }
     .open-downloads { margin-left: auto; }
 
     /* The window's profile, shown once there is more than one. */
@@ -267,7 +267,7 @@
        profile button. */
     .extension-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
     .extension-actions:empty { display: none; }
-    .extension-action { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 8px; animation: profile-in 200ms var(--settle); }
+    .extension-action { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 999px; animation: profile-in 200ms var(--settle); }
     .extension-action img { grid-area: 1 / 1; width: 16px; height: 16px; object-fit: contain; }
     .extension-action.no-icon img { visibility: hidden; }
     .extension-action.is-off img, .extension-action.is-off .extension-letter { opacity: 0.4; filter: grayscale(1); }
@@ -277,7 +277,7 @@
       place-items: center;
       width: 16px;
       height: 16px;
-      border-radius: 4px;
+      border-radius: 50%;
       background: var(--letter);
       color: var(--text);
       font-size: 10px;
@@ -293,7 +293,7 @@
       height: 12px;
       padding: 0 3px;
       overflow: hidden;
-      border-radius: 6px;
+      border-radius: 999px;
       background: var(--badge, #5c5c5c);
       box-shadow: 0 0 0 1.5px var(--bg);
       color: #fff;
@@ -436,7 +436,7 @@
        there is no page to move from. */
     .nav { display: flex; flex: 0 0 auto; gap: 2px; margin: 0 8px 0 calc(6px - var(--edge)); }
     .nav[hidden], .home .nav { display: none; }
-    .nav .icon-button { width: 28px; height: 28px; border-radius: 8px; }
+    .nav .icon-button { width: 28px; height: 28px; border-radius: 999px; }
     /* Not `disabled`, so a button keeps focus as it runs out of pages. */
     .nav .icon-button[aria-disabled="true"] { opacity: .35; pointer-events: none; }
     /* Reload and Stop trade places as the page loads. */
@@ -473,7 +473,8 @@
       pointer-events: none;
       transition: color 200ms ease;
     }
-    .address:focus-within svg { color: var(--accent); }
+    /* :has(:focus), not :focus-within, which stays lit while the window is in the background. */
+    .address:has(:focus) svg { color: var(--accent); }
     /* Room for the star, and for the zoom button while it shows. */
     .address.has-star { --end: 38px; }
     .address.is-zoomed { --end: 92px; }
@@ -581,7 +582,7 @@
     /* Above the middle, where it looks centered and its suggestions fit. */
     .home .bar { height: calc(100vh - 38px); justify-content: center; padding: 0 16px 20vh; }
     /* Framed, home is the card a page would be, with the search box in it. */
-    .home.framed .bar { height: calc(100vh - 38px - 6px); margin: 0 6px; border-radius: 10px; background-color: var(--card); }
+    .home.framed .bar { height: calc(100vh - 38px - 6px); margin: 0 6px; border-radius: var(--round-card); background-color: var(--card); }
     .home.framed:has(.bookmarks.is-open) .bar { height: calc(100vh - 38px - 34px - 6px); margin-top: 34px; }
     /* The New tab background setting's image (--home-image, from main) fills
        the card, or unframed the window below the strip and bookmark bar,
@@ -643,7 +644,7 @@
       gap: 10px;
       padding: 0 8px;
       border: 0;
-      border-radius: 12px;
+      border-radius: var(--round-card);
       background: transparent;
       color: var(--soft);
       transition: color 200ms ease, background-color 200ms ease, transform 140ms var(--settle);
@@ -687,7 +688,7 @@
       right: 4px;
       width: 24px;
       height: 24px;
-      border-radius: 6px;
+      border-radius: 999px;
       opacity: 0;
     }
     .tile:hover .tile-more, .tile:focus-within .tile-more { opacity: 1; }
@@ -711,7 +712,8 @@
     }
     .find.is-open { display: flex; animation: find-in 240ms var(--settle); }
     .find:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .find:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-glow); }
+    /* :has(:focus), not :focus-within, which stays lit while the window is in the background. */
+    .find:has(:focus) { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-glow); }
     .home .find { display: none; }
     @keyframes find-in { from { opacity: 0; transform: translateX(8px); } }
     .find input {
@@ -766,7 +768,7 @@
       gap: 7px;
       padding: 0 9px;
       border: 0;
-      border-radius: 8px;
+      border-radius: 999px;
       background: transparent;
       color: var(--faint);
       font-size: 12px;
@@ -796,7 +798,7 @@
       transition: opacity 120ms ease-out, transform 160ms var(--settle);
     }
     .drop-mark.is-on { opacity: 1; }
-    .more-bookmarks { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 8px; }
+    .more-bookmarks { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 999px; }
     .more-bookmarks[hidden] { display: none; }
 
     /* A site's permission request: a row under the address row while the
@@ -809,8 +811,8 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 0 4px 0 12px;
-      border-radius: 10px;
+      padding: 0 4px 0 14px;
+      border-radius: 999px;
       background: var(--panel);
       box-shadow: inset 0 0 0 1px var(--line);
       animation: prompt-in 240ms var(--settle);
@@ -847,7 +849,7 @@
       height: 26px;
       padding: 0 12px;
       border: 0;
-      border-radius: 7px;
+      border-radius: 999px;
       background: transparent;
       font-size: 12px;
       font-weight: 500;
@@ -860,7 +862,7 @@
     .prompt-button:active { transform: scale(.97); transition-duration: 55ms; }
     .prompt-button.is-primary { background: var(--accent); color: var(--on-accent); box-shadow: none; }
     .prompt-button.is-primary:hover { filter: brightness(1.08); }
-    .prompt .icon-button { width: 26px; height: 26px; flex: 0 0 auto; border-radius: 7px; }
+    .prompt .icon-button { width: 26px; height: 26px; flex: 0 0 auto; border-radius: 999px; }
 
     /* A server or proxy asking for a username and password: a row in the
        prompt's place. Its height matches SIGN_IN_HEIGHT in window.js, and
@@ -876,7 +878,7 @@
       justify-content: center;
       gap: 9px;
       padding: 0 8px 0 12px;
-      border-radius: 10px;
+      border-radius: var(--round-card);
       background: var(--panel);
       box-shadow: inset 0 0 0 1px var(--line);
       animation: prompt-in 240ms var(--settle);
@@ -895,9 +897,9 @@
       min-width: 0;
       max-width: 260px;
       height: 30px;
-      padding: 0 10px;
+      padding: 0 14px;
       border: 0;
-      border-radius: 7px;
+      border-radius: 999px;
       outline: 0;
       color: var(--text);
       background: transparent;
@@ -920,7 +922,7 @@
     .failed > * { flex-shrink: 0; }
     .failed .error { flex: 1; min-height: 0; display: flex; overflow: auto; outline: 0; }
     /* In the card a framed page would be: PAGE_INSET and PAGE_RADIUS in window.js. */
-    .framed.failed .error { margin: 0 6px 6px; border-radius: 10px; background: var(--card); }
+    .framed.failed .error { margin: 0 6px 6px; border-radius: var(--round-card); background: var(--card); }
     /* In split view, in the active tab's pane (see drawPanes). */
     .split.failed .error {
       position: fixed;
@@ -974,7 +976,7 @@
     .pane {
       position: fixed;
       display: flex;
-      border-radius: 10px;
+      border-radius: var(--round-card);
       background: var(--card);
       box-shadow: 0 0 0 2px transparent;
       transition: box-shadow 200ms ease;
@@ -1013,7 +1015,7 @@
       gap: 8px;
       padding: 0 10px;
       border: 0;
-      border-radius: 8px;
+      border-radius: 999px;
       background: transparent;
       color: var(--faint);
       font-size: 12.5px;

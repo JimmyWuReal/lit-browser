@@ -21,92 +21,107 @@
     button, input { font: inherit; color: inherit; }
     button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
-    /* The popup, as in Settings: replays its keyframes on each open. */
+    /* The popup, as Settings is: the window's own color, the sidebar a
+       shade off it, a title bar, and each day's pages a card in a centered
+       column. Backdrop and panel replay their keyframes on each open. */
     .backdrop {
       position: fixed;
       inset: 0;
       display: grid;
       place-items: center;
-      padding: 16px;
+      padding: 24px;
       background: var(--scrim);
       opacity: 0;
     }
     .is-open .backdrop { opacity: 1; animation: popup-fade 160ms ease-out; }
     .panel {
       position: relative;
-      width: min(720px, 100%);
-      height: min(540px, 100%);
-      display: flex;
-      flex-direction: column;
-      border-radius: 16px;
-      background: var(--raised);
-      box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
+      width: min(1120px, 100%);
+      height: min(860px, 100%);
+      display: grid;
+      grid-template-columns: 240px minmax(0, 1fr);
+      border-radius: var(--round-popup);
+      background: var(--bg);
+      box-shadow: var(--shadow);
       overflow: hidden;
+    }
+    /* The outline, over the sidebar and the content's own backgrounds. */
+    .panel::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      border-radius: inherit;
+      box-shadow: inset 0 0 0 1px var(--line);
+      pointer-events: none;
     }
     .is-open .panel { animation: popup-in 240ms var(--settle); }
     .panel:focus { outline: 0; }
     @keyframes popup-fade { from { opacity: 0; } }
     @keyframes popup-in { from { opacity: 0; transform: scale(.96); } }
 
-    .head { display: flex; align-items: center; gap: 8px; padding: 14px 14px 0 24px; }
-    .head h1 { flex: 1; margin: 0; font-size: 15px; font-weight: 500; letter-spacing: -.015em; }
-    .tools { display: flex; flex-direction: column; gap: 10px; padding: 14px 24px 6px; }
-    .note { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--sub); }
-    .note[hidden] { display: none; }
-    .note.error { color: var(--danger); }
-
-    /* The outline button, small. */
-    .outline-button {
-      height: 32px;
-      padding: 0 12px;
+    /* The sidebar: search, then a jump to each stretch of time with how
+       many pages it has. One thumb follows the stretch in view. */
+    .sidebar { min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 14px 12px; background: color-mix(in srgb, var(--panel) 70%, var(--bg)); box-shadow: inset -1px 0 0 var(--rule); }
+    .nav { position: relative; display: flex; flex-direction: column; gap: 2px; }
+    .nav-thumb {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: var(--thumb-width);
+      height: var(--thumb-height);
+      border-radius: 999px;
+      background: var(--hover-strong);
+      transform: translate(var(--thumb-x), var(--thumb-y));
+      pointer-events: none;
+    }
+    .nav.is-ready .nav-thumb {
+      transition: transform 320ms var(--settle), width 320ms var(--settle), height 320ms var(--settle), opacity 160ms ease-out;
+    }
+    .nav:not(:has(.is-active)) .nav-thumb { opacity: 0; }
+    .nav button {
+      position: relative;
+      z-index: 1;
+      height: 34px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      flex: none;
+      padding: 0 12px 0 10px;
       border: 0;
-      border-radius: 10px;
-      color: var(--strong);
+      border-radius: 999px;
       background: transparent;
-      box-shadow: inset 0 0 0 1px var(--line);
-      cursor: pointer;
-      font-size: 12.5px;
+      color: var(--muted);
+      font-size: 13.5px;
       font-weight: 500;
       letter-spacing: -.01em;
-      transition: box-shadow 200ms ease, transform 140ms var(--settle), opacity 160ms ease-out;
-    }
-    .outline-button:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .outline-button:active:not(:disabled) { transform: scale(.97); transition-duration: 55ms; }
-    .outline-button:disabled { opacity: .4; cursor: default; }
-
-    /* The quiet icon button, for closing and removing. */
-    .icon-button {
-      display: grid;
-      place-items: center;
-      width: 28px;
-      height: 28px;
-      flex: 0 0 auto;
-      padding: 0;
-      border: 0;
-      border-radius: 8px;
-      background: transparent;
-      color: var(--soft);
-      box-shadow: inset 0 0 0 1px transparent;
+      text-align: left;
+      white-space: nowrap;
       cursor: pointer;
-      transition: color 180ms ease-out, box-shadow 200ms ease, opacity 160ms ease-out, transform 140ms var(--settle);
+      transition: color 260ms ease;
     }
-    .icon-button:hover { color: var(--strong); box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .icon-button:active { transform: scale(.94); }
+    /* The icon takes the label's color; the count sits at the right. */
+    .nav button svg { flex: 0 0 auto; }
+    .nav button span { flex: 1; }
+    .nav button small { font: 400 11px/1 'DM Mono', ui-monospace, monospace; color: var(--dim); font-variant-numeric: tabular-nums; }
+    .nav button:not(.is-active):hover { color: var(--text); }
+    .nav button.is-active { color: var(--strong); }
+    .nav button.is-active svg { color: var(--accent); }
 
-    /* The search field, at a compact height. */
+    /* The search field, at the sidebar's height. */
     .search-field { position: relative; }
     .search-field input {
       -webkit-appearance: none;
       appearance: none;
       width: 100%;
-      height: 40px;
-      padding: 0 40px 0 38px;
+      height: 36px;
+      padding: 0 32px 0 34px;
       border: 0;
       border-radius: 999px;
       outline: 0;
       color: var(--text);
       background: transparent;
-      font-size: 13px;
+      font-size: 13.5px;
       letter-spacing: -.01em;
       box-shadow: inset 0 0 0 1px var(--line);
       transition: box-shadow 200ms ease;
@@ -114,16 +129,17 @@
     }
     .search-field input::placeholder { color: var(--dim); }
     .search-field input:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .search-field input:focus { box-shadow: inset 0 0 0 1px var(--line-live); }
+    .search-field input:focus { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-glow); }
     .search-field input::-webkit-search-cancel-button { display: none; }
-    .search-icon { position: absolute; top: 50%; left: 14px; color: var(--dim); transform: translateY(-50%); pointer-events: none; transition: color 200ms ease; }
-    .search-field:focus-within .search-icon { color: var(--accent); }
+    .search-icon { position: absolute; top: 50%; left: 12px; color: var(--dim); transform: translateY(-50%); pointer-events: none; transition: color 200ms ease; }
+    /* :has(:focus), not :focus-within, which stays lit while the window is in the background. */
+    .search-field:has(:focus) .search-icon { color: var(--accent); }
     .search-clear {
       position: absolute;
-      top: 7px;
-      right: 7px;
-      width: 26px;
-      height: 26px;
+      top: 6px;
+      right: 6px;
+      width: 24px;
+      height: 24px;
       display: grid;
       place-items: center;
       padding: 0;
@@ -140,50 +156,73 @@
     .search-field.has-value .search-clear { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
     .search-clear:hover { color: var(--strong); background: var(--press); }
 
-    /* Pages, grouped by day. A row opens its page; its remove button shows
-       on hover or keyboard focus, and always on touch. */
-    .list { flex: 1; min-height: 0; overflow: auto; padding: 8px 24px 24px; scroll-padding-top: 36px; }
-    /* The day stays at the top while its own pages scroll under it. */
-    .day {
-      position: sticky;
-      top: -8px;
-      z-index: 1;
-      margin: 0;
-      padding: 12px 0 6px;
-      background: var(--raised);
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--sub);
-      letter-spacing: -.01em;
+    /* The title bar, after where it is ("History / Today", the stretch in
+       view), with Clear History beside the close button. */
+    .content { min-height: 0; display: flex; flex-direction: column; }
+    .bar {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      height: 56px;
+      padding: 0 60px 0 24px;
+      box-shadow: inset 0 -1px 0 var(--rule);
     }
-    .day-group + .day-group { margin-top: 6px; }
-    .day-group:first-child { margin-top: -4px; }
-    .rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-    .row { display: flex; align-items: center; gap: 8px; }
+    .bar h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: 13.5px; font-weight: 500; letter-spacing: -.01em; color: var(--strong); white-space: nowrap; text-overflow: ellipsis; }
+    .bar h2:has(#where:not(:empty)) .trail { color: var(--muted); font-weight: 400; }
+    #where:not(:empty)::before { content: '\00a0\00a0/\00a0\00a0' / ''; color: var(--muted); font-weight: 400; white-space: pre; }
+
+    /* Pages scroll under the bar in a centered column: a note if there is
+       one, then each day's title and its card, a row per page split by
+       hairlines. A row opens its page; its remove button shows on hover or
+       keyboard focus, and always on touch. */
+    .scroller { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 36px 40px 48px; scroll-padding-block: 24px; }
+    .column { width: 100%; max-width: 760px; margin: 0 auto; }
+    .note { margin: 0 2px 24px; font-size: 12px; line-height: 1.55; color: var(--sub); }
+    .note[hidden] { display: none; }
+    .note.error { color: var(--danger); }
+    .list { display: flex; flex-direction: column; gap: 36px; }
+    .day { margin: 0 0 12px 2px; font-size: 14.5px; font-weight: 500; letter-spacing: -.01em; color: var(--strong); }
+    .rows {
+      display: flex;
+      flex-direction: column;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      border-radius: var(--round-card);
+      background: var(--card);
+      box-shadow: inset 0 0 0 1px var(--rule);
+    }
+    .row { display: flex; align-items: center; gap: 6px; padding-right: 12px; transition: background-color 160ms ease-out; }
+    .row + .row { box-shadow: inset 0 1px 0 var(--rule); }
+    .row:first-child { border-radius: var(--round-card) var(--round-card) 0 0; }
+    .row:last-child { border-bottom-left-radius: var(--round-card); border-bottom-right-radius: var(--round-card); }
+    .row:hover { background: var(--hover); }
     .page {
       flex: 1;
       min-width: 0;
       display: flex;
       align-items: baseline;
-      gap: 12px;
-      padding: 8px 0;
+      gap: 16px;
+      padding: 13px 0 13px 20px;
       border: 0;
+      border-radius: 12px;
       background: transparent;
       text-align: left;
       cursor: pointer;
     }
-    .page:focus-visible { outline-offset: 2px; border-radius: 6px; }
-    .page-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
+    .page:focus-visible { outline-offset: -2px; }
+    .page-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; }
     .page strong {
       flex: 0 1 auto;
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      font-size: 13px;
+      font-size: 13.5px;
       font-weight: 400;
       letter-spacing: -.01em;
-      color: var(--soft);
+      color: var(--text);
       transition: color 200ms ease;
     }
     .page small {
@@ -195,21 +234,60 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      font-size: 11.5px;
+      font-size: 12px;
       color: var(--sub);
       transition: color 200ms ease;
     }
     .page:hover strong { color: var(--strong); }
     .page:hover small { color: var(--soft); }
-    .time { flex: 0 0 auto; font: 400 11px/1 'DM Mono', ui-monospace, monospace; color: var(--sub); font-variant-numeric: tabular-nums; }
+    .time { flex: 0 0 auto; font: 400 11.5px/1 'DM Mono', ui-monospace, monospace; color: var(--sub); font-variant-numeric: tabular-nums; }
     @media (hover: hover) {
       .row .remove { opacity: 0; }
       .row:hover .remove, .row:focus-within .remove { opacity: 1; }
     }
-    .more { margin-top: 14px; }
+    .more { align-self: center; }
+
+    /* The outline button, small. */
+    .outline-button {
+      height: 32px;
+      padding: 0 14px;
+      border: 0;
+      border-radius: 999px;
+      color: var(--strong);
+      background: transparent;
+      box-shadow: inset 0 0 0 1px var(--line);
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 500;
+      letter-spacing: -.01em;
+      white-space: nowrap;
+      transition: box-shadow 200ms ease, transform 140ms var(--settle), opacity 160ms ease-out;
+    }
+    .outline-button:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .outline-button:active:not(:disabled) { transform: scale(.97); transition-duration: 55ms; }
+    .outline-button:disabled { opacity: .4; cursor: default; }
+
+    /* The quiet icon button, for closing and removing. */
+    .icon-button {
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      flex: 0 0 auto;
+      padding: 0;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--soft);
+      cursor: pointer;
+      transition: color 180ms ease-out, background-color 200ms ease, opacity 160ms ease-out, transform 140ms var(--settle);
+    }
+    .icon-button:hover { color: var(--strong); background: var(--hover-strong); }
+    .icon-button:active { transform: scale(.94); }
+    .close { position: absolute; top: 14px; right: 14px; z-index: 2; }
 
     /* The empty state. */
-    .empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 64px 24px; text-align: center; }
+    .empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 96px 24px 48px; text-align: center; }
     .empty-state strong { font-size: 14px; font-weight: 500; color: var(--strong); }
     .empty-state p { max-width: 36ch; margin: 0; font-size: 12.5px; line-height: 1.7; color: var(--sub); }
     .empty-state .outline-button { margin-top: 12px; }
@@ -218,7 +296,7 @@
     .confirm-backdrop {
       position: absolute;
       inset: 0;
-      z-index: 3;
+      z-index: 4;
       display: grid;
       place-items: center;
       padding: 16px;
@@ -232,7 +310,7 @@
       flex-direction: column;
       gap: 6px;
       padding: 20px;
-      border-radius: 16px;
+      border-radius: var(--round-popup);
       background: var(--raised);
       box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
       animation: popup-in 240ms var(--settle);
@@ -244,10 +322,25 @@
     .confirm-actions .outline-button.is-danger { color: #fff; background: var(--danger-fill); box-shadow: none; transition: background-color 200ms ease, transform 140ms var(--settle); }
     .confirm-actions .outline-button.is-danger:hover { background: #ec5d61; }
 
+    /* Short windows scroll the jumps. */
+    @media (max-height: 570px) {
+      .nav { min-height: 0; overflow: hidden auto; scrollbar-width: none; }
+    }
+
+    /* Narrow windows put the jumps in a row above the pages, as Settings
+       does its sections. */
     @media (max-width: 600px) {
-      .head { padding-left: 16px; }
-      .tools, .list { padding-left: 16px; padding-right: 16px; }
-      .page-text { flex-direction: column; gap: 3px; }
+      .panel { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+      .sidebar { padding: 14px 12px 8px; gap: 10px; box-shadow: inset 0 -1px 0 var(--rule); }
+      /* Clear of the close button. */
+      .search-field { margin-right: 36px; }
+      .nav { flex-direction: row; align-items: center; overflow: auto hidden; scrollbar-width: none; }
+      .nav button small { display: none; }
+      .bar { height: 48px; padding: 0 16px; }
+      .scroller { padding: 20px 16px 28px; }
+      .list { gap: 28px; }
+      .page { padding-left: 16px; }
+      .page-text { flex-direction: column; align-items: stretch; gap: 3px; }
       .page small { flex: 0 0 auto; max-width: 100%; }
     }
 
@@ -262,29 +355,38 @@
 </head>
 <body>
   <div class="backdrop" id="backdrop">
-    <div class="panel" id="panel" role="dialog" aria-modal="true" aria-labelledby="history-title" tabindex="-1">
-      <div class="head">
-        <h1 id="history-title">History</h1>
-        <button class="outline-button" id="clear" type="button">Clear History</button>
-        <button class="icon-button" id="close" type="button" aria-label="Close history">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
-        </button>
-      </div>
-      <div class="tools">
+    <div class="panel" id="panel" role="dialog" aria-modal="true" aria-label="History" tabindex="-1">
+      <div class="sidebar">
         <div class="search-field" id="search-field">
           <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
-          <input id="search" type="search" placeholder="Search history" aria-label="Search history" spellcheck="false" autocomplete="off">
+          <input id="search" type="search" placeholder="Search" aria-label="Search history" spellcheck="false" autocomplete="off">
           <button class="search-clear" id="search-clear" type="button" aria-label="Clear search" tabindex="-1">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
           </button>
         </div>
-        <p class="note" id="off-note" hidden>Save history is off in Settings, so new pages and closed tabs aren’t remembered.</p>
-        <p class="note error" id="error" role="alert" hidden></p>
+        <nav class="nav" id="nav" aria-label="Jump to">
+          <span class="nav-thumb" id="nav-thumb" aria-hidden="true"></span>
+        </nav>
       </div>
-      <div class="list" id="list"></div>
+      <div class="content">
+        <div class="bar">
+          <h2><span class="trail">History</span><span id="where"></span></h2>
+          <button class="outline-button" id="clear" type="button">Clear History</button>
+        </div>
+        <div class="scroller" id="scroller">
+          <div class="column">
+            <p class="note" id="off-note" hidden>Save history is off in Settings, so new pages and closed tabs aren’t remembered.</p>
+            <p class="note error" id="error" role="alert" hidden></p>
+            <div class="list" id="list"></div>
+          </div>
+        </div>
+      </div>
+      <button class="icon-button close" id="close" type="button" aria-label="Close history">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+      </button>
 
       <div class="confirm-backdrop" id="confirm" hidden>
         <div class="confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-note">
@@ -307,11 +409,17 @@
   <script>
     // Draws the pages main keeps (src/history.js), newest first, grouped by
     // day. Clicking a page opens it in the current tab; ⌘-click opens it in
-    // a background tab and keeps History open.
+    // a background tab and keeps History open. The sidebar jumps to each
+    // stretch of time (RANGES); its thumb and the title bar follow the one
+    // in view.
     const history = window.lit.history
     const backdrop = document.getElementById('backdrop')
     const panel = document.getElementById('panel')
     const list = document.getElementById('list')
+    const scroller = document.getElementById('scroller')
+    const where = document.getElementById('where')
+    const nav = document.getElementById('nav')
+    const navThumb = document.getElementById('nav-thumb')
     const search = document.getElementById('search')
     const searchField = document.getElementById('search-field')
     const clear = document.getElementById('clear')
@@ -348,6 +456,29 @@
       const sameYear = new Date(day).getFullYear() === new Date(today).getFullYear()
       return new Date(day).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', ...(!sameYear && { year: 'numeric' }) })
     }
+    // The stretches of time the sidebar jumps to, newest first, with their
+    // icons (Lucide's). A page's is by calendar days before today: 0, 1,
+    // up to 6, up to 29, or more.
+    const RANGES = [
+      { id: 'today', title: 'Today', upTo: 0, icon: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>' },
+      { id: 'yesterday', title: 'Yesterday', upTo: 1, icon: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>' },
+      { id: 'week', title: 'Past Week', upTo: 6, icon: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>' },
+      { id: 'month', title: 'Past Month', upTo: 29, icon: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/>' },
+      { id: 'older', title: 'Older', upTo: Infinity, icon: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>' },
+    ]
+    // Counted in UTC so a daylight saving change doesn't make a day 23 or
+    // 25 hours.
+    const dayNumber = (time) => { const day = new Date(time); return Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()) / 864e5 }
+    const rangeOf = (time) => {
+      const days = dayNumber(Date.now()) - dayNumber(time)
+      return RANGES.find((range) => days <= range.upTo).id
+    }
+    function rangeIcon(paths) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      for (const [name, value] of Object.entries({ width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(name, value)
+      svg.innerHTML = paths
+      return svg
+    }
     const timeLabel = (time) => new Date(time).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 
     function matches() {
@@ -382,13 +513,14 @@
     // Redraws the list. Focus stays on the same page when it is still
     // there, so removing or a change from another window keeps your place.
     function draw(focusUrl = document.activeElement?.closest?.('.row')?.querySelector('.page')?.dataset.url) {
-      const top = list.scrollTop
+      const top = scroller.scrollTop
       const found = matches()
       clear.disabled = state.entries.length === 0 && !state.closedTabs
       document.getElementById('off-note').hidden = state.enabled
       const error = document.getElementById('error')
       error.textContent = state.error || ''
       error.hidden = !state.error
+      drawNav(found)
       if (!found.length) {
         const empty = el('div', 'empty-state')
         if (search.value.trim()) {
@@ -411,6 +543,7 @@
         if (label !== day) {
           day = label
           const group = el('section', 'day-group')
+          group.dataset.range = rangeOf(entry.time)
           rows = el('ul', 'rows')
           group.append(el('h2', 'day', label), rows)
           children.push(group)
@@ -424,8 +557,90 @@
         children.push(more)
       }
       list.replaceChildren(...children)
-      list.scrollTop = top
+      scroller.scrollTop = top
+      follow()
       if (focusUrl) list.querySelector(`.page[data-url="${CSS.escape(focusUrl)}"]`)?.focus()
+    }
+
+    // A jump for each stretch of time with pages in it (or matches, while
+    // searching), with how many.
+    let active = null
+    function drawNav(found) {
+      const counts = new Map()
+      for (const entry of found) {
+        const id = rangeOf(entry.time)
+        counts.set(id, (counts.get(id) || 0) + 1)
+      }
+      nav.replaceChildren(navThumb, ...RANGES.filter((range) => counts.has(range.id)).map((range) => {
+        const button = el('button')
+        button.type = 'button'
+        button.dataset.range = range.id
+        button.append(rangeIcon(range.icon), el('span', '', range.title), el('small', '', counts.get(range.id).toLocaleString()))
+        button.addEventListener('click', () => jump(range.id, found))
+        return button
+      }))
+      setActive(null)
+    }
+
+    // How far below the scroller's top a day's title sits once jumped to,
+    // and how near the top it must be to count as the one in view.
+    const JUMP_GAP = 24
+    // Marks the stretch whose pages are at the top, or the last one once
+    // the pages are scrolled to their end.
+    function follow() {
+      const groups = [...list.querySelectorAll('.day-group')]
+      if (!groups.length) return setActive(null)
+      const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+      const top = atEnd ? groups.at(-1) : groups.findLast((group) => group.offsetTop <= scroller.scrollTop + JUMP_GAP * 2) || groups[0]
+      setActive(top.dataset.range)
+    }
+    // Slides the thumb to a stretch, and names it in the title bar.
+    function setActive(id) {
+      if (id === active) return
+      active = id
+      where.textContent = RANGES.find((range) => range.id === id)?.title || ''
+      for (const button of nav.querySelectorAll('button')) button.classList.toggle('is-active', button.dataset.range === id)
+      placeThumb()
+    }
+    function placeThumb() {
+      const button = nav.querySelector('.is-active')
+      if (!button) return
+      navThumb.style.setProperty('--thumb-x', `${button.offsetLeft}px`)
+      navThumb.style.setProperty('--thumb-y', `${button.offsetTop}px`)
+      navThumb.style.setProperty('--thumb-width', `${button.offsetWidth}px`)
+      navThumb.style.setProperty('--thumb-height', `${button.offsetHeight}px`)
+      // Lands in place the first time, then slides.
+      if (!nav.classList.contains('is-ready')) {
+        navThumb.getBoundingClientRect()
+        requestAnimationFrame(() => nav.classList.add('is-ready'))
+      }
+      // Kept in view where the jumps scroll: a narrow window's row, or a
+      // short window's column.
+      if (button.offsetLeft < nav.scrollLeft || button.offsetLeft + button.offsetWidth > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = button.offsetLeft - 8
+      if (button.offsetTop < nav.scrollTop || button.offsetTop + button.offsetHeight > nav.scrollTop + nav.clientHeight) nav.scrollTop = button.offsetTop - 8
+    }
+    // A narrow window lays the jumps in a row.
+    new ResizeObserver(placeThumb).observe(nav)
+    // While a jump scrolls, the thumb stays on where it's going.
+    let jumping = false
+    scroller.addEventListener('scroll', () => { if (!jumping) follow() })
+    scroller.addEventListener('scrollend', () => { jumping = false; follow() })
+
+    // Scrolls to a stretch's first day, drawing more pages first if it
+    // isn't drawn yet.
+    function jump(id, found) {
+      const first = found.findIndex((entry) => rangeOf(entry.time) === id)
+      if (first >= shown) {
+        shown = first + PAGE
+        draw()
+      }
+      const group = list.querySelector(`.day-group[data-range="${id}"]`)
+      if (!group) return
+      const top = Math.max(0, Math.min(group.offsetTop - JUMP_GAP, scroller.scrollHeight - scroller.clientHeight))
+      setActive(id)
+      if (Math.abs(scroller.scrollTop - top) < 1) return
+      jumping = true
+      scroller.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
     }
 
     // Focus moves to the next page (or the one before) so the keyboard
@@ -518,8 +733,8 @@
       searchField.classList.remove('has-value')
       searchClear.tabIndex = -1
       shown = PAGE
+      scroller.scrollTop = 0
       draw(null)
-      list.scrollTop = 0
       document.body.classList.remove('is-open')
       document.body.getBoundingClientRect()
       document.body.classList.add('is-open')

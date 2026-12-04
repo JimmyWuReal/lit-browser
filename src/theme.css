@@ -56,6 +56,14 @@
   --danger: #ff8a80;
   --danger-fill: #e5484d;
   --warn: #f0b866;
+
+  /* Corners. Controls (buttons, fields, rows, chips, segmented controls)
+     are fully round, 999px, like the address bar; what holds them is
+     rounded to match. A card or box on a page, a tile, and the framed page
+     (PAGE_RADIUS in src/window.js, keep in sync): */
+  --round-card: 16px;
+  /* A popup, panel or menu over the window. */
+  --round-popup: 24px;
 }
 
 @media (prefers-color-scheme: light) {

@@ -428,7 +428,8 @@ test('an address typed loads its page, which History then suggests', async (win)
 })
 
 test('a wide segmented setting goes under its note, and a toggle stays beside its own', async (win) => {
-  win.setContentSize(1100, 700)
+  // Narrow enough that Sleep tabs' choices would squeeze its note.
+  win.setContentSize(820, 700)
   await lit(win, 'openSettings')
   const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
   // Each row's note, and its control: whether it starts below the note.
@@ -440,6 +441,36 @@ test('a wide segmented setting goes under its note, and a toggle stays beside it
   })()`)
   assert.equal(await below('Sleep tabs'), true)
   assert.equal(await below('Vertical tabs'), false)
+  clickMenu('Settings…', win)
+})
+
+test('a long note hides behind an info icon that shows it in a tip', async (win) => {
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  const shown = await settings.executeJavaScript(`(async () => {
+    [...document.querySelectorAll('.nav button')].find((button) => button.textContent.trim() === 'Tabs').click()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const row = (label) => [...document.querySelectorAll('.control-row')].find((each) => each.querySelector('strong')?.textContent === label)
+    const sleep = row('Sleep tabs')
+    const tip = document.getElementById('tip')
+    const before = tip.matches(':popover-open')
+    sleep.querySelector('.info-button').focus()
+    const words = tip.matches(':popover-open') && tip.textContent
+    sleep.querySelector('.info-button').blur()
+    return {
+      before,
+      words,
+      after: tip.matches(':popover-open'),
+      sleepNote: sleep.querySelector('.control-text > span:not(.error)')?.textContent,
+      verticalNote: row('Vertical tabs').querySelector('.info-button') ? null : row('Vertical tabs').querySelector('.control-text > span')?.textContent,
+    }
+  })()`)
+  assert.equal(shown.before, false)
+  assert.match(shown.words, /^Tabs you haven’t looked at/)
+  assert.equal(shown.after, false)
+  // Only the long note moves; a short one stays under its label.
+  assert.equal(shown.sleepNote, undefined)
+  assert.ok(shown.verticalNote)
   clickMenu('Settings…', win)
 })
 
