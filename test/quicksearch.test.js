@@ -120,6 +120,8 @@ test('a built-in site can change, and goes back as it comes', () => {
   // Set back by hand or with remove, it is no longer saved as changed.
   assert.deepEqual(put(store, 'wikipedia', { name: 'Wikipedia', aliases: 'wiki w', search: SITES[1].search }).store.sites, [])
   assert.deepEqual(remove(store, 'wikipedia').sites, [])
+  // Set back, it stays off if it was.
+  assert.deepEqual(remove(setOn(store, 'wikipedia', false), 'wikipedia'), { sites: [], off: ['wikipedia'] })
 })
 
 test('a site turned off is listed but reaches nothing', () => {

@@ -226,8 +226,8 @@ function setOn(store, id, on) {
 }
 
 // The store without site `id`: one added is gone, a built-in one is back to
-// how it comes, on.
-const remove = (store, id) => ({ sites: store.sites.filter((site) => site.id !== id), off: store.off.filter((each) => each !== id) })
+// how it comes, still on or off as it was.
+const remove = (store, id) => ({ sites: store.sites.filter((site) => site.id !== id), off: BUILT_IN.has(id) ? store.off : store.off.filter((each) => each !== id) })
 
 // A store from a file, keeping what makes sense: each site that is valid,
 // with only shortcuts no earlier one has, and off ids of sites there are.

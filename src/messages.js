@@ -229,7 +229,7 @@ function registerMessages({
   ipcMain.handle('autofill-remove', fromSettings((c, id) => settingsState(c.profile, setAutofill(c.profile, autofill.remove(c.profile.autofill, id)) ? undefined : 'Couldn’t save autofill, so nothing was removed.')))
   // Quick search sites: changing one or adding one (`id` null adds),
   // turning one off or on, and removing one (a built-in one goes back to how
-  // it comes). Each answers with the state, with `error` if nothing changed.
+  // it comes, on or off as it was). Each answers with the state, with `error` if nothing changed.
   const saveQuickSearch = (c, next, error) => {
     if (error) return settingsState(c.profile, error)
     if (next === c.profile.quickSearch) return settingsState(c.profile)

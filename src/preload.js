@@ -220,7 +220,7 @@ contextBridge.exposeInMainWorld('lit', {
     // Quick search sites (state.quickSearchSites, see forSettings in
     // src/quicksearch.js). Saving takes the id of the one to change, or null
     // to add one, and { name, aliases, search }; removing one added deletes
-    // it, and a built-in one goes back to how it comes. Each answers with
+    // it, and a built-in one goes back to how it comes, on or off as it was. Each answers with
     // the state, with `error` if nothing changed.
     saveQuickSite: (id, values) => ipcRenderer.invoke('quick-search-save', id, values),
     switchQuickSite: (id, on) => ipcRenderer.invoke('quick-search-switch', id, on),
