@@ -18,7 +18,7 @@
       --line-live: rgba(255, 255, 255, .72);
       --settle: cubic-bezier(.22, 1, .36, 1);
       /* How far the toolbar's rows keep from the window's sides: in line
-         with a framed page's card (PAGE_INSET in main.js), else roomier. */
+         with a framed page's card (PAGE_INSET in window.js), else roomier. */
       --edge: 12px;
     }
     .framed { --edge: 6px; }
@@ -29,7 +29,7 @@
     button:focus-visible { outline: 2px solid rgba(255, 255, 255, .8); outline-offset: -2px; }
 
     /* The tab strip is the window's title bar, so it drags the window.
-       Its height matches STRIP_HEIGHT in main.js; 80px clears the macOS
+       Its height matches STRIP_HEIGHT in window.js; 80px clears the macOS
        window buttons. */
     .strip {
       height: 38px;
@@ -393,7 +393,7 @@
     .vertical .tab::before { top: -2px; bottom: auto; }
     .vertical .tab::after { top: auto; bottom: -2px; }
     /* The sidebar's right edge, to drag to resize it (see resizeSidebar in
-       main.js); a double-click resets it, and ← and → move it too. It
+       window.js); a double-click resets it, and ← and → move it too. It
        straddles the edge, into the framed page's gap. Its line shows, like
        split view's divider's, only while it is pointed at or in use, and
        it is not there while the sidebar is hidden or a narrow window keeps
@@ -426,7 +426,7 @@
     .sidebar-edge:focus-visible::before,
     .sidebar-edge.is-dragging::before { opacity: 1; height: 44px; }
 
-    /* The address row. With the strip, it matches BAR_HEIGHT in main.js. */
+    /* The address row. With the strip, it matches BAR_HEIGHT in window.js. */
     .bar {
       height: 44px;
       display: flex;
@@ -752,7 +752,7 @@
     .find .icon-button:disabled { opacity: .4; pointer-events: none; }
 
     /* The bookmark bar: a row under the address row (over the home search
-       box, at its top). Its height matches BOOKMARKS_HEIGHT in main.js. What
+       box, at its top). Its height matches BOOKMARKS_HEIGHT in window.js. What
        doesn't fit is listed by the button at its end. */
     .bookmarks { display: none; height: 34px; align-items: center; gap: 2px; padding: 0 var(--edge) 6px; }
     .bookmarks.is-open { display: flex; }
@@ -802,7 +802,7 @@
     .more-bookmarks[hidden] { display: none; }
 
     /* A site's permission request: a row under the address row while the
-       active tab asks. Its height matches PROMPT_HEIGHT in main.js, which
+       active tab asks. Its height matches PROMPT_HEIGHT in window.js, which
        moves the page down by it. */
     .prompt { display: none; height: 44px; padding: 0 var(--edge) 8px; }
     .prompt.is-open { display: block; }
@@ -865,7 +865,7 @@
     .prompt .icon-button { width: 26px; height: 26px; flex: 0 0 auto; border-radius: 7px; }
 
     /* A server or proxy asking for a username and password: a row in the
-       prompt's place. Its height matches SIGN_IN_HEIGHT in main.js, and
+       prompt's place. Its height matches SIGN_IN_HEIGHT in window.js, and
        SIGN_IN_NOTE more with a note. */
     .sign-in { display: none; height: 88px; padding: 0 var(--edge) 8px; }
     .sign-in.is-open { display: block; }
@@ -922,7 +922,7 @@
     .failed { display: flex; flex-direction: column; height: 100vh; }
     .failed > * { flex-shrink: 0; }
     .failed .error { flex: 1; min-height: 0; display: flex; overflow: auto; outline: 0; }
-    /* In the card a framed page would be: PAGE_INSET and PAGE_RADIUS in main.js. */
+    /* In the card a framed page would be: PAGE_INSET and PAGE_RADIUS in window.js. */
     .framed.failed .error { margin: 0 6px 6px; border-radius: 10px; background: #111; }
     .private.framed.failed .error { background: #14111c; }
     /* In split view, in the active tab's pane (see drawPanes). */
@@ -967,7 +967,7 @@
     .outline-button:active { transform: scale(.97); transition-duration: 55ms; }
 
     /* Split view: the cards main lays its pages over, at the places it
-       sends (SPLIT_GAP in main.js), and the dividers in the gaps between
+       sends (SPLIT_GAP in window.js), and the dividers in the gaps between
        them: standing up between panes side by side, lying down between
        panes one above another.
        The active page has a ring around it, in the gap. A page not on show
@@ -1058,7 +1058,7 @@
     /* A private window (?private in its address, from main) is a shade of
        violet instead of grey, with a Private badge in the strip and a note
        under the home search box. Its background matches the window's in
-       main.js. */
+       window.js. */
     .private {
       --line: rgba(196, 181, 253, .2);
       --line-hover: rgba(196, 181, 253, .38);
@@ -1328,7 +1328,7 @@
   </template>
 
   <script>
-    // A private window says so in its address (see createWindow in main.js).
+    // A private window says so in its address (see createWindow in window.js).
     const isPrivate = new URLSearchParams(location.search).has('private')
     const homeLabel = isPrivate ? 'Search privately or enter address' : 'Search or enter address'
     if (isPrivate) {
@@ -2352,7 +2352,7 @@
 
     // Dragging a tab along the strip moves it there. Near an end, Chromium
     // scrolls a strip with more past it. Dragged over the pages, it splits
-    // them (see dragTab in main.js).
+    // them (see dragTab in window.js).
     const strip = document.getElementById('strip')
     let draggedTab = null
     // The tab it would land before at the pointer, null for last, or

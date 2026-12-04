@@ -1,6 +1,6 @@
 // Cookies, for the Cookies section of Settings: a profile's cookies grouped
 // by the domain they belong to, and which ones a removal names. Main reads
-// and removes them through the profile's session (see cookiesState in main).
+// and removes them through the profile's session (see src/site-cookies.js).
 // Plain Node, so it is tested in test/cookies.test.js.
 
 // Longer values are cut, so a list of thousands stays small to send.

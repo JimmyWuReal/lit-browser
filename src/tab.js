@@ -1,4 +1,4 @@
-// A tab and the page in it. Its window (createWindow in src/main.js) owns
+// A tab and the page in it. Its window (createWindow in src/window.js) owns
 // the list of tabs, which one is active, where pages go and what is around
 // them: the toolbar, popups, split view, the lists laid over pages. A tab
 // owns everything about its own page, from its first load to its close:
@@ -201,7 +201,7 @@ class Tab {
       // page left asks no more (askSignIn); a load only stopped drops its own
       // (did-stop-loading).
       if (!isSameDocument) { this.leaving = true; this.dropSignIns() }
-      // For onAppRedirect in main. Read now: a frame can be gone by the time
+      // For onAppRedirect in src/permission-requests.js. Read now: a frame can be gone by the time
       // its navigation redirects. A new page cancels the one still on its
       // way, so this is the latest's; a move within the page (#section)
       // leaves it loading, so it changes nothing here.
@@ -824,7 +824,7 @@ class Tab {
     return (await this.leavePictureInPicture()) || this.enterPictureInPicture()
   }
 
-  // The tab was left for another (see reveal in main): a video playing with
+  // The tab was left for another (see reveal in src/window.js): a video playing with
   // sound goes on in picture in picture, as the Picture in picture setting
   // says, and comes back into the page when the tab is shown again.
   async leftSight() {

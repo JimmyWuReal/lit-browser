@@ -2,7 +2,8 @@
 // what to ask (suggestionsUrl), whether to ask at all (wanted), and the
 // searches its answer holds (parse). Every engine answers in the OpenSearch
 // suggestions format, [typed, [suggestion, ...], ...]. Plain Node, so it is
-// tested in test/search-suggestions.test.js; main does the fetching.
+// tested in test/search-suggestions.test.js; src/suggestion-list.js does
+// the fetching.
 const { engineOf, isAddress } = require('./url')
 
 // How many searches the list shows at most, after bookmarks and history.
