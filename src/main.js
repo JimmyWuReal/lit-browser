@@ -253,7 +253,7 @@ function newWindow(profile) {
     show: !quiet,
     fullscreenable: !quiet,
     title: 'Lit',
-    backgroundColor: '#090909',
+    backgroundColor: '#000',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 12 },
     webPreferences: { preload: PRELOAD },
@@ -2026,7 +2026,7 @@ function createWindow({ key = nextWindowKey++, profile = currentProfile, isPriva
     minWidth: 480,
     minHeight: 320,
     // Matches body's background in index.html.
-    backgroundColor: isPrivate ? '#0c0a12' : '#090909',
+    backgroundColor: isPrivate ? '#0c0a12' : '#000',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 12 },
     // A private window's own pages (toolbar, popups, suggestions) use its
