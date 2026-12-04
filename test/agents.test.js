@@ -196,6 +196,26 @@ test('calls queued behind a refusal get it too, without asking again', async () 
   fs.rmSync(folder, { recursive: true })
 })
 
+test('a call cancelled while it waits its turn never runs', async () => {
+  let allow
+  const { agents, socket, windows, folder } = setUp(() => new Promise((resolve) => { allow = () => resolve(PROFILES[0]) }))
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  const first = client.call('tabs')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  // The open, queued behind the question, is cancelled before its turn.
+  client.connection.write(`${JSON.stringify({ jsonrpc: '2.0', id: 50, method: 'tools/call', params: { name: 'open', arguments: { url: 'https://example.com/' } } })}\n`)
+  client.connection.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 50 } })}\n`)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  allow()
+  assert.ok(!(await first).isError)
+  assert.ok(!(await client.call('tabs')).isError)
+  assert.equal(windows.opened.length, 0)
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
 test('turned off while a socket left behind is in the way, Lit neither listens nor removes it', async () => {
   const { agents, socket, folder } = setUp()
   fs.writeFileSync(socket, '')
@@ -217,8 +237,12 @@ test('Stop in its window lets the agent go, and forgets it was allowed', async (
   await client.call('open', { url: 'https://example.com/' })
   const other = await connect(socket, 'other-agent')
   await other.call('tabs')
+  // Another connection from the same harness, let in by the same answer,
+  // with no window of its own yet.
+  const twin = await connect(socket)
+  assert.ok(!(await twin.call('tabs')).isError)
   agents.stopIn(windows.opened[0])
-  await client.closed
+  await Promise.all([client.closed, twin.closed])
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder, 'agents.json'), 'utf8')), { 'other-agent': 'default' })
   // The other agent, which has no window there, keeps working.
   assert.ok(!(await other.call('tabs')).isError)

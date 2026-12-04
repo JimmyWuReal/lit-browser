@@ -12,8 +12,9 @@
 // harness. The agent then works in a window of its own in that profile,
 // signed in to what the profile is, in tabs marked as its own, and only in
 // those: never another tab, a private window, or the profile's saved
-// passwords, addresses and cards. Stop, in its window, disconnects it and
-// forgets the answer, so it asks again next time.
+// passwords, addresses and cards. Stop, in its window, disconnects it, and
+// any other connection from its harness, and forgets the answer, so it asks
+// again next time.
 //
 // createAgents takes:
 // - folder(): Lit's data folder.
@@ -170,9 +171,11 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
         agent.client = client
         agent.name = nameOf(client)
       },
-      call(name, args) {
+      call(name, args, cancelled) {
         const run = queue.then(async () => {
           if (agent.ended) return { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
+          // Cancelled while it waited its turn, it never runs.
+          if (cancelled()) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
           // Calls queued behind a refusal get it too, without asking again.
           if (agent.refused) return { content: [{ type: 'text', text: agent.refused }], isError: true }
           try {
@@ -212,9 +215,13 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     agent.socket.destroy()
   }
 
-  // Stop, in the window `controls`: every agent working there.
+  // Stop, in the window `controls`: every agent working there, and every
+  // other connection let in by the same name, which would otherwise go on
+  // as allowed.
   function stopIn(controls) {
-    for (const agent of [...live]) if (agent.window === controls) end(agent, true)
+    const here = [...live].filter((agent) => agent.window === controls)
+    const keys = new Set(here.map((agent) => agent.key).filter(Boolean))
+    for (const agent of [...live]) if (here.includes(agent) || keys.has(agent.key)) end(agent, true)
   }
 
   // Listens while `on`, else stops listening and lets every agent go. A

@@ -81,6 +81,29 @@ test('ping answers, and notifications and replies get nothing back', async () =>
   assert.equal(sent.length, before)
 })
 
+test('a call cancelled while it runs gets no reply, and is told it was', async () => {
+  let finish
+  const seen = []
+  const { receive, sent } = session({
+    call: (name, args, cancelled) => new Promise((resolve) => { finish = () => { seen.push(cancelled()); resolve({ content: [] }) } }),
+  })
+  await receive(JSON.stringify({ jsonrpc: '2.0', ...initialize() }))
+  const before = sent.length
+  const running = receive(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'snapshot' } }))
+  await receive(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 } }))
+  finish()
+  await running
+  assert.deepEqual(seen, [true])
+  assert.equal(sent.length, before)
+  // One not running is no cancel for a later call that reuses its id.
+  await receive(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 3 } }))
+  const later = receive(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'snapshot' } }))
+  finish()
+  await later
+  assert.deepEqual(seen, [true, false])
+  assert.equal(sent.at(-1).id, 3)
+})
+
 test('a tool that throws answers an internal error', async () => {
   const { ask } = session({ call: async () => { throw new Error('boom') } })
   await ask(initialize())
