@@ -6,12 +6,13 @@
 // `createFillList` takes the window's `win` and `profile`; `overlay(name)`,
 // which makes a transparent view over the window for one of its popups;
 // `activeId`, `popupOpen` and `pageTop`: the window's active tab, the popup
-// open, and where its pages start; `active`, `show` and `openPopup`, as in
-// createWindow (src/window.js); and `decrypt` (src/keychain.js).
+// open, and where its pages start; and `active`, `show` and `openPopup`, as
+// in createWindow (src/window.js).
 const { dialog, systemPreferences } = require('electron')
 const path = require('node:path')
 const passwords = require('./passwords')
 const autofill = require('./autofill')
+const { decrypt } = require('./keychain')
 const { SUGGESTION_ROW, SUGGESTIONS_PAD, SUGGESTIONS_FADE } = require('./suggestion-list')
 
 // The list: the suggestions' rows, with a header, and Manage… after a gap;
@@ -24,7 +25,7 @@ const FILL_WIDE = 320
 // The most rows before it scrolls.
 const FILL_ROWS = 6
 
-function createFillList({ win, profile, overlay, activeId, popupOpen, pageTop, active, show, openPopup, decrypt }) {
+function createFillList({ win, profile, overlay, activeId, popupOpen, pageTop, active, show, openPopup }) {
   // `fillList` is the list on show, or null: { kind, tab, frame, site,
   // at, request, needsPassword, items, selected }, `at` being where its field
   // is. A click on it takes focus from the page, which closes it, so it lasts

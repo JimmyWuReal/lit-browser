@@ -22,7 +22,6 @@
 // - recordVisit, takeBack, setVisited, setBookmarks, setTiles, setPasswords,
 //   setAutofill, changeBookmarks, changeTiles, addIcon, addTileIcon,
 //   findTileIcon: the profile's saved data (src/profile-data.js).
-// - encrypt, decrypt: the Keychain (src/keychain.js).
 // - downloadsSummary, downloadsState, dropDownloads, askWhereToSave: the
 //   downloads list (src/download-list.js).
 // - extensionNewTab, removeExtension: extensions (src/profile-extensions.js).
@@ -44,6 +43,7 @@ const fullScreen = require('./fullscreen')
 const { Tab, PAGE_PREFERENCES } = require('./tab')
 const extensionStore = require('./extensions')
 const { runInFrame } = require('./frames')
+const { encrypt, decrypt } = require('./keychain')
 const { createFillList } = require('./fill-list')
 const { createSuggestionList } = require('./suggestion-list')
 const { createSharePicker } = require('./share-picker')
@@ -108,7 +108,6 @@ function createWindows({
   zoomFor, zoomSite, rememberClosed, sessionChanged,
   privateSession, forgetSession,
   recordVisit, takeBack, setVisited, setBookmarks, setTiles, setPasswords, setAutofill, changeBookmarks, changeTiles, addIcon, addTileIcon, findTileIcon,
-  encrypt, decrypt,
   downloadsSummary, downloadsState, dropDownloads, askWhereToSave,
   extensionNewTab, removeExtension,
   mediaPages, grantShare,
@@ -621,7 +620,7 @@ function createWindows({
     const savesAutofill = () => ({ address: profile.settings.autofillAddresses && !isPrivate, card: profile.settings.autofillCards && !isPrivate })
 
     // The list under the field someone is in (src/fill-list.js).
-    const { showFillList, hideFillList, hideFillListOf, fillListKey, pickFill, fieldLeft, fillSettingsChanged, fillPage, closeFillList } = createFillList({ win, profile, overlay, activeId: () => activeId, popupOpen: () => popupOpen, pageTop: () => pageTop, active, show, openPopup, decrypt })
+    const { showFillList, hideFillList, hideFillListOf, fillListKey, pickFill, fieldLeft, fillSettingsChanged, fillPage, closeFillList } = createFillList({ win, profile, overlay, activeId: () => activeId, popupOpen: () => popupOpen, pageTop: () => pageTop, active, show, openPopup })
 
     // Screen sharing, asked in the picker (src/share-picker.js).
     const { askShare, dropShare, shareTabsChanged, shareState, chooseShare, sharing, asksToShare, isSharing } = createSharePicker({ profile, ses, openWindows, popups, tabOf, activeId: () => activeId, popupOpen: () => popupOpen, openPopup, closePopup, grantShare })
