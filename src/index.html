@@ -1459,9 +1459,12 @@
       if (slides) slideSidebar()
       document.body.classList.toggle('vertical', tabsAt !== 'top')
       document.body.classList.toggle('no-tabs', tabsAt === 'none')
+      // New Tab goes under the sidebar's tabs, else after the strip's. Not
+      // moveBefore: in Electron 45 it crashes the toolbar's renderer when
+      // the sidebar gives way to tabs across the top.
       if (relaid) {
-        if (tabsAt === 'side') tabScroller.moveBefore(newTabButton, null)
-        else strip.moveBefore(newTabButton, tabScroller.nextElementSibling)
+        if (tabsAt === 'side') tabScroller.insertBefore(newTabButton, null)
+        else strip.insertBefore(newTabButton, tabScroller.nextElementSibling)
       }
       tabList.setAttribute('aria-orientation', tabsAt === 'top' ? 'horizontal' : 'vertical')
       // Hiding the sidebar takes focus from a tab in it; the page gets it.

@@ -357,6 +357,32 @@ test('the New Tab button follows the last sidebar tab', async (win) => {
   }
 })
 
+test('turning vertical tabs off and on keeps the toolbar alive', async (win) => {
+  // Moving New Tab between the sidebar and the strip once crashed the
+  // toolbar's renderer, closing the window.
+  let crashed = false
+  win.webContents.once('render-process-gone', () => { crashed = true })
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find(each => each.getURL().endsWith('/settings.html')), 'Settings')
+  const vertical = async (on) => {
+    await settings.executeJavaScript(`window.lit.settings.set('verticalTabs', ${on})`)
+    await waitFor(() => inToolbar(win, `state.tabsAt === '${on ? 'side' : 'top'}'`), `vertical tabs ${on ? 'on' : 'off'}`)
+  }
+  try {
+    await vertical(true)
+    await visit(win, 'Sidebar')
+    for (const on of [false, true, false]) {
+      await vertical(on)
+      await sleep(200)
+      const inStrip = await inToolbar(win, "document.getElementById('new-tab').parentElement.id === 'strip'")
+      assert.equal(inStrip, !on)
+    }
+    assert.ok(!crashed, 'the toolbar crashed')
+  } finally {
+    if (!settings.isDestroyed()) await settings.executeJavaScript("window.lit.settings.set('verticalTabs', false)")
+  }
+})
+
 test('the + button adds its tab at the end, while ⌘T follows Settings', async (win) => {
   const setting = async (value) => {
     await lit(win, 'openSettings')
