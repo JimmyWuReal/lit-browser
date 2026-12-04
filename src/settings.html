@@ -500,13 +500,38 @@
     .autofill-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
     @media (max-width: 600px) { .autofill-form { grid-template-columns: minmax(0, 1fr); } }
 
-    /* Cookies: a filter, then one box per domain that opens to its cookies. */
+    /* Cookies: a filter, then one list of domains, each a row that opens to
+       its cookies. A site can have hundreds, so rows stay plain: hairlines
+       between them, the row itself the toggle, no box or button per site. */
     .cookie-list { display: flex; flex-direction: column; gap: 14px; }
     .cookie-list .control-text { flex: none; }
     .cookie-tools { display: flex; align-items: center; gap: 8px; }
     .cookie-tools .text { flex: 1; min-width: 0; }
     .cookie-tools .text input { width: 100%; height: 32px; }
-    .cookie-head { display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 14px; }
+    .cookie-sites { border-radius: var(--round-card); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+    .cookie-site + .cookie-site { box-shadow: inset 0 1px 0 var(--rule); }
+    .cookie-head { display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 4px; }
+    .cookie-toggle {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      min-width: 0;
+      height: 32px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 10px;
+      color: var(--text);
+      background: transparent;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 160ms ease;
+    }
+    .cookie-toggle:hover { background: var(--hover); }
+    .cookie-toggle:focus-visible { outline-offset: -2px; }
+    .cookie-toggle svg { flex: none; color: var(--dim); transition: transform 200ms var(--settle); }
+    .cookie-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
     .cookie-domain {
       flex: 1;
       min-width: 0;
@@ -516,10 +541,11 @@
       letter-spacing: -.01em;
       white-space: nowrap;
       text-overflow: ellipsis;
-      user-select: text;
     }
-    .cookie-count { padding-right: 4px; font-size: 11.5px; color: var(--sub); white-space: nowrap; }
-    .cookie { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 8px 8px 4px 14px; box-shadow: inset 0 1px 0 var(--rule); }
+    .cookie-count { font-size: 11.5px; color: var(--sub); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    /* Its cookies, indented under the domain past the chevron. */
+    .cookie-site > .cookie { display: flex; align-items: center; gap: 6px; margin: 0 8px 0 36px; padding: 8px 0; box-shadow: inset 0 1px 0 var(--rule); }
+    .cookie-site > .cookie:last-child { padding-bottom: 12px; }
     .cookie-text { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
     .cookie-name { overflow-wrap: anywhere; font: 400 12px/1.4 'DM Mono', ui-monospace, monospace; color: var(--text); user-select: text; }
     .cookie-value {
@@ -810,6 +836,10 @@
   <template id="remove-icon">
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25"
       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+  </template>
+  <template id="chevron-icon">
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>
   </template>
   <template id="reset-icon">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -1799,8 +1829,8 @@
     }
 
     // The profile's cookies by domain, asked for as the list is drawn and as
-    // Settings reopens, not sent with the settings. Each domain opens to show
-    // its cookies; a domain's or one cookie can be removed, or every one,
+    // Settings reopens, not sent with the settings. Each domain's row opens to
+    // show its cookies; a domain's or one cookie can be removed, or every one,
     // which main asks about first. The filter narrows domains by name.
     lists.cookies = () => {
       const element = el('div', 'cookie-list')
@@ -1822,7 +1852,7 @@
       removeAll.type = 'button'
       removeAll.setAttribute('aria-label', 'Remove every cookie')
       tools.append(field, removeAll)
-      const body = el('div', 'sites')
+      const body = el('div')
       element.append(text, tools, body)
 
       // null until main answers.
@@ -1867,27 +1897,28 @@
           () => answer(settings.removeCookies({ domain, name, path, hostOnly }))))
         return line
       }
-      function domainBox({ domain, cookies }) {
-        const box = el('div', 'site')
+      function domainRow({ domain, cookies }) {
+        const row = el('div', 'cookie-site')
         const head = el('div', 'cookie-head')
-        const name = el('span', 'cookie-domain', domain)
-        name.title = domain
         const shown = open.has(domain)
-        const toggle = el('button', 'outline-button', shown ? 'Hide' : 'Show')
+        const toggle = el('button', 'cookie-toggle')
         toggle.type = 'button'
+        toggle.title = domain
         toggle.setAttribute('aria-expanded', String(shown))
         toggle.setAttribute('aria-label', `${shown ? 'Hide' : 'Show'} cookies for ${domain}`)
         toggle.dataset.focus = `toggle ${domain}`
+        toggle.append(document.getElementById('chevron-icon').content.cloneNode(true),
+          el('span', 'cookie-domain', domain),
+          el('span', 'cookie-count', cookies.length === 1 ? '1 cookie' : `${cookies.length} cookies`))
         toggle.addEventListener('click', () => {
           if (open.has(domain)) open.delete(domain)
           else open.add(domain)
           build()
         })
-        head.append(name, el('span', 'cookie-count', cookies.length === 1 ? '1 cookie' : `${cookies.length} cookies`), toggle,
-          iconButton(`Remove cookies for ${domain}`, () => answer(settings.removeCookies({ domain }))))
-        box.append(head)
-        if (shown) box.append(...cookies.map((cookie) => cookieLine(domain, cookie)))
-        return box
+        head.append(toggle, iconButton(`Remove cookies for ${domain}`, () => answer(settings.removeCookies({ domain }))))
+        row.append(head)
+        if (shown) row.append(...cookies.map((cookie) => cookieLine(domain, cookie)))
+        return row
       }
       // Rebuilt on every change; focus goes back to the same button if it is
       // still there, or to the panel if it went with a removed row.
@@ -1899,7 +1930,11 @@
         if (!domains) body.replaceChildren()
         else if (!domains.length) body.replaceChildren(el('p', 'sites-empty', 'No cookies.'))
         else if (!matching.length) body.replaceChildren(el('p', 'sites-empty', 'No sites match.'))
-        else body.replaceChildren(...matching.map(domainBox))
+        else {
+          const list = el('div', 'cookie-sites')
+          list.append(...matching.map(domainRow))
+          body.replaceChildren(list)
+        }
         if (focused === undefined) return
         const again = [...body.querySelectorAll('button')].find((button) => button.dataset.focus === focused)
         if (again) again.focus()
