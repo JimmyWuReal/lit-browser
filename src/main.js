@@ -712,12 +712,15 @@ const { buildMenu, profileItems } = createAppMenu({
 // Asks the person whether to let the agent `name` control Lit, and as which
 // profile (src/agents.js); answers the profile, or null. Lit comes to the
 // front for it, as the agent waits on the answer.
-// The question closes once `signal` aborts, as the agent goes.
+// The question closes once `signal` aborts, as the agent goes; on a Mac
+// only a question on a window can, so it is on the window in front, if
+// Lit has one.
 async function askAgent(name, signal) {
   const choices = profiles.filter((profile) => !profile.deleted)
   const allow = choices.length > 1 ? choices.map((profile) => `Allow as ${profile.name}`) : ['Allow']
   app.focus({ steal: true })
-  const { response } = await dialog.showMessageBox({
+  const parent = BrowserWindow.getFocusedWindow() ?? [...openWindows].at(-1)?.win
+  const { response } = await dialog.showMessageBox(...(parent ? [parent] : []), {
     type: 'question',
     buttons: [...allow, 'Don’t Allow'],
     defaultId: allow.length,

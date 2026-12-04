@@ -143,15 +143,16 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       return true
     }
     // Closing the window's last tab would close the window, and so let the
-    // agent go; that one is left on a blank page instead. Answers once the
-    // page has closed, or stayed when the person was asked about leaving it
-    // (it is the agent's again, see agentTabs), or a while has passed.
+    // agent go; that one is left on a blank page instead, answering
+    // 'cleared'. Else answers true once the page has closed, or stayed when
+    // the person was asked about leaving it (it is the agent's again, see
+    // agentTabs), or a while has passed.
     agent.close = async (id) => {
       const tab = mine(id)
       if (!tab) return false
       if (agent.window.tabCount() === 1) {
         await agent.window.loadAgentTab(tab, 'about:blank').catch(() => {})
-        return true
+        return 'cleared'
       }
       if (tab.page.isDestroyed()) {
         agent.window.closeTab(id, false)

@@ -399,6 +399,7 @@ test('closing its last tab leaves it blank, and keeps the agent', async () => {
   assert.deepEqual(controls.tabs, [second])
   assert.equal(second.url, 'about:blank')
   assert.ok(!listed.isError)
+  assert.match(listed.content[0].text, new RegExp(`^Tab ${second.id} is the last in your window, so it was left on a blank page instead\\.\n`))
   agents.enable(false)
   await client.closed
   fs.rmSync(folder, { recursive: true })

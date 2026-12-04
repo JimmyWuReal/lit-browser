@@ -14,8 +14,9 @@
 //   current()       the tab it acts on, or null
 //   select(id)      makes its tab `id` current, and shows it; false if none
 //   close(id)       closes its tab `id` (its window's last is left blank,
-//                   to keep the window); answers, once it has closed or
-//                   its page stayed, false if there is none
+//                   to keep the window, answering 'cleared'); answers,
+//                   once it has closed or its page stayed, false if there
+//                   is none
 //   open(url)       a new tab of its own on `url`, made current; answers it
 //   navigate(tab, url)  loads `url` in the tab; answers a promise that
 //                   fails if it doesn't (as Electron's loadURL does)
@@ -427,10 +428,12 @@ function createBrowserTools(agent) {
   const handlers = {
     async tabs({ select, close }) {
       if (select !== undefined && !agent.select(select)) throw new ToolError(`You have no tab ${select}.`)
-      if (close !== undefined && !(await agent.close(close))) throw new ToolError(`You have no tab ${close}.`)
+      const closed = close === undefined ? null : await agent.close(close)
+      if (closed === false) throw new ToolError(`You have no tab ${close}.`)
       const tabs = agent.tabs()
       // A page can ask the person before it closes, and stay.
-      const stayed = close !== undefined && tabs.some((tab) => tab.id === close) ? `Tab ${close} didn’t close: its page asked to stay, and was kept.\n` : ''
+      const stayed = closed === 'cleared' ? `Tab ${close} is the last in your window, so it was left on a blank page instead.\n`
+        : closed && tabs.some((tab) => tab.id === close) ? `Tab ${close} didn’t close: its page asked to stay, and was kept.\n` : ''
       if (!tabs.length) return reply('You have no tabs. Use open to start one.')
       const now = agent.current()
       // A tab off the web says nothing of where it is.
