@@ -85,7 +85,7 @@ for (const name of ['claude', 'codex']) {
   fs.writeFileSync(path.join(fakeBin, name), `#!/bin/sh\nLIT_FAKE_AGENT=${name} ELECTRON_RUN_AS_NODE=1 exec "${process.execPath}" "${path.join(__dirname, 'fake-agent.js')}" "$@"\n`, { mode: 0o755 })
 }
 const fakeShell = path.join(userData, 'shell')
-fs.writeFileSync(fakeShell, `#!/bin/sh\necho 'Hello from .zshrc'\necho __LIT_PATH__\necho '${fakeBin}:/usr/bin:/bin'\necho __LIT_PATH__\n`, { mode: 0o755 })
+fs.writeFileSync(fakeShell, `#!/bin/sh\necho 'Hello from .zshrc'\nPATH='${fakeBin}:/usr/bin:/bin' exec /bin/sh -c "$2"\n`, { mode: 0o755 })
 process.env.SHELL = fakeShell
 const agentRuns = path.join(userData, 'agent-runs.log')
 process.env.LIT_FAKE_AGENT_LOG = agentRuns
@@ -1583,6 +1583,8 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   assert.deepEqual(shown.messages.at(-2).page, { title: 'Context', url: `${base}/page/Context` })
   assert.deepEqual(shown.messages.at(-1).parts.map((part) => part.text), ['You said: **Hello there**'])
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-agent strong')?.textContent"), 'Hello there')
+  // Markdown as agents write it, indented headings too.
+  assert.deepEqual(await chat.executeJavaScript("[...markdown('  ## Details\\nMore').children].map((node) => node.tagName)"), ['H4', 'P'])
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user .sent-page')?.textContent"), 'With “Context”')
   let [run] = runs()
   assert.equal(run.name, 'claude')

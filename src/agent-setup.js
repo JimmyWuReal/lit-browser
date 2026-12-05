@@ -2,11 +2,13 @@
 // they are signed in, and setting them up when not: one button opens
 // Terminal on a short script that installs the agent, if it isn't, and
 // signs in to it.
-// An app opened from the Dock or Finder gets a bare PATH, not the one the
-// person's shell sets up, which is where these tools live (Homebrew, npm's
-// global folder, ~/.local/bin). So the PATH is read from their login
-// shell, once, with the usual folders added, and runs get it too: Codex
-// installed by npm needs `node` on it, and both run commands through it.
+// An app opened from the Dock or Finder gets a bare environment, not the
+// one the person's shell sets up: the PATH these tools live on (Homebrew,
+// npm's global folder, ~/.local/bin), and what they read, like an API key
+// or CODEX_HOME. So the environment is read from their login shell, once,
+// the usual folders added to its PATH, and runs get it too, working as
+// they do in Terminal: Codex installed by npm needs `node` on the PATH, and
+// both run commands through it.
 // `createAgentSetup` takes:
 // - folder(): Lit's data folder, where the setup scripts are written.
 // - openPath(file): opens a file as Finder would (Electron's shell.openPath),
@@ -51,7 +53,9 @@ const SYSTEM_FOLDERS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin
 const SHELL_TIME = 5000
 const STATUS_TIME = 10_000
 
-const MARK = '__LIT_PATH__'
+const MARK = '__LIT_ENV__'
+// What only the shell that printed its environment had.
+const SHELL_ONLY = new Set(['PWD', 'OLDPWD', 'SHLVL', '_'])
 
 // The script that sets up `id` in Terminal: installs it if it isn't on the
 // PATH, then signs in. It deletes itself as it starts.
@@ -82,32 +86,40 @@ function setupScript(id) {
 }
 
 function createAgentSetup({ folder, openPath, shell = process.env.SHELL || '/bin/zsh', home = os.homedir(), env = process.env, execFile = childProcess.execFile, systemFolders = SYSTEM_FOLDERS }) {
-  // The PATH as the person's shell sets it, as folders: read once, and
-  // again only when asked to look afresh (after setting up an agent, say).
-  let shellFolders = null
-  function readShellPath() {
+  // The environment as the person's shell sets it ({} if it couldn't
+  // say): read once, and again only when asked to look afresh (after
+  // setting up an agent, say).
+  let shellEnv = null
+  function readShellEnv() {
     return new Promise((resolve) => {
       // Interactive too, as many people set PATH in .zshrc. What the shell
-      // prints as it starts is dropped by the marks; printenv says PATH
-      // the same in any shell (fish's $PATH is a list).
-      execFile(shell, ['-ilc', `echo ${MARK}; /usr/bin/printenv PATH; echo ${MARK}`], { timeout: SHELL_TIME, env }, (_error, stdout = '') => {
-        const found = new RegExp(`${MARK}\\n(.*?)\\n${MARK}`, 's').exec(String(stdout))
-        resolve(found ? found[1].trim().split(':').filter(Boolean) : [])
+      // prints as it starts is dropped by the marks; env says it the same
+      // in any shell (fish's $PATH is a list), each variable ending in a
+      // NUL, as values may hold new lines.
+      execFile(shell, ['-ilc', `echo ${MARK}; /usr/bin/env -0; echo ${MARK}`], { timeout: SHELL_TIME, env, maxBuffer: 4 * 1024 * 1024 }, (_error, stdout = '') => {
+        const found = new RegExp(`${MARK}\\n(.*)\\0${MARK}`, 's').exec(String(stdout))
+        const read = {}
+        for (const entry of found ? found[1].split('\0') : []) {
+          const equals = entry.indexOf('=')
+          if (equals > 0 && !SHELL_ONLY.has(entry.slice(0, equals))) read[entry.slice(0, equals)] = entry.slice(equals + 1)
+        }
+        resolve(read)
       })
     })
   }
-  async function folders(fresh) {
-    if (!shellFolders || fresh) shellFolders = readShellPath()
-    const read = await shellFolders
-    return [...new Set([...read, ...HOME_FOLDERS.map((each) => path.join(home, each)), ...systemFolders, ...(env.PATH ?? '').split(':').filter(Boolean)])]
+  async function readEnv(fresh) {
+    if (!shellEnv || fresh) shellEnv = readShellEnv()
+    return shellEnv
   }
 
-  // The environment a run gets: Lit's own, with the full PATH. Not that of
-  // a Claude Code session Lit was started from, which would make Claude
-  // Code refuse to start inside it.
+  // The environment a run gets: Lit's own and the shell's, with the full
+  // PATH. Not that of a Claude Code session Lit was started from, which
+  // would make Claude Code refuse to start inside it.
   async function runEnv(fresh = false) {
-    const { CLAUDECODE: _session, ...rest } = env
-    return { ...rest, PATH: (await folders(fresh)).join(':') }
+    const read = await readEnv(fresh)
+    const { CLAUDECODE: _session, ...rest } = { ...env, ...read }
+    const folders = [...(read.PATH ?? '').split(':'), ...HOME_FOLDERS.map((each) => path.join(home, each)), ...systemFolders, ...(env.PATH ?? '').split(':')]
+    return { ...rest, PATH: [...new Set(folders.filter(Boolean))].join(':') }
   }
 
   const executable = (file) => {
@@ -122,7 +134,7 @@ function createAgentSetup({ folder, openPath, shell = process.env.SHELL || '/bin
   // Where `id`'s command is, or null.
   async function locate(id, fresh = false) {
     const { command } = AGENTS[id]
-    return (await folders(fresh)).map((each) => path.join(each, command)).find(executable) ?? null
+    return (await runEnv(fresh)).PATH.split(':').map((each) => path.join(each, command)).find(executable) ?? null
   }
 
   // Whether the agent at `file` is signed in: true, false, or null when it

@@ -7,9 +7,9 @@ const { createAgentSetup, setupScript } = require('../src/agent-setup')
 const { workingFolder } = require('../src/chat-panel')
 
 // A home folder with `installed` commands in ~/.local/bin, and a stand-in
-// execFile: the shell prints `shellPath`, and each agent's status command
+// execFile: the shell's environment has `shellPath` and `shellEnv`, and each agent's status command
 // exits as `signedIn` says ('slow' for a timeout).
-function setUp({ installed = [], shellPath = '/usr/bin:/bin', signedIn = {}, env = {} } = {}) {
+function setUp({ installed = [], shellPath = '/usr/bin:/bin', shellEnv = {}, signedIn = {}, env = {} } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-setup-'))
   const bin = path.join(home, '.local/bin')
   fs.mkdirSync(bin, { recursive: true })
@@ -18,7 +18,10 @@ function setUp({ installed = [], shellPath = '/usr/bin:/bin', signedIn = {}, env
   const opened = []
   const execFile = (file, args, options, callback) => {
     calls.push({ file, args, options })
-    if (file === '/bin/zsh') return callback(null, `Welcome!\n__LIT_PATH__\n${shellPath}\n__LIT_PATH__\n`)
+    if (file === '/bin/zsh') {
+      const printed = Object.entries({ PATH: shellPath, SHLVL: '2', ...shellEnv }).map(([name, value]) => `${name}=${value}\0`).join('')
+      return callback(null, `Welcome!\n__LIT_ENV__\n${printed}__LIT_ENV__\n`)
+    }
     const answer = signedIn[path.basename(file)]
     if (answer === true) return callback(null, '')
     if (answer === 'slow') return callback(Object.assign(new Error('timed out'), { killed: true, code: null }))
@@ -47,9 +50,16 @@ test('an agent signed out, or that can’t say, is told apart', async () => {
   fs.rmSync(home, { recursive: true })
 })
 
-test('a run gets the shell’s PATH and the usual folders, and not the Claude Code session Lit ran in', async () => {
-  const { home, setup } = setUp({ shellPath: '/opt/tools/bin:/usr/bin', env: { CLAUDECODE: '1', HOME: '/h' } })
+test('a run gets the shell’s environment and the usual folders, and not the Claude Code session Lit ran in', async () => {
+  const { home, calls, setup } = setUp({ shellPath: '/opt/tools/bin:/usr/bin', shellEnv: { ANTHROPIC_API_KEY: 'key', NOTE: 'two\nlines' }, env: { CLAUDECODE: '1', HOME: '/h', SHLVL: '1' }, installed: ['claude'] })
   const env = await setup.runEnv()
+  // As the shell exported it, for the agents to sign in with, and asked
+  // whether they are signed in with it too.
+  assert.equal(env.ANTHROPIC_API_KEY, 'key')
+  assert.equal(env.NOTE, 'two\nlines')
+  assert.equal(env.SHLVL, '1', 'Not what only that shell had')
+  await setup.status()
+  assert.equal(calls.find((call) => call.file.endsWith('claude')).options.env.ANTHROPIC_API_KEY, 'key')
   const folders = env.PATH.split(':')
   assert.equal(folders[0], '/opt/tools/bin')
   assert.ok(folders.includes(path.join(home, '.local/bin')))

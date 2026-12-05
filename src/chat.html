@@ -410,7 +410,7 @@
           continue
         }
         if (!line.trim()) { index++; continue }
-        const heading = /^#{1,6}\s+(.*)$/.exec(line)
+        const heading = /^\s*#{1,6}\s+(.*)$/.exec(line)
         if (heading) {
           fragment.append(inline(el('h4'), heading[1]))
           index++
@@ -435,7 +435,8 @@
           fragment.append(inline(el('blockquote'), quoted.join('\n')))
           continue
         }
-        const paragraph = []
+        // At least this line, so a line nothing above took can't stall it.
+        const paragraph = [lines[index++]]
         while (index < lines.length && lines[index].trim() && !/^\s*(```|~~~|#{1,6}\s|>)/.test(lines[index]) && !bullet.test(lines[index])) paragraph.push(lines[index++])
         fragment.append(inline(el('p'), paragraph.join('\n')))
       }
