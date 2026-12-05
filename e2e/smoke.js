@@ -7,7 +7,7 @@
 //
 // Each test opens a window of its own and closes it when done. Nothing here
 // needs the network, the Keychain or a window on screen.
-const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, systemPreferences, webContents } = require('electron')
+const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell, systemPreferences, webContents } = require('electron')
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const crypto = require('node:crypto')
@@ -75,6 +75,23 @@ for (const [version, permissions] of [['1.0.0', []], ['1.1.0', ['tabs']]]) {
   fs.mkdirSync(folder, { recursive: true })
   fs.writeFileSync(path.join(folder, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Lit Pending', version, key: pending.key.toString('base64'), permissions }))
 }
+// The agent sidebar's agents (src/agent-setup.js): stand-ins
+// (e2e/fake-agent.js) as `claude` and `codex`, on the PATH a stand-in login
+// shell gives; Claude Code signed in, Codex not. Setting one up opens
+// nothing, and the files it would open are kept.
+const fakeBin = path.join(userData, 'bin')
+fs.mkdirSync(fakeBin)
+for (const name of ['claude', 'codex']) {
+  fs.writeFileSync(path.join(fakeBin, name), `#!/bin/sh\nLIT_FAKE_AGENT=${name} ELECTRON_RUN_AS_NODE=1 exec "${process.execPath}" "${path.join(__dirname, 'fake-agent.js')}" "$@"\n`, { mode: 0o755 })
+}
+const fakeShell = path.join(userData, 'shell')
+fs.writeFileSync(fakeShell, `#!/bin/sh\necho 'Hello from .zshrc'\nPATH='${fakeBin}:/usr/bin:/bin' exec /bin/sh -c "$2"\n`, { mode: 0o755 })
+process.env.SHELL = fakeShell
+const agentRuns = path.join(userData, 'agent-runs.log')
+process.env.LIT_FAKE_AGENT_LOG = agentRuns
+process.env.LIT_FAKE_SIGNED_IN = 'claude'
+const openedFiles = []
+shell.openPath = async (file) => { openedFiles.push(file); return '' }
 let launchQuestion = null
 // Each time an agent asks to control Lit: the question. It is let in
 // (Allow, the first button).
@@ -1518,6 +1535,126 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     client.close()
     if (agentWindow) await closeWindow(agentWindow)
   }
+})
+
+test('the agent sidebar chats with an agent on the Mac, which can browse beside it', async (win) => {
+  await visit(win, 'Context')
+  // The width of the page on show.
+  const pageWidth = async () => (await pageAt((await activeTab(win)).url)).executeJavaScript('innerWidth')
+  const fullWidth = await pageWidth()
+  clickMenu('Show Agent Sidebar', win)
+  const chat = await pageAt(new URL('../src/chat.html', `file://${__filename}`).href)
+  const chatState = () => chat.executeJavaScript('state')
+  await waitFor(async () => (await chatState())?.agents.every((agent) => agent.installed !== null), 'the agents to be looked for')
+  assert.equal((await state(win)).chatOpen, true)
+  // The pages make room for it.
+  await waitFor(async () => (await pageWidth()) < fullWidth - 300, 'the page to make room')
+  let shown = await chatState()
+  assert.equal(shown.agent, 'claude')
+  assert.deepEqual(shown.agents.map(({ id, installed, signedIn }) => [id, installed, signedIn]), [['claude', true, true], ['codex', true, false]])
+  assert.deepEqual(shown.page, { title: 'Context', url: `${base}/page/Context` })
+  assert.equal(shown.browsing, true)
+  assert.equal(await chat.executeJavaScript("document.getElementById('setup').hidden"), true)
+
+  const runs = () => fs.readFileSync(agentRuns, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  const reply = () => waitFor(async () => {
+    const now = await chatState()
+    return !now.running && now.messages.at(-1)?.role === 'agent' && now
+  }, 'the reply')
+  // A suggestion about the page fills in the message field and adds the
+  // page, sending nothing; the chip under the field takes it out again.
+  const pressed = () => chat.executeJavaScript("document.getElementById('attach').getAttribute('aria-pressed')")
+  await chat.executeJavaScript("[...document.querySelectorAll('.idea')].find((idea) => /this page/.test(idea.textContent)).click()")
+  assert.match(await chat.executeJavaScript("document.getElementById('input').value"), /this page/)
+  assert.equal(await pressed(), 'true')
+  await chat.executeJavaScript("document.getElementById('attach').click()")
+  assert.equal(await pressed(), 'false')
+  assert.equal(fs.existsSync(agentRuns), false, 'Nothing sent')
+
+  // A message, typed and sent; with the page added, which goes with it
+  // (and only it). The reply streams in, drawn as Markdown.
+  await chat.executeJavaScript(`
+    document.getElementById('attach').click()
+    document.getElementById('input').value = 'Hello there'
+    document.getElementById('composer').requestSubmit()
+    document.getElementById('attach').getAttribute('aria-pressed')
+  `).then((pressed) => assert.equal(pressed, 'false', 'Sent with the message, then off'))
+  shown = await reply()
+  assert.deepEqual(shown.messages.at(-2).page, { title: 'Context', url: `${base}/page/Context` })
+  assert.deepEqual(shown.messages.at(-1).parts.map((part) => part.text), ['You said: **Hello there**'])
+  assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-agent strong')?.textContent"), 'Hello there')
+  // Markdown as agents write it, indented headings too.
+  assert.deepEqual(await chat.executeJavaScript("[...markdown('  ## Details\\nMore').children].map((node) => node.tagName)"), ['H4', 'P'])
+  assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user .sent-page')?.textContent"), 'With “Context”')
+  let [run] = runs()
+  assert.equal(run.name, 'claude')
+  assert.match(run.prompt, /^Hello there\n\n\(In Lit, the person is looking at “Context” <http:\/\/127\.0\.0\.1:\d+\/page\/Context>\.\)$/)
+  assert.equal(run.cwd, fs.realpathSync(os.homedir()))
+  assert.ok(!run.args.includes('--resume'))
+  assert.ok(run.args.includes('--mcp-config'))
+
+  // Asked to, it browses: its tab opens in this window, marked as its own
+  // while it works, and the person's once it has answered.
+  await chat.executeJavaScript(`window.lit.chatAsk(${JSON.stringify(`browse ${base}/page/Browsed`)})`)
+  await waitFor(async () => (await state(win)).tabs.some((tab) => tab.agent === 'Claude Code' && tab.url.endsWith('/page/Browsed')), 'the agent’s tab here')
+  // The window is still the person's: a link from another app opens in it.
+  const external = `${base}/page/Elsewhere`
+  app.emit('open-url', { preventDefault() {} }, external)
+  await waitFor(async () => (await state(win)).tabs.some((tab) => tab.url === external), 'the link in this window')
+  shown = await reply()
+  const parts = shown.messages.at(-1).parts
+  assert.deepEqual(parts.map((part) => [part.kind, part.label ?? part.text, part.state ?? null]), [['tool', 'Opened', 'done'], ['text', 'Opened Browsed', null]])
+  assert.equal(shown.messages.at(-1).error, null)
+  await waitFor(async () => (await state(win)).agents.length === 0, 'the agent to go')
+  const tabs = (await state(win)).tabs
+  assert.equal(tabs.length, 3)
+  assert.ok(tabs.every((tab) => tab.agent === null))
+  // It went on with the same session.
+  run = runs()[1]
+  assert.equal(run.prompt, `browse ${base}/page/Browsed`, 'No page unless added')
+  assert.deepEqual(run.args.slice(run.args.indexOf('--resume'), run.args.indexOf('--resume') + 2), ['--resume', `session-${runs()[0].pid}`])
+
+  // Stop ends a run that is still going.
+  await chat.executeJavaScript("window.lit.chatAsk('wait')")
+  await waitFor(async () => runs().length === 3, 'the run to start')
+  assert.equal((await chatState()).running, true)
+  // Browsing turned off, a run going on can't browse from then on.
+  const waiting = runs()[2]
+  const door = JSON.parse(waiting.args[waiting.args.indexOf('--mcp-config') + 1]).mcpServers.lit.env.LIT_AGENT_SOCKET
+  assert.equal(fs.existsSync(door), true)
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  await settings.executeJavaScript("window.lit.settings.set('chatBrowsing', false)")
+  await waitFor(() => !fs.existsSync(door), 'the run’s socket to close')
+  await settings.executeJavaScript("window.lit.settings.set('chatBrowsing', true)")
+  await lit(win, 'closePopup').catch(() => {})
+  await chat.executeJavaScript('window.lit.chatStop()')
+  shown = await reply()
+  assert.equal(shown.messages.at(-1).stopped, true)
+  assert.equal(shown.messages.at(-1).error, null)
+  await waitFor(() => { try { process.kill(runs()[2].pid, 0); return false } catch { return true } }, 'the stopped run to end')
+
+  // Codex isn't signed in: the sidebar offers to, in Terminal.
+  await chat.executeJavaScript("window.lit.chatChoose('codex')")
+  await waitFor(async () => (await chatState()).agent === 'codex' && !(await chatState()).checking, 'Codex to be chosen')
+  assert.equal(await chat.executeJavaScript("document.getElementById('setup-title').textContent"), 'Sign in to Codex')
+  assert.equal((await chatState()).messages.length, 0, 'Each agent has its own conversation')
+  await chat.executeJavaScript("document.getElementById('set-up').click()")
+  await waitFor(() => openedFiles.length === 1, 'Terminal to be opened')
+  assert.equal(path.basename(openedFiles[0]), 'Set up Codex.command')
+  // It signs in to the Codex Lit found, installing nothing.
+  const script = fs.readFileSync(openedFiles[0], 'utf8')
+  assert.ok(script.includes(`\nagent='${path.join(fakeBin, 'codex')}'\n`))
+  assert.match(script, /\nif ! "\$agent" login; then /)
+  // New windows start with the agent chosen last.
+  await waitFor(() => JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).chatAgent === 'codex', 'the choice to be saved')
+  await chat.executeJavaScript("window.lit.chatChoose('claude')")
+  assert.equal((await waitFor(async () => (await chatState()).agent === 'claude' && chatState(), 'Claude Code again')).messages.length, 6)
+
+  // Closing it gives the pages their room back.
+  await chat.executeJavaScript('window.lit.chatClose()')
+  await waitFor(async () => (await state(win)).chatOpen === false, 'the sidebar to close')
+  await waitFor(async () => (await pageWidth()) === fullWidth, 'the page to take its room back')
 })
 
 async function main() {

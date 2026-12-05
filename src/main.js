@@ -19,8 +19,9 @@
 // sites' permission requests answered in src/permission-requests.js,
 // downloads followed in src/download-list.js, the application menu built in
 // src/app-menu.js, and messages from Lit's pages answered in src/messages.js.
-// Coding agents drive Lit through src/agents.js.
-const { app, BrowserWindow, Menu, dialog, ipcMain, nativeImage, nativeTheme, session, webContents } = require('electron')
+// Coding agents drive Lit through src/agents.js, and people chat with them
+// in each window's agent sidebar (src/chat-panel.js).
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeImage, nativeTheme, session, shell, webContents } = require('electron')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const fs = require('node:fs')
@@ -59,6 +60,7 @@ const { createWindows, PRELOAD } = require('./window')
 const { createAppMenu } = require('./app-menu')
 const { registerMessages } = require('./messages')
 const { createAgents } = require('./agents')
+const { createAgentSetup } = require('./agent-setup')
 
 // The toolbar's webContents -> its window's controls, so toolbar messages
 // only ever act on their own window. Each popup's webContents ->
@@ -142,8 +144,9 @@ function openProfile({ id, name, color }) {
 
 const windowsOf = (profile) => [...openWindows].filter((controls) => controls.profile === profile)
 // The profile's windows the person browses in, newest last, for what comes
-// to Lit from outside a window: not private ones, nor an agent's while it
-// works there (see src/agents.js).
+// to Lit from outside a window: not private ones, nor an agent's own while
+// it works there (see src/agents.js). One whose sidebar agent browses is
+// still theirs.
 const browsingWindowsOf = (profile) => windowsOf(profile).filter((controls) => !controls.isPrivate && !controls.hasAgents())
 // Settings every profile shares: Keyboard Shortcuts, and those marked
 // `shared` in src/settings.js.
@@ -676,6 +679,17 @@ function toggleTabSidebar(profile) {
   }
 }
 
+// The agent sidebar's agents on this Mac (src/agent-setup.js).
+const agentSetup = createAgentSetup({ folder: () => app.getPath('userData'), openPath: (file) => shell.openPath(file) })
+
+// How an agent's harness runs Lit's MCP bridge (src/agent-bridge.js): on
+// Lit's own binary in Node mode, the bridge being in the app's Resources
+// (see package.json's extraResources) or, from source, beside this file.
+function agentBridge() {
+  const script = app.isPackaged ? path.join(process.resourcesPath, 'agent-bridge.js') : path.join(__dirname, 'agent-bridge.js')
+  return { command: process.execPath, args: [script] }
+}
+
 // Opens a window (src/window.js). `key`, `tabs`, `activeIndex`, `bounds`,
 // `maximized`, `fullScreen` and `split` reopen a closed window, `url` opens
 // in its first tab, `profile` is the one it browses as, and `isPrivate`
@@ -696,6 +710,10 @@ const { createWindow } = createWindows({
   downloadsSummary, downloadsState, dropDownloads, askWhereToSave,
   extensionNewTab, removeExtension,
   mediaPages, grantShare,
+  agentSetup,
+  // Made below; asked only once a sidebar's agent runs.
+  agents: { openDoor: (options) => agents.openDoor(options) },
+  bridge: agentBridge(),
 })
 
 // The application menu (src/app-menu.js).

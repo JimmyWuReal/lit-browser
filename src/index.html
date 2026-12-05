@@ -209,7 +209,12 @@
     .open-downloads,
     .open-profile,
     .open-ads,
+    .open-chat,
     .open-settings { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 999px; }
+    /* The agent sidebar's button, lit while the sidebar shows; never in a
+       private window, which has none. */
+    .open-chat[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+    .private .open-chat { display: none; }
     .open-downloads { margin-left: auto; }
     /* Shows or hides the tab sidebar, just right of the window buttons; only
        with vertical tabs, as ⌘B, which also turns them on, stays in the menu. */
@@ -1256,6 +1261,13 @@
         <path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"></path>
       </svg>
     </button>
+    <button class="icon-button open-chat" id="open-chat" type="button" aria-label="Agent sidebar" aria-pressed="false" title="Show Agent Sidebar" data-shortcut="shortcuts.agentSidebar">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"></path>
+        <path d="M20 2v4"></path><path d="M22 4h-4"></path><circle cx="4" cy="20" r="2"></circle>
+      </svg>
+    </button>
     <button class="icon-button open-settings" id="open-settings" type="button" aria-label="Settings" title="Settings" data-shortcut="shortcuts.settings">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1445,6 +1457,7 @@
     const downloadsButton = document.getElementById('open-downloads')
     const agentName = document.getElementById('agent-name')
     const sidebarButton = document.getElementById('toggle-sidebar')
+    const chatButton = document.getElementById('open-chat')
     const adsButton = document.getElementById('open-ads')
     const findBox = document.getElementById('find')
     const findInput = document.getElementById('find-input')
@@ -1591,6 +1604,9 @@
       sidebarButton.setAttribute('aria-pressed', String(tabsAt === 'side'))
       sidebarButton.dataset.name = tabsAt === 'side' ? 'Hide Tab Sidebar' : 'Show Tab Sidebar'
       labelShortcut(sidebarButton)
+      chatButton.setAttribute('aria-pressed', String(Boolean(next.chatOpen)))
+      chatButton.dataset.name = next.chatOpen ? 'Hide Agent Sidebar' : 'Show Agent Sidebar'
+      labelShortcut(chatButton)
       // Hiding the sidebar takes focus from a tab in it; the page gets it.
       if (tabsAt === 'none' && focused) window.lit.focusActive()
       // The address field moves, so its list would be left where it was.
@@ -2553,6 +2569,7 @@
 
     newTabButton.addEventListener('click', () => window.lit.newTab())
     sidebarButton.addEventListener('click', () => window.lit.toggleSidebar())
+    chatButton.addEventListener('click', () => window.lit.toggleChat())
     document.getElementById('open-settings').addEventListener('click', () => window.lit.openSettings())
     downloadsButton.addEventListener('click', () => window.lit.openDownloads())
     // Like the strip's other buttons, a click leaves focus with the page.

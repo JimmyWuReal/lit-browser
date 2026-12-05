@@ -72,8 +72,11 @@ function registerMessages({
   ipcMain.on('toggle-sidebar', fromToolbar((c) => toggleTabSidebar(c.profile)))
   ipcMain.on('mute-tab', fromToolbar((c, id) => Number.isInteger(id) && c.toggleMute(id)))
   ipcMain.on('tab-menu', fromToolbar((c, id) => c.showTabMenu(id)))
-  // Stop, beside the agents' names in the strip.
-  ipcMain.on('stop-agents', fromToolbar((c) => stopAgents(c)))
+  // Stop, beside the agents' names in the strip: the agents the sidebar
+  // started too.
+  ipcMain.on('stop-agents', fromToolbar((c) => { stopAgents(c); c.chat.stopAll() }))
+  // The agent sidebar's button.
+  ipcMain.on('toggle-chat', fromToolbar((c) => c.toggleChat()))
   ipcMain.on('profile-menu', fromToolbar((c, at) => isPoint(at) && c.showProfileMenu(at)))
   ipcMain.on('ads-menu', fromToolbar((c, tabId, at) => c.isActive(tabId) && isPoint(at) && c.showAdsMenu(tabId, at)))
   ipcMain.on('extension-menu', fromToolbar((c, id, at) => typeof id === 'string' && isPoint(at) && c.showExtensionMenu(id, at)))
@@ -144,6 +147,17 @@ function registerMessages({
   const fromDownloads = (handler) => fromPopup('downloads', handler)
   // Where over the pages a dragged tab is, or was dropped (see dragTab).
   ipcMain.handle('drop-preview', fromPopup('drop', (c, point) => c.dropPreview(point)))
+  // The agent sidebar (src/chat.html, src/chat-panel.js).
+  const fromChat = (handler) => fromPopup('chat', handler)
+  ipcMain.on('chat-ask', fromChat((c, text, withPage) => typeof text === 'string' && c.chat.ask(text, typeof withPage === 'string' ? withPage : null)))
+  ipcMain.on('chat-stop', fromChat((c) => c.chat.stop()))
+  ipcMain.on('chat-reset', fromChat((c) => c.chat.reset()))
+  ipcMain.on('chat-choose', fromChat((c, id) => typeof id === 'string' && c.chat.choose(id)))
+  ipcMain.on('chat-check', fromChat((c) => c.chat.check()))
+  ipcMain.on('chat-set-up', fromChat((c, id) => typeof id === 'string' && c.chat.setUp(id)))
+  ipcMain.on('chat-open-link', fromChat((c, url) => c.chat.openLink(url)))
+  ipcMain.on('chat-settings', fromChat((c) => c.chat.openSettings()))
+  ipcMain.on('chat-close', fromChat((c) => c.chat.close()))
   ipcMain.on('drop-tab', fromPopup('drop', (c, point) => c.dropTabAt(point)))
   ipcMain.handle('bookmarks-get', fromPopup('bookmarks', (c) => c.bookmarksState()))
   ipcMain.handle('bookmarks-save', fromPopup('bookmarks', (c, values) => c.saveBookmark(values)))

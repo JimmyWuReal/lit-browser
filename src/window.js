@@ -26,6 +26,7 @@
 //   downloads list (src/download-list.js).
 // - extensionNewTab, removeExtension: extensions (src/profile-extensions.js).
 // - mediaPages, grantShare: permission requests (src/permission-requests.js).
+// - agentSetup, agents, bridge: the agent sidebar's (src/chat-panel.js).
 const { BrowserWindow, Menu, WebContentsView, clipboard, dialog, screen, systemPreferences } = require('electron')
 const path = require('node:path')
 const { quiet } = require('./quiet')
@@ -48,6 +49,7 @@ const { createFillList } = require('./fill-list')
 const { createSuggestionList } = require('./suggestion-list')
 const { createSharePicker } = require('./share-picker')
 const { createBookmarkPopup } = require('./bookmark-popup')
+const { createChatPanel } = require('./chat-panel')
 const { print } = require('./app-menu')
 
 // The preload of Lit's own pages: the toolbar, its popups and the picker.
@@ -112,6 +114,7 @@ function createWindows({
   downloadsSummary, downloadsState, dropDownloads, askWhereToSave,
   extensionNewTab, removeExtension,
   mediaPages, grantShare,
+  agentSetup, agents, bridge,
 }) {
   // Names a window for Reopen Closed Tab; a reopened window keeps its key,
   // so tabs closed from it earlier still find their way back to it.
@@ -310,11 +313,15 @@ function createWindows({
         tabs: tabs.map((tab) => tab.forToolbar()),
         // The names of the agents working in the window, for its Stop button.
         agents: [...agentsHere].map((each) => each.name),
+        // Whether the agent sidebar shows, for its button.
+        chatOpen: chatPanel.isOpen(),
         // The active page's WebContents id, for its extension buttons'
         // badges and popups; -1 for none (or a private window, which has none).
         actionTab: page ? page.id : -1,
       })
       for (const each of openWindows) each.shareTabsChanged()
+      // The sidebar shows the page it would tell its agent about.
+      chatPanel.changed()
       // A private window is no part of the saved session.
       if (!isPrivate) sessionChanged()
     }
@@ -365,6 +372,9 @@ function createWindows({
       if (chosenSidebar() !== sentSidebar) { sentSidebar = chosenSidebar(); win.webContents.send('sidebar-width', sentSidebar) }
       const pageLeft = Math.round(sidebarShown * sidebarShowing(sentSidebar, width))
       area = { x: pageLeft + inset, y: pageTop, width: Math.max(width - pageLeft - 2 * inset, 0), height: Math.max(height - pageTop - inset, 0) }
+      // The agent sidebar takes the pages' right, up to half of it, and an
+      // extension's side panel goes left of it. Not beside a full screen page.
+      area = chatPanel.place(area, { framed, gap: SPLIT_GAP, radius: PAGE_RADIUS, hidden: active()?.fullScreen === 'on' })
       // An extension's side panel takes the pages' right, up to half of it.
       if (sidePanel) {
         const panelWidth = Math.min(SIDE_PANEL_WIDTH, Math.round(area.width / 2))
@@ -1057,6 +1067,16 @@ function createWindows({
     // Address bar suggestions (src/suggestion-list.js).
     const { suggest, pickSuggestion, selectSuggestion, hideSuggestions, suggestionsPage, closeSuggestions } = createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen: () => popupOpen, active, show, navigate, search })
 
+    // The agent sidebar (src/chat-panel.js), at the pages' right.
+    const chatPanel = createChatPanel({
+      win, profile, isPrivate, overlay, active, addTab, agentSetup, agents, bridge, changeSetting,
+      controls: () => controls,
+      layout: () => { layout(); sync() },
+      raise: () => { for (const view of Object.values(popups)) win.contentView.addChildView(view) },
+      focusPage: () => { const tab = active(); if (tab && !popupOpen) show(tab) },
+      openSettings: (section) => openPopup('settings', section),
+    })
+
     // Bookmarks and the new tab's shortcuts, in the bookmarks popup (src/bookmark-popup.js).
     const { bookmarksState, bookmarkPage, saveBookmark, openBookmark, showBookmarkMenu, listBookmarks, moveBookmark, removeBookmark, bookmarkListChanged, addTile, openTile, showTileMenu, moveTile } = createBookmarkPopup({ win, ses, profile, isPrivate, tabs, popups, active, popupOpen: () => popupOpen, openPopup, closePopup, navigate, addTab, popup, createWindow, underStar, changeSetting, toggleBookmarkBar, setBookmarks, setTiles, changeBookmarks, changeTiles, addIcon, findTileIcon })
 
@@ -1097,7 +1117,7 @@ function createWindows({
       sync,
       show,
       reveal,
-      mayTakeFocus: () => win.isFocused() && !win.webContents.isFocused(),
+      mayTakeFocus: () => win.isFocused() && !win.webContents.isFocused() && !chatPanel.hasFocus(),
       focusToolbar(message) {
         win.webContents.focus()
         win.webContents.send(message)
@@ -1330,12 +1350,14 @@ function createWindows({
       },
       // An agent's tabs here (see src/agents.js): those it opened, and those
       // their pages opened, less any closing; whether a page is one of an
-      // agent's; whether any agent works here; how many tabs the window has; a new one, on `url`, made
+      // agent's; whether an agent works here in a window of its own (not one
+      // from the agent sidebar, which works in the person's window); how
+      // many tabs the window has; a new one, on `url`, made
       // active without taking focus; loading `url` in one; and, once the
       // agent is gone, its tabs left as plain ones.
       agentTabs: (agent) => tabs.filter((tab) => tab.agent === agent && !tab.closedByUser),
       isAgentPage: (contents) => Boolean(tabOf(contents)?.agent),
-      hasAgents: () => agentsHere.size > 0,
+      hasAgents: () => [...agentsHere].some((agent) => !agent.door),
       tabCount: () => tabs.length,
       openAgentTab(agent, url) {
         agentsHere.add(agent)
@@ -1365,6 +1387,9 @@ function createWindows({
       closeSidePanel: (id) => { if (sidePanel?.id === id) setSidePanel(null) },
       toggleSidePanel: (id) => setSidePanel(sidePanel?.id === id ? null : id, sidePanel?.id === id ? null : panelUrl(id)),
       sidePanelOpen: (id) => sidePanel?.id === id,
+      // The agent sidebar, and what its page asks of it (src/messages.js).
+      toggleChat: () => chatPanel.toggle(),
+      chat: chatPanel,
       refreshSidePanel,
       openForExtension({ url, active = true, index }) {
         if (active) closePopup()
@@ -1440,6 +1465,7 @@ function createWindows({
         if (sharing() && !profile.settings.screenSharing) closePopup()
         popups.settings?.webContents.send('settings-changed', settingsState(profile))
         controls.historyChanged()
+        chatPanel.changed()
       },
       // History removed `url` (or everything, without one): tabs drop their
       // visits to it, and their pages still loading are not recorded.
@@ -1496,6 +1522,7 @@ function createWindows({
     win.on('focus', () => {
       openWindows.delete(controls)
       openWindows.add(controls)
+      chatPanel.windowFocused()
       profileUsed(profile, isPrivate)
       changed()
     })
@@ -1526,6 +1553,7 @@ function createWindows({
       closeFillList()
       dropView?.webContents.close()
       sidePanel?.view.webContents.close()
+      chatPanel.closeWindow()
       if (isPrivate) {
         dropDownloads(ses)
         forgetSession(ses, open)

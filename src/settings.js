@@ -425,7 +425,40 @@ const SECTIONS = [
           shared: true,
         },
       ]),
-      ...group('Agents', [
+    ],
+  },
+  {
+    id: 'agents',
+    title: 'Agents',
+    scope: 'profile',
+    settings: [
+      // The agent sidebar (src/chat-panel.js).
+      ...group('Sidebar', [
+        {
+          key: 'chatAgent',
+          label: 'Agent',
+          description: 'Who you chat with in the agent sidebar, for new windows. You can switch there too.',
+          type: 'choice',
+          options: [{ value: 'claude', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }],
+          default: 'claude',
+        },
+        {
+          key: 'chatBrowsing',
+          label: 'Let agents browse for you',
+          description: 'The agent can open tabs in its window, beside the chat, and read, click and type in them, signed in to sites as this profile. Never your other tabs, and never with your saved passwords, addresses or cards. Its tabs become yours once it answers.',
+          type: 'toggle',
+          default: true,
+        },
+        {
+          key: 'chatFolder',
+          label: 'Working folder',
+          description: 'The folder agents work in: whose files they can read, and change if their own settings let them. ~ is your home folder.',
+          type: 'text',
+          placeholder: 'Home folder',
+          default: '',
+        },
+      ]),
+      ...group('Other agents', [
         {
           key: 'allowAgents',
           label: 'Allow agents to control Lit',
@@ -514,6 +547,7 @@ const SECTIONS = [
         shortcut('nextTab', 'Show Next Tab', 'Ctrl+Tab'),
         shortcut('previousTab', 'Show Previous Tab', 'Ctrl+Shift+Tab'),
         shortcut('tabSidebar', 'Show Tab Sidebar', 'CmdOrCtrl+B'),
+        shortcut('agentSidebar', 'Show Agent Sidebar', 'Alt+CmdOrCtrl+A'),
         shortcut('splitView', 'Split View', 'Alt+CmdOrCtrl+S'),
         shortcut('leaveSplit', 'Remove from Split View', ''),
       ]),

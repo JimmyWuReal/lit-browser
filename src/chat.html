@@ -1,0 +1,738 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'">
+  <title>Agent</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
+  <link rel="stylesheet" href="theme.css">
+  <style>
+    :root {
+      font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+      --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+      --settle: cubic-bezier(.22, 1, .36, 1);
+      --ready: #3fb950;
+    }
+    @media (prefers-color-scheme: light) { :root { --ready: #1a7f37; } }
+    * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
+    /* The panel is a card at the pages' right (see place in
+       src/chat-panel.js), rounded by its view. */
+    html, body { height: 100%; margin: 0; overflow: hidden; color: var(--text); background: var(--card); }
+    body { display: flex; flex-direction: column; font-size: 13px; line-height: 1.55; }
+    button { font: inherit; color: inherit; }
+    button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+
+    /* Its head: which agent, a new chat, and close. */
+    .head { display: flex; align-items: center; gap: 4px; padding: 10px 10px 8px 12px; }
+    .agents {
+      display: flex;
+      flex: 1;
+      min-width: 0;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 999px;
+      box-shadow: inset 0 0 0 1px var(--line);
+    }
+    .agent {
+      display: flex;
+      flex: 1;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-width: 0;
+      height: 26px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: -.01em;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: color 200ms ease, background-color 200ms ease, box-shadow 200ms ease;
+    }
+    .agent:hover { color: var(--text); }
+    .agent[aria-checked="true"] { color: var(--strong); background: var(--thumb); box-shadow: var(--thumb-shadow); }
+    .agent span { overflow: hidden; text-overflow: ellipsis; }
+    /* Its state: ready, needs signing in, not installed, or answering. */
+    .dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--dim); opacity: .6; }
+    .agent.is-ready .dot { background: var(--ready); opacity: 1; }
+    .agent.is-signed-out .dot { background: var(--warn); opacity: 1; }
+    .agent.is-running .dot { background: var(--accent); opacity: 1; animation: pulse 1.2s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: .35; } }
+
+    .icon-button {
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      flex: 0 0 auto;
+      padding: 0;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--soft);
+      cursor: pointer;
+      transition: color 180ms ease-out, background-color 200ms ease, transform 140ms var(--settle);
+    }
+    .icon-button:hover { color: var(--strong); background: var(--hover); }
+    .icon-button:active { transform: scale(.94); }
+    .icon-button:disabled { opacity: .35; cursor: default; background: transparent; transform: none; }
+
+    /* The conversation. */
+    .log { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 16px 16px; }
+    .messages { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; list-style: none; }
+    .message { min-width: 0; user-select: text; }
+    .message.is-user { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; align-self: flex-end; max-width: 88%; }
+    .bubble {
+      max-width: 100%;
+      padding: 7px 12px;
+      border-radius: 16px 16px 4px 16px;
+      color: var(--strong);
+      background: var(--accent-soft);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .message.is-agent { display: flex; flex-direction: column; gap: 6px; }
+    .text { overflow-wrap: anywhere; }
+    .text > :first-child { margin-top: 0; }
+    .text > :last-child { margin-bottom: 0; }
+    .text p, .text ul, .text ol, .text pre, .text blockquote { margin: 0 0 8px; }
+    .text ul, .text ol { padding-left: 20px; }
+    .text li + li { margin-top: 2px; }
+    .text h4 { margin: 12px 0 4px; font-size: 13px; font-weight: 500; color: var(--strong); }
+    .text strong { font-weight: 500; color: var(--strong); }
+    .text a { color: var(--accent); text-decoration: none; cursor: pointer; }
+    .text a:hover { text-decoration: underline; }
+    .text code { padding: 1px 4px; border-radius: 4px; background: var(--well); font-family: var(--mono); font-size: 11.5px; }
+    .text pre {
+      padding: 8px 10px;
+      overflow-x: auto;
+      border-radius: 10px;
+      background: var(--well);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      white-space: pre;
+    }
+    .text pre code { padding: 0; background: none; }
+    .text blockquote { padding-left: 10px; color: var(--soft); box-shadow: inset 2px 0 0 var(--line); }
+
+    /* A tool call: what the agent did, quietly, its state at the left. */
+    .tool { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: 12px; }
+    .tool-state { display: grid; place-items: center; flex: 0 0 auto; width: 14px; height: 14px; }
+    .tool.is-failed .tool-state { color: var(--danger); }
+    .tool-label { flex: 0 0 auto; color: var(--soft); }
+    .tool-detail {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+    .spinner {
+      width: 10px;
+      height: 10px;
+      border: 1.5px solid var(--line);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 800ms linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .thinking { color: var(--muted); font-size: 12px; animation: pulse 1.4s ease-in-out infinite; }
+    .error {
+      padding: 8px 10px;
+      border-radius: 10px;
+      color: var(--danger);
+      background: color-mix(in srgb, var(--danger-fill) 12%, transparent);
+      font-size: 12px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .note { color: var(--muted); font-size: 12px; }
+
+    /* Setting up the agent: installing it, or signing in. */
+    .setup {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin: 4px 0 16px;
+      padding: 14px;
+      border-radius: var(--round-card);
+      box-shadow: inset 0 0 0 1px var(--line);
+    }
+    .setup strong { font-weight: 500; color: var(--strong); }
+    .setup p { margin: 0; color: var(--soft); font-size: 12.5px; }
+    .setup .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+    .primary-button, .outline-button {
+      height: 30px;
+      padding: 0 14px;
+      border: 0;
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 500;
+      letter-spacing: -.01em;
+      white-space: nowrap;
+      transition: box-shadow 200ms ease, transform 140ms var(--settle), opacity 160ms ease-out;
+    }
+    .primary-button { color: var(--on-accent); background: var(--accent); }
+    .primary-button:hover { filter: brightness(1.08); }
+    .outline-button { color: var(--strong); background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+    .outline-button:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .primary-button:active, .outline-button:active { transform: scale(.97); transition-duration: 55ms; }
+    .primary-button:disabled, .outline-button:disabled { opacity: .4; cursor: default; transform: none; }
+
+    /* Before the first message. */
+    .empty { display: flex; flex-direction: column; gap: 10px; padding: 18vh 4px 0; }
+    .empty h1 { margin: 0; font-size: 17px; font-weight: 500; letter-spacing: -.02em; color: var(--strong); }
+    .empty p { margin: 0; color: var(--muted); font-size: 12.5px; }
+    .ideas { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 6px; }
+    .idea {
+      max-width: 100%;
+      padding: 6px 12px;
+      border: 0;
+      border-radius: 999px;
+      color: var(--soft);
+      background: transparent;
+      box-shadow: inset 0 0 0 1px var(--line);
+      font-size: 12.5px;
+      text-align: left;
+      cursor: pointer;
+      transition: box-shadow 200ms ease, color 180ms ease-out;
+    }
+    .idea:hover { color: var(--strong); box-shadow: inset 0 0 0 1px var(--line-hover); }
+
+    /* Writing a message. */
+    .composer { padding: 0 10px 10px; }
+    .field {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+      padding: 6px 6px 6px 14px;
+      border-radius: 20px;
+      background: var(--panel);
+      box-shadow: inset 0 0 0 1px var(--line);
+      transition: box-shadow 200ms ease;
+    }
+    .field:focus-within { box-shadow: inset 0 0 0 1px var(--line-live), 0 0 0 3px var(--accent-glow); }
+    textarea {
+      flex: 1;
+      min-width: 0;
+      max-height: 40vh;
+      margin: 5px 0;
+      padding: 0;
+      border: 0;
+      outline: 0;
+      resize: none;
+      color: var(--strong);
+      background: transparent;
+      font: inherit;
+      line-height: 1.45;
+    }
+    textarea::placeholder { color: var(--dim); }
+    .send {
+      width: 28px;
+      height: 28px;
+      color: var(--on-accent);
+      background: var(--accent);
+    }
+    .send:hover { color: var(--on-accent); background: var(--accent); filter: brightness(1.08); }
+    .send:disabled { color: var(--muted); background: var(--hover-strong); filter: none; }
+    .context {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 22px;
+      padding: 4px 6px 0;
+      color: var(--dim);
+      font-size: 11.5px;
+    }
+    /* The page on show, to add to the next message: offered quietly, and
+       once added, its title and exact address, as they will be sent. */
+    .attach {
+      display: flex;
+      flex: 1;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      height: 22px;
+      padding: 0 8px 0 6px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: color 180ms ease-out, background-color 200ms ease;
+    }
+    .attach:hover { color: var(--strong); background: var(--hover); }
+    .attach svg { flex: 0 0 auto; }
+    .attach-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .attach[aria-pressed="true"] { color: var(--strong); background: var(--accent-soft); }
+    .attach .remove { display: none; }
+    .attach[aria-pressed="true"] .add { display: none; }
+    .attach[aria-pressed="true"] .remove { display: block; }
+    .spacer { flex: 1; }
+    .sent-page { max-width: 100%; padding: 0 4px; overflow: hidden; color: var(--dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+    .link-button {
+      flex: 0 0 auto;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--muted);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .link-button:hover { color: var(--strong); }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: .01ms !important;
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <div class="agents" id="agents" role="radiogroup" aria-label="Agent"></div>
+    <button class="icon-button" id="reset" type="button" aria-label="New chat" title="New Chat">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+        <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"></path>
+      </svg>
+    </button>
+    <button class="icon-button" id="close" type="button" aria-label="Close agent sidebar" title="Close">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+    </button>
+  </div>
+
+  <div class="log" id="log">
+    <section class="setup" id="setup" aria-live="polite" hidden>
+      <strong id="setup-title"></strong>
+      <p id="setup-text"></p>
+      <div class="actions">
+        <button class="primary-button" id="set-up" type="button"></button>
+        <button class="outline-button" id="check" type="button">Check Again</button>
+      </div>
+    </section>
+    <div class="empty" id="empty" hidden>
+      <h1 id="empty-title"></h1>
+      <p id="empty-text"></p>
+      <div class="ideas" id="ideas"></div>
+    </div>
+    <ol class="messages" id="messages" aria-live="polite"></ol>
+  </div>
+
+  <form class="composer" id="composer">
+    <div class="field">
+      <textarea id="input" rows="1" aria-label="Message" spellcheck="true"></textarea>
+      <button class="icon-button send" id="send" type="submit" aria-label="Send" title="Send (↩)">
+        <svg class="icon-send" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7"></path><path d="M12 19V5"></path></svg>
+        <svg class="icon-stop" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" hidden><rect width="10" height="10" rx="2" fill="currentColor"></rect></svg>
+      </button>
+    </div>
+    <div class="context">
+      <button class="attach" id="attach" type="button" aria-pressed="false" hidden>
+        <svg class="add" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
+        <svg class="remove" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+        <span class="attach-text" id="attach-text"></span>
+      </button>
+      <span class="spacer"></span>
+      <button class="link-button" id="settings" type="button">Settings</button>
+    </div>
+  </form>
+
+  <script>
+    // The agent sidebar: a conversation with Claude Code or Codex, as main
+    // sends it (state in src/chat-panel.js), drawn as it streams. Messages
+    // are kept by id and drawn again only when they change, so a reply
+    // streaming in leaves the rest, and what is selected there, alone.
+    // Not `lit`, which window.lit already names.
+    const api = window.lit
+    const agentsGroup = document.getElementById('agents')
+    const log = document.getElementById('log')
+    const list = document.getElementById('messages')
+    const empty = document.getElementById('empty')
+    const setup = document.getElementById('setup')
+    const setUpButton = document.getElementById('set-up')
+    const input = document.getElementById('input')
+    const sendButton = document.getElementById('send')
+    const attach = document.getElementById('attach')
+    // The address of the page on show the next message goes with, if the
+    // person added it; never sent unless they did.
+    let attached = null
+    let state = null
+    // Messages drawn, by id: { root, drawn }, `drawn` being the JSON drawn.
+    const drawnMessages = new Map()
+    // Agents being set up in Terminal, to say so until they are ready.
+    const settingUp = new Set()
+
+    const el = (tag, className, text) => {
+      const node = document.createElement(tag)
+      if (className) node.className = className
+      if (text !== undefined) node.textContent = text
+      return node
+    }
+    const current = () => state.agents.find((agent) => agent.id === state.agent)
+
+    // Markdown, as agents write it, to elements: code blocks, headings,
+    // lists, quotes and paragraphs, with code, bold, italics and links in
+    // them. Text only ever becomes text nodes.
+    function markdown(source) {
+      const fragment = document.createDocumentFragment()
+      const lines = source.replace(/\r\n?/g, '\n').split('\n')
+      let index = 0
+      while (index < lines.length) {
+        const line = lines[index]
+        const fence = /^\s*(```|~~~)/.exec(line)
+        if (fence) {
+          const code = []
+          index++
+          while (index < lines.length && !lines[index].trim().startsWith(fence[1])) code.push(lines[index++])
+          index++
+          const pre = el('pre')
+          pre.append(el('code', '', code.join('\n')))
+          fragment.append(pre)
+          continue
+        }
+        if (!line.trim()) { index++; continue }
+        const heading = /^\s*#{1,6}\s+(.*)$/.exec(line)
+        if (heading) {
+          fragment.append(inline(el('h4'), heading[1]))
+          index++
+          continue
+        }
+        const bullet = /^\s*([-*+]|\d+[.)])\s+/
+        if (bullet.test(line)) {
+          const ordered = /^\s*\d/.test(line)
+          const items = el(ordered ? 'ol' : 'ul')
+          while (index < lines.length && bullet.test(lines[index])) {
+            let text = lines[index++].replace(bullet, '')
+            // A wrapped item's next lines are indented.
+            while (index < lines.length && /^\s{2,}\S/.test(lines[index]) && !bullet.test(lines[index])) text += ` ${lines[index++].trim()}`
+            items.append(inline(el('li'), text))
+          }
+          fragment.append(items)
+          continue
+        }
+        if (/^\s*>/.test(line)) {
+          const quoted = []
+          while (index < lines.length && /^\s*>/.test(lines[index])) quoted.push(lines[index++].replace(/^\s*>\s?/, ''))
+          fragment.append(inline(el('blockquote'), quoted.join('\n')))
+          continue
+        }
+        // At least this line, so a line nothing above took can't stall it.
+        const paragraph = [lines[index++]]
+        while (index < lines.length && lines[index].trim() && !/^\s*(```|~~~|#{1,6}\s|>)/.test(lines[index]) && !bullet.test(lines[index])) paragraph.push(lines[index++])
+        fragment.append(inline(el('p'), paragraph.join('\n')))
+      }
+      return fragment
+    }
+    const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"’”])/g
+    function inline(parent, text) {
+      let last = 0
+      for (const match of text.matchAll(INLINE)) {
+        parent.append(lines(text.slice(last, match.index)))
+        const [whole, code, bold, italic, label, labelled, bare] = match
+        if (code) parent.append(el('code', '', code.slice(1, -1)))
+        else if (bold) parent.append(el('strong', '', bold.slice(2, -2)))
+        else if (italic) parent.append(el('em', '', italic.slice(1, -1)))
+        else parent.append(link(label ?? bare, labelled ?? bare))
+        last = match.index + whole.length
+      }
+      parent.append(lines(text.slice(last)))
+      return parent
+    }
+    // Text with its line breaks kept.
+    function lines(text) {
+      const fragment = document.createDocumentFragment()
+      text.split('\n').forEach((part, index) => {
+        if (index) fragment.append(el('br'))
+        if (part) fragment.append(part)
+      })
+      return fragment
+    }
+    // Links open as tabs of the window.
+    function link(label, url) {
+      const anchor = el('a', '', label)
+      anchor.href = url
+      anchor.title = url
+      anchor.addEventListener('click', (event) => {
+        event.preventDefault()
+        api.chatOpenLink(url)
+      })
+      return anchor
+    }
+
+    const ICONS = {
+      done: '<path d="M20 6 9 17l-5-5"/>',
+      failed: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    }
+    function drawTool(part) {
+      const row = el('div', `tool is-${part.state}`)
+      const mark = el('span', 'tool-state')
+      if (part.state === 'running') mark.append(el('span', 'spinner'))
+      else mark.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[part.state] ?? ICONS.done}</svg>`
+      row.append(mark, el('span', 'tool-label', part.label))
+      if (part.detail) {
+        const detail = el('span', 'tool-detail', part.detail)
+        detail.title = part.detail
+        row.append(detail)
+      }
+      return row
+    }
+
+    function drawMessage(message, last) {
+      const root = el('li', `message is-${message.role}`)
+      if (message.role === 'user') {
+        root.append(el('div', 'bubble', message.text))
+        // Under it, the page that went with it.
+        if (message.page) {
+          const sent = el('div', 'sent-page', `With “${message.page.title || message.page.url}”`)
+          sent.title = message.page.url
+          root.append(sent)
+        }
+        return root
+      }
+      for (const part of message.parts) {
+        if (part.kind === 'tool') root.append(drawTool(part))
+        else root.append(markdown(part.text))
+      }
+      // Wrap each run of text in one block, for spacing.
+      for (const node of [...root.childNodes]) {
+        if (node.nodeType === 1 && node.classList.contains('tool')) continue
+        const previous = node.previousSibling
+        if (previous?.classList?.contains('text')) previous.append(node)
+        else {
+          const block = el('div', 'text')
+          root.insertBefore(block, node)
+          block.append(node)
+        }
+      }
+      if (last && state.running && !message.parts.some((part) => part.kind === 'text')) root.append(el('div', 'thinking', 'Thinking…'))
+      if (message.error) root.append(el('div', 'error', message.error))
+      if (message.stopped) root.append(el('div', 'note', 'Stopped.'))
+      return root
+    }
+
+    function drawAgents() {
+      if (agentsGroup.children.length !== state.agents.length) {
+        agentsGroup.replaceChildren(...state.agents.map(({ id }) => {
+          const button = el('button', 'agent')
+          button.type = 'button'
+          button.setAttribute('role', 'radio')
+          button.dataset.id = id
+          button.append(el('span', 'dot'), el('span'))
+          button.addEventListener('click', () => api.chatChoose(id))
+          return button
+        }))
+      }
+      for (const agent of state.agents) {
+        const button = agentsGroup.querySelector(`[data-id="${agent.id}"]`)
+        button.lastChild.textContent = agent.name
+        button.setAttribute('aria-checked', String(agent.id === state.agent))
+        button.tabIndex = agent.id === state.agent ? 0 : -1
+        button.classList.toggle('is-ready', agent.installed === true && agent.signedIn !== false)
+        button.classList.toggle('is-signed-out', agent.installed === true && agent.signedIn === false)
+        button.classList.toggle('is-running', agent.running)
+        button.title = agent.running ? `${agent.name} is answering` : agent.installed === false ? `${agent.name} isn’t installed` : agent.signedIn === false ? `${agent.name} isn’t signed in` : agent.name
+      }
+    }
+
+    // What setting the agent up takes, if anything.
+    function drawSetup() {
+      const agent = current()
+      if (agent.installed === true && agent.signedIn !== false) settingUp.delete(agent.id)
+      const needs = agent.installed === false ? 'install' : agent.installed === true && agent.signedIn === false ? 'sign-in' : state.checking && agent.installed === null ? 'looking' : null
+      setup.hidden = !needs && !state.problem
+      if (setup.hidden) return
+      const title = document.getElementById('setup-title')
+      const text = document.getElementById('setup-text')
+      const waiting = settingUp.has(agent.id)
+      setUpButton.hidden = needs === 'looking'
+      document.getElementById('check').hidden = needs === 'looking'
+      if (needs === 'looking') {
+        title.textContent = `Looking for ${agent.name}…`
+        text.textContent = ''
+      } else if (needs === 'install') {
+        title.textContent = `Set up ${agent.name}`
+        text.textContent = waiting
+          ? 'Finish in Terminal, then come back. Lit looks again when you do.'
+          : `${agent.name} isn’t on this Mac yet. Lit can install it in Terminal and sign you in, in a few steps.`
+        setUpButton.textContent = 'Set Up in Terminal'
+      } else if (needs === 'sign-in') {
+        title.textContent = `Sign in to ${agent.name}`
+        text.textContent = waiting
+          ? 'Finish signing in, then come back. Lit looks again when you do.'
+          : `${agent.name} is installed, but not signed in. Sign in once, in Terminal, and it works here.`
+        setUpButton.textContent = 'Sign In in Terminal'
+      } else {
+        title.textContent = 'Something went wrong'
+      }
+      if (state.problem) text.textContent = state.problem
+      setUpButton.disabled = state.checking
+    }
+
+    function drawEmpty() {
+      const agent = current()
+      const ready = agent.installed === true && agent.signedIn !== false
+      empty.hidden = state.messages.length > 0 || !ready
+      if (empty.hidden) return
+      document.getElementById('empty-title').textContent = `Chat with ${agent.name}`
+      document.getElementById('empty-text').textContent = state.browsing
+        ? `It runs on this Mac with your settings, and can open tabs here to look things up and get things done for you.`
+        : `It runs on this Mac with your settings.`
+      const ideas = [
+        ...(state.page ? ['Summarize this page', 'What should I know about this page?'] : []),
+        ...(state.browsing ? ['Find the top story on Hacker News'] : ['What can you help me with?']),
+      ]
+      const holder = document.getElementById('ideas')
+      if (holder.dataset.drawn === ideas.join('\n')) return
+      holder.dataset.drawn = ideas.join('\n')
+      holder.replaceChildren(...ideas.map((idea) => {
+        const button = el('button', 'idea', idea)
+        button.type = 'button'
+        // Fills the message field, to send or change; one about the page
+        // adds it, as the chip under the field shows.
+        button.addEventListener('click', () => {
+          input.value = idea
+          if (/this page/.test(idea) && state.page) attached = state.page.url
+          fit()
+          drawComposer()
+          input.focus()
+        })
+        return button
+      }))
+    }
+
+    function drawMessages() {
+      const near = log.scrollHeight - log.scrollTop - log.clientHeight < 48
+      const ids = new Set(state.messages.map((message) => message.id))
+      for (const [id, { root }] of drawnMessages) {
+        if (ids.has(id)) continue
+        root.remove()
+        drawnMessages.delete(id)
+      }
+      state.messages.forEach((message, index) => {
+        const last = index === state.messages.length - 1
+        const drawn = JSON.stringify([message, last && state.running])
+        const previous = drawnMessages.get(message.id)
+        if (previous?.drawn === drawn) return
+        const root = drawMessage(message, last)
+        if (previous) previous.root.replaceWith(root)
+        else list.append(root)
+        drawnMessages.set(message.id, { root, drawn })
+      })
+      // Kept at the bottom as a reply streams, unless scrolled up to read.
+      if (near) log.scrollTop = log.scrollHeight
+    }
+
+    function drawComposer() {
+      const agent = current()
+      input.placeholder = `Message ${agent.name}`
+      input.disabled = agent.installed === false
+      const running = state.running
+      sendButton.querySelector('.icon-send').hidden = running
+      sendButton.querySelector('.icon-stop').hidden = !running
+      sendButton.setAttribute('aria-label', running ? 'Stop' : 'Send')
+      sendButton.title = running ? 'Stop' : 'Send (↩)'
+      sendButton.disabled = !running && (!input.value.trim() || input.disabled)
+      drawAttach()
+    }
+
+    function drawAttach() {
+      // Another page now: what was added isn't on show any more.
+      if (attached && attached !== state.page?.url) attached = null
+      attach.hidden = !state.page
+      if (!state.page) return
+      const on = attached === state.page.url
+      const name = state.page.title || state.page.url
+      attach.setAttribute('aria-pressed', String(on))
+      document.getElementById('attach-text').textContent = on ? `“${name}” · ${state.page.url.replace(/^https?:\/\//, '')}` : 'Add this page'
+      attach.title = on
+        ? `Your next message tells ${current().name} you’re on “${name}”, ${state.page.url}. Click to leave it out.`
+        : `Tell ${current().name} you’re on “${name}” with your next message`
+    }
+
+    function draw() {
+      drawAgents()
+      drawSetup()
+      drawEmpty()
+      drawMessages()
+      drawComposer()
+    }
+
+    api.onChatState((next) => {
+      state = next
+      draw()
+    })
+    api.onChatFocus(() => input.focus())
+
+    function fit() {
+      input.style.height = 'auto'
+      input.style.height = `${input.scrollHeight}px`
+    }
+    input.addEventListener('input', () => {
+      fit()
+      if (state) drawComposer()
+    })
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
+      event.preventDefault()
+      // While the agent answers, the draft waits; only the button stops it.
+      if (!state?.running) document.getElementById('composer').requestSubmit()
+    })
+    document.getElementById('composer').addEventListener('submit', (event) => {
+      event.preventDefault()
+      if (!state) return
+      if (state.running) return api.chatStop()
+      const text = input.value.trim()
+      if (!text || input.disabled) return
+      api.chatAsk(text, attached)
+      attached = null
+      input.value = ''
+      fit()
+      drawComposer()
+    })
+    attach.addEventListener('click', () => {
+      attached = attached ? null : state.page?.url ?? null
+      drawAttach()
+      input.focus()
+    })
+    setUpButton.addEventListener('click', () => {
+      settingUp.add(state.agent)
+      api.chatSetUp(state.agent)
+      drawSetup()
+    })
+    document.getElementById('check').addEventListener('click', () => api.chatCheck())
+    document.getElementById('reset').addEventListener('click', () => {
+      api.chatReset()
+      input.focus()
+    })
+    document.getElementById('close').addEventListener('click', () => api.chatClose())
+    document.getElementById('settings').addEventListener('click', () => api.chatSettings())
+    // ← and → move between the agents, as in a radio group.
+    agentsGroup.addEventListener('keydown', (event) => {
+      if (!state || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+      const ids = state.agents.map((agent) => agent.id)
+      const next = ids[(ids.indexOf(state.agent) + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length]
+      api.chatChoose(next)
+      requestAnimationFrame(() => agentsGroup.querySelector(`[data-id="${next}"]`)?.focus())
+    })
+  </script>
+</body>
+</html>

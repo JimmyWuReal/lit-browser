@@ -1,5 +1,5 @@
 // The only bridge between Lit's own pages (the toolbar, the address bar's
-// suggestions, the command palette, the profile picker, and the Settings, History and Downloads popups) and the
+// suggestions, the command palette, the profile picker, the agent sidebar, and the Settings, History and Downloads popups) and the
 // main process. Web pages get src/page.js instead.
 const { contextBridge, ipcRenderer } = require('electron')
 
@@ -92,6 +92,8 @@ contextBridge.exposeInMainWorld('lit', {
   openSettings: () => ipcRenderer.send('open-settings'),
   // The strip's sidebar button: View › Show Tab Sidebar.
   toggleSidebar: () => ipcRenderer.send('toggle-sidebar'),
+  // The strip's agent sidebar button: View › Show Agent Sidebar.
+  toggleChat: () => ipcRenderer.send('toggle-chat'),
   // The profile button: { name, color, shown }, not shown while there is only
   // one profile. Its menu opens at { x, y }, in the window.
   onProfile: (callback) => on('profile', callback),
@@ -199,6 +201,29 @@ contextBridge.exposeInMainWorld('lit', {
     onOpen: (callback) => on('bookmarks-open', callback),
     onChanged: (callback) => on('bookmarks-changed', callback),
   },
+  // For the agent sidebar only (src/chat.html). State is { agent, agents:
+  // [{ id, name, installed, signedIn, running }], checking, problem,
+  // browsing, page, messages, running }: the agent chatted with; each
+  // agent, `installed` and `signedIn` null while not yet known (signedIn
+  // also when it couldn't say); whether they are being looked for; why
+  // setting one up failed, or null; whether agents may browse; the page
+  // on show that can go with a message, { title, url }, or null; and the
+  // conversation with the agent (see conversation in src/chat.js).
+  onChatState: (callback) => on('chat-state', callback),
+  onChatFocus: (callback) => ipcRenderer.on('chat-focus', () => callback()),
+  // `withPage`: the address of the page shown as going with the message,
+  // or null.
+  chatAsk: (text, withPage = null) => ipcRenderer.send('chat-ask', text, withPage),
+  chatStop: () => ipcRenderer.send('chat-stop'),
+  chatReset: () => ipcRenderer.send('chat-reset'),
+  chatChoose: (id) => ipcRenderer.send('chat-choose', id),
+  chatCheck: () => ipcRenderer.send('chat-check'),
+  // Opens Terminal to install the agent `id` and sign in to it.
+  chatSetUp: (id) => ipcRenderer.send('chat-set-up', id),
+  chatOpenLink: (url) => ipcRenderer.send('chat-open-link', url),
+  chatSettings: () => ipcRenderer.send('chat-settings'),
+  chatClose: () => ipcRenderer.send('chat-close'),
+
   // For the Settings popup only; main ignores these from anywhere else.
   // State is { sections, values, labels, previews, sitePermissions, passwords, autofill, extensions, quickSearchSites,
   // profileId, profiles, profileColors, defaultBrowser, error? } (see settingsState in main),
