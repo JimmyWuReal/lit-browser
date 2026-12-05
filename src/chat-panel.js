@@ -295,10 +295,17 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     check: () => check(true),
     // The model picker's menu, with the chosen one at `at` ({ x, y }, in
     // the sidebar's page): picking one sets the agent's model setting, for
-    // its next message in every window.
-    modelMenu(at) {
+    // its next message in every window. While the agent is still saying
+    // which models it has, the menu waits for that (agentSetup asks once).
+    async modelMenu(at) {
       if (!view || !shown) return
       const id = current
+      const file = status?.[id]?.path
+      if (file && !offered[id]) {
+        offered[id] = await agentSetup.models(id, file).catch(() => [])
+        send()
+        if (closed || !shown || current !== id) return
+      }
       const bounds = view.getBounds()
       const items = chat.modelMenu(id, modelsOf(id), modelOf(id))
       popup(items, (command, value) => {
