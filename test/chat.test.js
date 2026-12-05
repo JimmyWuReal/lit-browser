@@ -7,7 +7,8 @@ const chat = require('../src/chat')
 const LIT = { command: '/Applications/Lit.app/Contents/MacOS/Lit', args: ['/Applications/Lit.app/Contents/Resources/agent-bridge.js'], env: { ELECTRON_RUN_AS_NODE: '1', LIT_AGENT_SOCKET: '/tmp/lit-x/a "b".sock' } }
 
 test('Claude Code runs printing JSON as it streams, resuming the session, with Lit’s tools allowed', () => {
-  assert.deepEqual(chat.argsFor('claude'), ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages'])
+  // Without Lit's tools, Lit as the person added it is off too.
+  assert.deepEqual(chat.argsFor('claude'), ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--disallowedTools', 'mcp__lit'])
   const args = chat.argsFor('claude', { session: 's1', lit: LIT })
   assert.deepEqual(args.slice(5, 7), ['--resume', 's1'])
   const config = JSON.parse(args[args.indexOf('--mcp-config') + 1])
@@ -18,7 +19,7 @@ test('Claude Code runs printing JSON as it streams, resuming the session, with L
 })
 
 test('Codex runs exec with JSON, outside Git too, reading the message from stdin', () => {
-  assert.deepEqual(chat.argsFor('codex'), ['exec', '--json', '--skip-git-repo-check', '-'])
+  assert.deepEqual(chat.argsFor('codex'), ['exec', '--json', '--skip-git-repo-check', '-c', 'mcp_servers.lit.command="/usr/bin/true"', '-c', 'mcp_servers.lit.enabled=false', '-'])
   const args = chat.argsFor('codex', { session: 't1', lit: LIT })
   assert.deepEqual(args.slice(0, 3), ['exec', 'resume', 't1'])
   assert.equal(args.at(-1), '-')
@@ -29,6 +30,7 @@ test('Codex runs exec with JSON, outside Git too, reading the message from stdin
     'mcp_servers.lit.env={ELECTRON_RUN_AS_NODE="1", LIT_AGENT_SOCKET="/tmp/lit-x/a \\"b\\".sock"}',
     // A run can't ask the person, so Lit's tools are approved up front.
     'mcp_servers.lit.default_tools_approval_mode="approve"',
+    'mcp_servers.lit.enabled=true',
   ])
   assert.throws(() => chat.argsFor('gemini'))
 })

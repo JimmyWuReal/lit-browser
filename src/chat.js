@@ -29,7 +29,10 @@ const STDERR_KEPT = 4000
 
 // The command line for a run of `agent`: resuming `session` if given, with
 // Lit's browser tools when `lit` is { command, args, env }, the MCP server
-// to start. The message itself goes to the run's stdin.
+// to start. Without, Lit as the person may have added it to the agent
+// (by the name the README gives) is turned off too, so a run never
+// browses but by the sidebar's say. The message itself goes to the run's
+// stdin.
 function argsFor(agent, { session = null, lit = null } = {}) {
   if (agent === 'claude') {
     return [
@@ -37,7 +40,7 @@ function argsFor(agent, { session = null, lit = null } = {}) {
       ...(session ? ['--resume', session] : []),
       // A run can't ask the person, so Lit's tools are allowed up front:
       // Lit itself keeps them to the agent's own tabs.
-      ...(lit ? ['--mcp-config', JSON.stringify({ mcpServers: { [SERVER]: lit } }), '--allowedTools', `mcp__${SERVER}`] : []),
+      ...(lit ? ['--mcp-config', JSON.stringify({ mcpServers: { [SERVER]: lit } }), '--allowedTools', `mcp__${SERVER}`] : ['--disallowedTools', `mcp__${SERVER}`]),
     ]
   }
   if (agent === 'codex') {
@@ -48,8 +51,10 @@ function argsFor(agent, { session = null, lit = null } = {}) {
           `mcp_servers.${SERVER}.args=${JSON.stringify(lit.args)}`,
           `mcp_servers.${SERVER}.env={${Object.entries(lit.env).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join(', ')}}`,
           `mcp_servers.${SERVER}.default_tools_approval_mode="approve"`,
+          `mcp_servers.${SERVER}.enabled=true`,
         ].flatMap((value) => ['-c', value])
-      : []
+      // Codex won't take one turned off with no command.
+      : ['-c', `mcp_servers.${SERVER}.command="/usr/bin/true"`, '-c', `mcp_servers.${SERVER}.enabled=false`]
     // The folder it works in needn't be a Git repository.
     return ['exec', ...(session ? ['resume', session] : []), '--json', '--skip-git-repo-check', ...config, '-']
   }
