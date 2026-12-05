@@ -7,7 +7,8 @@
 //   "wait"          answers nothing until it is stopped
 //   anything else   "You said: **<message>**"
 // `<command> auth status` (and `login status`) exits as LIT_FAKE_SIGNED_IN
-// says: 0 for the agents it names.
+// says: 0 for the agents it names. `codex debug models` prints a catalog of
+// two models to pick and one hidden.
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -15,6 +16,14 @@ const path = require('node:path')
 const name = process.env.LIT_FAKE_AGENT
 const args = process.argv.slice(2)
 if (args[1] === 'status') process.exit((process.env.LIT_FAKE_SIGNED_IN ?? '').split(',').includes(name) ? 0 : 1)
+if (name === 'codex' && args[0] === 'debug' && args[1] === 'models') {
+  process.stdout.write(JSON.stringify({ models: [
+    { slug: 'fake-big', display_name: 'Fake Big', visibility: 'list', priority: 2 },
+    { slug: 'fake-hidden', display_name: 'Fake Hidden', visibility: 'hide', priority: 3 },
+    { slug: 'fake-fast', display_name: 'Fake Fast', visibility: 'list', priority: 1 },
+  ] }))
+  process.exit(0)
+}
 
 const print = (event) => process.stdout.write(`${JSON.stringify(event)}\n`)
 const option = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null)

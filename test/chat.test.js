@@ -35,6 +35,41 @@ test('Codex runs exec with JSON, outside Git too, reading the message from stdin
   assert.throws(() => chat.argsFor('gemini'))
 })
 
+test('a run answers with the model chosen, joined to its flag, or the agent’s own without one', () => {
+  const claude = chat.argsFor('claude', { session: 's1', model: 'opus' })
+  assert.deepEqual(claude.slice(5, 8), ['--resume', 's1', '--model=opus'])
+  assert.ok(!chat.argsFor('claude').some((arg) => arg.startsWith('--model')))
+  const codex = chat.argsFor('codex', { session: 't1', model: 'gpt-6-luna' })
+  assert.deepEqual(codex.slice(0, 6), ['exec', 'resume', 't1', '--json', '--skip-git-repo-check', '--model=gpt-6-luna'])
+  assert.equal(codex.at(-1), '-')
+  // One that looks like a flag stays the model's name.
+  assert.ok(chat.argsFor('codex', { model: '--help' }).includes('--model=--help'))
+})
+
+test('the model picker names the model chosen, and its menu offers the default, each model and any other', () => {
+  const models = [{ id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }]
+  assert.equal(chat.modelName(models, ''), 'Default model')
+  assert.equal(chat.modelName(models, 'opus'), 'Opus')
+  // A full name typed in Settings, or one the agent hasn't said it has yet.
+  assert.equal(chat.modelName(models, 'claude-opus-5-5'), 'claude-opus-5-5')
+  assert.equal(chat.modelName([], 'opus'), 'opus')
+
+  const checked = (items) => items.filter((item) => item.checked).map((item) => item.label)
+  const byDefault = chat.modelMenu('claude', models, '')
+  assert.deepEqual(byDefault.map((item) => item.label ?? '—'), ['Claude Code’s Default', '—', 'Opus', 'Sonnet', '—', 'Other…'])
+  assert.deepEqual(checked(byDefault), ['Claude Code’s Default'])
+  assert.deepEqual(byDefault.filter((item) => item.command === 'model').map((item) => item.arg), ['', 'opus', 'sonnet'])
+  assert.equal(byDefault.at(-1).command, 'settings')
+  // A model's note goes beside its name.
+  assert.equal(chat.modelMenu('claude', [{ id: 'fable', name: 'Fable', note: 'costs' }], '')[2].label, 'Fable · costs')
+  assert.deepEqual(checked(chat.modelMenu('claude', models, 'sonnet')), ['Sonnet'])
+  // One not listed shows, checked, among them.
+  const typed = chat.modelMenu('codex', models, 'gpt-x')
+  assert.equal(typed[0].label, 'Codex’s Default')
+  assert.deepEqual(typed.slice(2, 5).map((item) => item.label), ['gpt-x', 'Opus', 'Sonnet'])
+  assert.deepEqual(checked(typed), ['gpt-x'])
+})
+
 test('tool calls read as what was done, Lit’s as browsing', () => {
   assert.deepEqual(chat.toolLabel('Bash', { command: 'ls -la\necho hi', description: 'List' }), { label: 'Ran', detail: 'ls -la' })
   assert.deepEqual(chat.toolLabel('Read', { file_path: '/a/b.txt' }), { label: 'Read', detail: '/a/b.txt' })
@@ -166,10 +201,11 @@ const settle = () => new Promise((resolve) => setImmediate(resolve))
 test('a run gives its events as they come, in the folder and environment asked, the message on stdin', async () => {
   const { spawn, made } = fakeSpawn()
   const events = []
-  chat.run({ agent: 'claude', path: '/bin/claude', prompt: 'Hi', cwd: '/home', env: { PATH: '/x' }, session: 's0', onEvent: (event) => events.push(event), spawn })
+  chat.run({ agent: 'claude', path: '/bin/claude', prompt: 'Hi', cwd: '/home', env: { PATH: '/x' }, session: 's0', model: 'sonnet', onEvent: (event) => events.push(event), spawn })
   const [child] = made
   assert.equal(child.file, '/bin/claude')
   assert.ok(child.args.includes('--resume'))
+  assert.ok(child.args.includes('--model=sonnet'))
   assert.equal(child.options.cwd, '/home')
   assert.deepEqual(child.options.env, { PATH: '/x' })
   await settle()

@@ -11,11 +11,13 @@
 // Plain Node, so it is tested in test/chat.test.js.
 const childProcess = require('node:child_process')
 
-// The agents the sidebar can chat with: their name, their command, and how
-// each is installed and signed in to (see src/agent-setup.js).
+// The agents the sidebar can chat with: their name, their command, and the
+// setting that holds the model each answers with ('' for the agent's own
+// default). How each is installed and signed in to, and the models it
+// offers, are in src/agent-setup.js.
 const AGENTS = {
-  claude: { name: 'Claude Code', command: 'claude' },
-  codex: { name: 'Codex', command: 'codex' },
+  claude: { name: 'Claude Code', command: 'claude', modelSetting: 'chatClaudeModel' },
+  codex: { name: 'Codex', command: 'codex', modelSetting: 'chatCodexModel' },
 }
 
 // The MCP server name Lit's browser tools go by, so they read as
@@ -32,12 +34,16 @@ const STDERR_KEPT = 4000
 // to start. Without, Lit as the person may have added it to the agent
 // (by the name the README gives) is turned off too, so a run never
 // browses but by the sidebar's say. The message itself goes to the run's
-// stdin.
-function argsFor(agent, { session = null, lit = null } = {}) {
+// stdin. `model` is the model to answer with, or '' for the agent's own
+// default; joined to its flag, so one starting with - can't read as
+// another flag.
+function argsFor(agent, { session = null, lit = null, model = '' } = {}) {
+  const chosen = model ? [`--model=${model}`] : []
   if (agent === 'claude') {
     return [
       '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       ...(session ? ['--resume', session] : []),
+      ...chosen,
       // A run can't ask the person, so Lit's tools are allowed up front:
       // Lit itself keeps them to the agent's own tabs.
       ...(lit ? ['--mcp-config', JSON.stringify({ mcpServers: { [SERVER]: lit } }), '--allowedTools', `mcp__${SERVER}`] : ['--disallowedTools', `mcp__${SERVER}`]),
@@ -56,7 +62,7 @@ function argsFor(agent, { session = null, lit = null } = {}) {
       // Codex won't take one turned off with no command.
       : ['-c', `mcp_servers.${SERVER}.command="/usr/bin/true"`, '-c', `mcp_servers.${SERVER}.enabled=false`]
     // The folder it works in needn't be a Git repository.
-    return ['exec', ...(session ? ['resume', session] : []), '--json', '--skip-git-repo-check', ...config, '-']
+    return ['exec', ...(session ? ['resume', session] : []), '--json', '--skip-git-repo-check', ...chosen, ...config, '-']
   }
   throw new Error(`Unknown agent: ${agent}`)
 }
@@ -189,11 +195,11 @@ const PARSERS = { claude: claudeParser, codex: codexParser }
 // Runs `agent` at `path` once, on `prompt`, in the folder `cwd` with `env`,
 // calling `onEvent` with each event (see the parsers) and ending with one
 // { type: 'done' } whatever happens, an error before it if the run failed.
-// `session` and `lit` are as for argsFor. Answers { stop() }; a stopped run
-// ends with { type: 'done', stopped: true } and no error, once its process
-// has exited, whatever else still holds its output. It runs in a process
+// `session`, `lit` and `model` are as for argsFor. Answers { stop() }; a
+// stopped run ends with { type: 'done', stopped: true } and no error, once
+// its process has exited, whatever else still holds its output. It runs in a process
 // group of its own, so stopping it stops what it started too.
-function run({ agent, path, prompt, cwd, env, session = null, lit = null, onEvent, spawn = childProcess.spawn }) {
+function run({ agent, path, prompt, cwd, env, session = null, lit = null, model = '', onEvent, spawn = childProcess.spawn }) {
   const parse = PARSERS[agent]()
   let ended = false
   let failed = false
@@ -211,7 +217,7 @@ function run({ agent, path, prompt, cwd, env, session = null, lit = null, onEven
 
   let child
   try {
-    child = spawn(path, argsFor(agent, { session, lit }), { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
+    child = spawn(path, argsFor(agent, { session, lit, model }), { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
   } catch (error) {
     setImmediate(() => { emit({ type: 'error', message: error.message }); emit({ type: 'done' }) })
     return { stop() {} }
@@ -316,4 +322,30 @@ function promptFor(text, page) {
   return `${text}\n\n(In Lit, the person is looking at ${page.title ? `“${page.title}” ` : ''}<${page.url}>.)`
 }
 
-module.exports = { AGENTS, SERVER, argsFor, toolLabel, shellCommand, claudeParser, codexParser, run, conversation, addMessage, apply, promptFor }
+// The model picker under the sidebar's message field. `models` is what the
+// agent offers ([{ id, name, note? }], see models in src/agent-setup.js) and
+// `chosen` the model setting's value. modelName is what the picker shows;
+// modelMenu its menu's items: the agent's default, the one chosen if the
+// agent doesn't list it (a full name typed in Settings), each model
+// offered, and Other…, which opens Settings to type any. Each item's
+// command is 'model' with the setting's new value, or 'settings'.
+function modelName(models, chosen) {
+  if (!chosen) return 'Default model'
+  return models.find((model) => model.id === chosen)?.name ?? chosen
+}
+
+function modelMenu(agent, models, chosen) {
+  // A note goes in the label itself, as a menu's sublabels need a newer macOS.
+  const item = (label, value, note) => ({ label: note ? `${label} · ${note}` : label, command: 'model', arg: value, checked: value === chosen })
+  const listed = models.some((model) => model.id === chosen)
+  return [
+    item(`${AGENTS[agent].name}’s Default`, ''),
+    { type: 'separator' },
+    ...(chosen && !listed ? [item(chosen, chosen)] : []),
+    ...models.map((model) => item(model.name, model.id, model.note)),
+    { type: 'separator' },
+    { label: 'Other…', command: 'settings' },
+  ]
+}
+
+module.exports = { AGENTS, SERVER, argsFor, modelName, modelMenu, toolLabel, shellCommand, claudeParser, codexParser, run, conversation, addMessage, apply, promptFor }

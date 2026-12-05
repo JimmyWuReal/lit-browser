@@ -203,10 +203,12 @@ contextBridge.exposeInMainWorld('lit', {
   },
   // For the agent sidebar only (src/chat.html). State is { agent, agents:
   // [{ id, name, installed, signedIn, running }], checking, problem,
-  // browsing, page, messages, running }: the agent chatted with; each
-  // agent, `installed` and `signedIn` null while not yet known (signedIn
-  // also when it couldn't say); whether they are being looked for; why
-  // setting one up failed, or null; whether agents may browse; the page
+  // browsing, model, page, messages, running }: the agent chatted with;
+  // each agent, `installed` and `signedIn` null while not yet known
+  // (signedIn also when it couldn't say); whether they are being looked
+  // for; why setting one up failed, or null; whether agents may browse;
+  // the model the agent answers with, { id, name }, id '' for its own
+  // default; the page
   // on show that can go with a message, { title, url }, or null; and the
   // conversation with the agent (see conversation in src/chat.js).
   onChatState: (callback) => on('chat-state', callback),
@@ -222,6 +224,8 @@ contextBridge.exposeInMainWorld('lit', {
   chatSetUp: (id) => ipcRenderer.send('chat-set-up', id),
   chatOpenLink: (url) => ipcRenderer.send('chat-open-link', url),
   chatSettings: () => ipcRenderer.send('chat-settings'),
+  // The model picker's menu, its choice at (x, y) in the page.
+  chatModelMenu: (x, y) => ipcRenderer.send('chat-model-menu', x, y),
   chatClose: () => ipcRenderer.send('chat-close'),
 
   // For the Settings popup only; main ignores these from anywhere else.

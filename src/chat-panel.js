@@ -19,7 +19,7 @@
 //   popups back over everything; focusPage(): gives the active tab focus.
 // - agentSetup (src/agent-setup.js), agents (src/agents.js), bridge: {
 //   command, args }, how Lit's MCP bridge runs, and changeSetting,
-//   openSettings(section): as in main and the window.
+//   openSettings(section), popup(items, run, at): as in main and the window.
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -29,6 +29,9 @@ const chat = require('./chat')
 const PANEL_WIDTH = 380
 // How often, at most, a streaming reply is sent to the page, in milliseconds.
 const SEND_EVERY = 40
+// How long the model menu waits for the agent to say which models it has,
+// in milliseconds.
+const MENU_WAIT = 1000
 
 // The folder a run works in: the Working folder setting's, ~ for the home
 // folder, or the home folder when it is empty.
@@ -43,7 +46,7 @@ function workingFolder(setting, home = os.homedir()) {
 // and address.
 const shareable = (tab) => (tab && /^https?:/i.test(tab.url) && !tab.error ? { title: tab.title, url: tab.url } : null)
 
-function createChatPanel({ win, profile, isPrivate, overlay, controls, active, addTab, layout, raise, focusPage, agentSetup, agents, bridge, changeSetting, openSettings }) {
+function createChatPanel({ win, profile, isPrivate, overlay, controls, active, addTab, layout, raise, focusPage, agentSetup, agents, bridge, changeSetting, openSettings, popup }) {
   let view = null
   let shown = false
   // The agent chatted with, the window's conversation with each, and each
@@ -54,13 +57,21 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   // Each agent's { path, signedIn }, from agentSetup, or null until known;
   // whether it is being looked for; and the last setup error.
   let status = null
+  // The models each installed agent offers, once it has said.
+  const offered = {}
   let checking = false
   let problem = null
   let closed = false
+  // Whether the model menu is waiting to open.
+  let menuPending = false
 
   const settings = () => profile.settings
   const browsing = () => settings().chatBrowsing
   const page = () => shareable(active())
+  // The model `id` answers with ('' for its own default), and the models
+  // it offers, once known.
+  const modelOf = (id) => settings()[chat.AGENTS[id].modelSetting].trim()
+  const modelsOf = (id) => offered[id] ?? []
 
   // What the page draws (see onChatState in src/preload.js).
   function state() {
@@ -76,6 +87,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       checking,
       problem,
       browsing: browsing(),
+      model: { id: modelOf(current), name: chat.modelName(modelsOf(current), modelOf(current)) },
       page: page(),
       messages: conversations[current].messages,
       running: conversations[current].running,
@@ -103,6 +115,20 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     }
     checking = false
     send()
+    loadModels(fresh)
+  }
+  // Then the models each installed agent offers, which can take longer to
+  // say; asked again on opening while one hasn't said.
+  // Answers once they all have.
+  function loadModels(fresh = false) {
+    return Promise.all(Object.entries(status ?? {}).map(([id, { path: file }]) => {
+      if (!file || (!fresh && offered[id]?.length)) return null
+      return agentSetup.models(id, file, fresh).then((models) => {
+        if (closed || status?.[id]?.path !== file) return
+        offered[id] = models
+        send()
+      }, () => {})
+    }))
   }
   const ready = (id) => Boolean(status?.[id]?.path) && status[id].signedIn !== false
 
@@ -130,6 +156,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     panel.webContents.focus()
     panel.webContents.send('chat-focus')
     if (!status || !ready(current)) check(Boolean(status))
+    else loadModels()
     send()
   }
 
@@ -219,6 +246,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       env,
       session: conversation.session,
       lit,
+      model: modelOf(id),
       onEvent(event) {
         chat.apply(conversation, event)
         if (event.type === 'done') {
@@ -271,6 +299,28 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       send()
     },
     check: () => check(true),
+    // The model picker's menu, with the chosen one at `at` ({ x, y }, in
+    // the sidebar's page): picking one sets the agent's model setting, for
+    // its next message in every window. While the agent is still saying
+    // which models it has, the menu waits for that a moment (agentSetup
+    // asks once), then shows what it knows; clicks meanwhile do nothing.
+    async modelMenu(at) {
+      if (!view || !shown || menuPending) return
+      const id = current
+      const file = status?.[id]?.path
+      if (file && !offered[id]) {
+        menuPending = true
+        await Promise.race([loadModels(), new Promise((resolve) => setTimeout(resolve, MENU_WAIT))])
+        menuPending = false
+        if (closed || !shown || current !== id) return
+      }
+      const bounds = view.getBounds()
+      const items = chat.modelMenu(id, modelsOf(id), modelOf(id))
+      popup(items, (command, value) => {
+        if (command === 'settings') openSettings('agents')
+        else if (command === 'model' && chat.AGENTS[id]) changeSetting(profile, chat.AGENTS[id].modelSetting, value)
+      }, { x: bounds.x + at.x, y: bounds.y + at.y, item: items.findIndex((item) => item.checked) })
+    },
     async setUp(id) {
       if (!chat.AGENTS[id]) return
       problem = await agentSetup.setUp(id)

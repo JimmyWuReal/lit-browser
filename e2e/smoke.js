@@ -1657,6 +1657,78 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await waitFor(async () => (await pageWidth()) === fullWidth, 'the page to take its room back')
 })
 
+test('the agent sidebar’s model picker sets the model each agent answers with', async (win) => {
+  clickMenu('Show Agent Sidebar', win)
+  const chat = await pageAt(new URL('../src/chat.html', `file://${__filename}`).href)
+  const chatState = () => chat.executeJavaScript('state')
+  await waitFor(async () => (await chatState())?.agents.every((agent) => agent.installed !== null), 'the agents to be looked for')
+  const picker = () => chat.executeJavaScript("[document.getElementById('model').hidden, document.getElementById('model-name').textContent]")
+  assert.deepEqual(await picker(), [false, 'Default model'])
+  // Its menu is caught rather than shown: the items, and where.
+  const menus = []
+  const realPopup = Menu.prototype.popup
+  Menu.prototype.popup = function (options) { menus.push({ menu: this, options }) }
+  try {
+    const openMenu = async () => {
+      const count = menus.length
+      await chat.executeJavaScript("document.getElementById('model').click()")
+      return (await waitFor(() => menus.length > count && menus.at(-1), 'the model menu'))
+    }
+    const labels = (menu) => menu.items.map((item) => (item.type === 'separator' ? '—' : `${item.checked ? '✓ ' : ''}${item.label}`))
+    let { menu, options } = await openMenu()
+    // Fable says it may bill to usage credits.
+    assert.deepEqual(labels(menu), ['✓ Claude Code’s Default', '—', 'Fable · may bill to usage credits', 'Opus', 'Sonnet', 'Haiku', '—', 'Other…'])
+    // Its choice sits over the button, as a pop-up button's does.
+    assert.equal(options.positioningItem, 0)
+    assert.equal(options.window, win)
+    menu.items.find((item) => item.label === 'Opus').click()
+    await waitFor(async () => (await picker())[1] === 'Opus', 'the picker to say Opus')
+    assert.equal(JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).chatClaudeModel, 'opus')
+    assert.deepEqual(labels((await openMenu()).menu).filter((label) => label.startsWith('✓')), ['✓ Opus'])
+    assert.equal(menus.at(-1).options.positioningItem, 3)
+
+    // The next message answers with it.
+    const count = fs.existsSync(agentRuns) ? fs.readFileSync(agentRuns, 'utf8').trim().split('\n').length : 0
+    await chat.executeJavaScript("window.lit.chatAsk('Which model?')")
+    await waitFor(async () => !(await chatState()).running && (await chatState()).messages.length === 2, 'the reply')
+    const run = fs.readFileSync(agentRuns, 'utf8').trim().split('\n').map((line) => JSON.parse(line))[count]
+    assert.equal(run.prompt, 'Which model?')
+    assert.ok(run.args.includes('--model=opus'))
+
+    // Codex offers the models it lists, its own default still chosen.
+    await chat.executeJavaScript("window.lit.chatChoose('codex')")
+    await waitFor(async () => (await chatState()).agent === 'codex' && !(await chatState()).checking, 'Codex to be chosen')
+    assert.deepEqual(await picker(), [false, 'Default model'])
+    ;({ menu } = await openMenu())
+    assert.deepEqual(labels(menu), ['✓ Codex’s Default', '—', 'Fake Fast', 'Fake Big', '—', 'Other…'])
+    // A full name typed in Settings shows as it is, checked in the menu.
+    await lit(win, 'openSettings')
+    const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+    await settings.executeJavaScript("window.lit.settings.set('chatCodexModel', 'fake-typed')")
+    await waitFor(async () => (await picker())[1] === 'fake-typed', 'the typed model')
+    await lit(win, 'closePopup').catch(() => {})
+    assert.deepEqual(labels((await openMenu()).menu).slice(2, 5), ['✓ fake-typed', 'Fake Fast', 'Fake Big'])
+    // Other… opens Settings at Agents, to type any.
+    await settings.executeJavaScript("window.lit.settings.onOpen((next) => { window.openedAt = next.section }); null")
+    menus.at(-1).menu.items.find((item) => item.label === 'Other…').click()
+    await waitFor(async () => (await settings.executeJavaScript('window.openedAt')) === 'agents', 'Settings to open at Agents')
+    await lit(win, 'closePopup').catch(() => {})
+    // Back to the default: no model flag.
+    menus.at(-1).menu.items[0].click()
+    await waitFor(async () => (await picker())[1] === 'Default model', 'the default again')
+    assert.equal(JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).chatCodexModel, '')
+  } finally {
+    Menu.prototype.popup = realPopup
+    await lit(win, 'closePopup').catch(() => {})
+    await chat.executeJavaScript("window.lit.chatChoose('claude')")
+    await lit(win, 'openSettings')
+    const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+    await settings.executeJavaScript("window.lit.settings.set('chatClaudeModel', '')")
+    await lit(win, 'closePopup').catch(() => {})
+    await chat.executeJavaScript('window.lit.chatClose()')
+  }
+})
+
 async function main() {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${server.address().port}`
