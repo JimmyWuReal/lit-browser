@@ -1089,7 +1089,6 @@ function createWindows({
       layout: () => { layout(); sync() },
       raise: () => { for (const view of Object.values(popups)) win.contentView.addChildView(view) },
       focusPage: () => { const tab = active(); if (tab && !popupOpen) show(tab) },
-      openSettings: (section) => openPopup('settings', section),
     })
 
     // Bookmarks and the new tab's shortcuts, in the bookmarks popup (src/bookmark-popup.js).

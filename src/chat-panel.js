@@ -18,8 +18,8 @@
 //   out again, the panel's view with it (see place); raise(): puts the
 //   popups back over everything; focusPage(): gives the active tab focus.
 // - agentSetup (src/agent-setup.js), agents (src/agents.js), bridge: {
-//   command, args }, how Lit's MCP bridge runs, and changeSetting,
-//   openSettings(section): as in main and the window.
+//   command, args }, how Lit's MCP bridge runs, and changeSetting: as in
+//   main.
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -39,17 +39,11 @@ function workingFolder(setting, home = os.homedir()) {
   return chosen.startsWith('~/') ? path.join(home, chosen.slice(2)) : path.resolve(home, chosen)
 }
 
-// A folder as the sidebar shows it, the home folder as ~.
-function folderName(folder, home = os.homedir()) {
-  if (folder === home) return '~'
-  return folder.startsWith(`${home}/`) ? `~/${folder.slice(home.length + 1)}` : folder
-}
-
 // The page on show the person can add to a message: a web page's title
 // and address.
 const shareable = (tab) => (tab && /^https?:/i.test(tab.url) && !tab.error ? { title: tab.title, url: tab.url } : null)
 
-function createChatPanel({ win, profile, isPrivate, overlay, controls, active, addTab, layout, raise, focusPage, agentSetup, agents, bridge, changeSetting, openSettings }) {
+function createChatPanel({ win, profile, isPrivate, overlay, controls, active, addTab, layout, raise, focusPage, agentSetup, agents, bridge, changeSetting }) {
   let view = null
   let shown = false
   // The agent chatted with, the window's conversation with each, and each
@@ -90,7 +84,6 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       checking,
       problem,
       browsing: browsing(),
-      folder: folderName(workingFolder(settings().chatFolder)),
       model: { id: modelOf(current), name: chat.modelName(modelsOf(current), modelOf(current)) },
       page: page(),
       messages: conversations[current].messages,
@@ -314,9 +307,6 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       changeSetting(profile, chat.AGENTS[id].modelSetting, value.trim())
       this.choose(id)
     },
-    // The browsing chip under the message field turns Let agents browse
-    // for you on or off.
-    setBrowsing: (on) => changeSetting(profile, 'chatBrowsing', Boolean(on)),
     async setUp(id) {
       if (!chat.AGENTS[id]) return
       problem = await agentSetup.setUp(id)
@@ -325,7 +315,6 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     openLink(url) {
       if (typeof url === 'string' && /^https?:\/\//i.test(url)) addTab({ url })
     },
-    openSettings: () => openSettings('agents'),
     // The window came to the front: back from setting up an agent in
     // Terminal, maybe.
     windowFocused() {
@@ -349,4 +338,4 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   }
 }
 
-module.exports = { createChatPanel, workingFolder, folderName, PANEL_WIDTH }
+module.exports = { createChatPanel, workingFolder, PANEL_WIDTH }

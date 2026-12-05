@@ -203,16 +203,16 @@ contextBridge.exposeInMainWorld('lit', {
   },
   // For the agent sidebar only (src/chat.html). State is { agent, agents:
   // [{ id, name, installed, signedIn, running, model, models }], checking,
-  // problem, browsing, folder, model, page, messages, running }: the agent
+  // problem, browsing, model, page, messages, running }: the agent
   // chatted with; each agent, `installed` and `signedIn` null while not
   // yet known (signedIn also when it couldn't say), its model setting
   // ('' for its own default) and the models it offers ([{ id, name,
   // note? }], null until it has said); whether they are being looked
   // for; why setting one up failed, or null; whether agents may browse;
-  // the working folder, as shown (~ for home); the model the agent
-  // answers with, { id, name }, id '' for its own default; the page
-  // on show that can go with a message, { title, url }, or null; and the
-  // conversation with the agent (see conversation in src/chat.js).
+  // the model the agent answers with, { id, name }, id '' for its own
+  // default; the page on show that can go with a message, { title, url },
+  // or null; and the conversation with the agent (see conversation in
+  // src/chat.js).
   onChatState: (callback) => on('chat-state', callback),
   onChatFocus: (callback) => ipcRenderer.on('chat-focus', () => callback()),
   // `withPage`: the address of the page shown as going with the message,
@@ -225,13 +225,10 @@ contextBridge.exposeInMainWorld('lit', {
   // Opens Terminal to install the agent `id` and sign in to it.
   chatSetUp: (id) => ipcRenderer.send('chat-set-up', id),
   chatOpenLink: (url) => ipcRenderer.send('chat-open-link', url),
-  chatSettings: () => ipcRenderer.send('chat-settings'),
   // The model picker: it opened; `value` picked as agent `id`'s model
   // ('' for its own default), which also chooses `id`.
   chatLoadModels: () => ipcRenderer.send('chat-load-models'),
   chatModel: (id, value) => ipcRenderer.send('chat-model', id, value),
-  // Turns Let agents browse for you on (true) or off.
-  chatBrowsing: (on) => ipcRenderer.send('chat-browsing', on),
   chatClose: () => ipcRenderer.send('chat-close'),
 
   // For the Settings popup only; main ignores these from anywhere else.

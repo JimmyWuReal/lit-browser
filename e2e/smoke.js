@@ -1772,25 +1772,11 @@ test('the agent sidebar’s model picker sets the model each agent answers with'
     await openPicker()
     await waitFor(async () => (await rows()).length === 4, 'Codex’s models')
     assert.deepEqual((await rows()).slice(1, 4), ['✓ fake-typed · Typed in Settings', 'Fake Fast', 'Fake Big'])
-    // Settings opens Settings at Agents.
-    await lit(win, 'openSettings')
-    const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
-    await lit(win, 'closePopup').catch(() => {})
-    await settings.executeJavaScript("window.lit.settings.onOpen((next) => { window.openedAt = next.section }); null")
-    await chat.executeJavaScript("document.getElementById('settings').click()")
-    await waitFor(async () => (await settings.executeJavaScript('window.openedAt')) === 'agents', 'Settings to open at Agents')
-    await lit(win, 'closePopup').catch(() => {})
     // Back to the default: no model flag.
-    await openPicker()
     await choose('Default')
     await waitFor(async () => (await picker())[1] === 'Default model', 'the default again')
     assert.equal(JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).chatCodexModel, '')
 
-    // The chip under the field turns browsing off and on.
-    await chat.executeJavaScript("document.getElementById('browsing').click()")
-    await waitFor(async () => (await chatState()).browsing === false, 'browsing off')
-    await chat.executeJavaScript("document.getElementById('browsing').click()")
-    await waitFor(async () => (await chatState()).browsing === true, 'browsing on')
   } finally {
     await lit(win, 'closePopup').catch(() => {})
     await chat.executeJavaScript("window.lit.chatChoose('claude')")
