@@ -1710,28 +1710,33 @@ test('the agent sidebar’s model picker sets the model each agent answers with'
   await waitFor(async () => (await chatState())?.agents.every((agent) => agent.installed !== null), 'the agents to be looked for')
   const picker = () => chat.executeJavaScript("[document.getElementById('model').hidden, document.getElementById('model-name').textContent]")
   assert.deepEqual(await picker(), [false, 'Default model'])
-  // Its menu is caught rather than shown: the items, and where.
-  const menus = []
-  const realPopup = Menu.prototype.popup
-  Menu.prototype.popup = function (options) { menus.push({ menu: this, options }) }
+  // The picker opens in the page: each row's name (and note), ✓ the one
+  // chosen; and picks by a row's click, or by typing and ↩.
+  const openPicker = () => chat.executeJavaScript(`
+    if (!pickerOpen) document.getElementById('model').click()
+    pickerOpen
+  `)
+  const rows = () => chat.executeJavaScript(`[...document.querySelectorAll('#options .option')].map((row) =>
+    (row.getAttribute('aria-selected') === 'true' ? '✓ ' : '') + row.querySelector('.option-name').textContent + (row.querySelector('.option-note') ? ' · ' + row.querySelector('.option-note').textContent : ''))`)
+  const choose = (name) => chat.executeJavaScript(`[...document.querySelectorAll('#options .option')].find((row) => row.querySelector('.option-name').textContent === ${JSON.stringify(name)}).click()`)
   try {
-    const openMenu = async () => {
-      const count = menus.length
-      await chat.executeJavaScript("document.getElementById('model').click()")
-      return (await waitFor(() => menus.length > count && menus.at(-1), 'the model menu'))
-    }
-    const labels = (menu) => menu.items.map((item) => (item.type === 'separator' ? '—' : `${item.checked ? '✓ ' : ''}${item.label}`))
-    let { menu, options } = await openMenu()
+    assert.equal(await openPicker(), true)
     // Fable says it may bill to usage credits.
-    assert.deepEqual(labels(menu), ['✓ Claude Code’s Default', '—', 'Fable · may bill to usage credits', 'Opus', 'Sonnet', 'Haiku', '—', 'Other…'])
-    // Its choice sits over the button, as a pop-up button's does.
-    assert.equal(options.positioningItem, 0)
-    assert.equal(options.window, win)
-    menu.items.find((item) => item.label === 'Opus').click()
+    assert.deepEqual(await rows(), ['✓ Default · Whichever Claude Code picks', 'Fable · may bill to usage credits', 'Opus', 'Sonnet', 'Haiku'])
+    await choose('Opus')
+    assert.equal(await chat.executeJavaScript('pickerOpen'), false, 'Picking closes it')
     await waitFor(async () => (await picker())[1] === 'Opus', 'the picker to say Opus')
     assert.equal(JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).chatClaudeModel, 'opus')
-    assert.deepEqual(labels((await openMenu()).menu).filter((label) => label.startsWith('✓')), ['✓ Opus'])
-    assert.equal(menus.at(-1).options.positioningItem, 3)
+    await openPicker()
+    assert.deepEqual((await rows()).filter((row) => row.startsWith('✓')), ['✓ Opus'])
+    // Typing filters the models.
+    assert.deepEqual(await chat.executeJavaScript(`
+      search.value = 'son'
+      search.dispatchEvent(new Event('input'));
+      [...document.querySelectorAll('#options .option-name')].map((name) => name.textContent)
+    `), ['Sonnet', 'Use “son”'])
+    await chat.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); null")
+    assert.equal(await chat.executeJavaScript('pickerOpen'), false, 'Escape closes it')
 
     // The next message answers with it.
     const count = fs.existsSync(agentRuns) ? fs.readFileSync(agentRuns, 'utf8').trim().split('\n').length : 0
@@ -1741,30 +1746,52 @@ test('the agent sidebar’s model picker sets the model each agent answers with'
     assert.equal(run.prompt, 'Which model?')
     assert.ok(run.args.includes('--model=opus'))
 
-    // Codex offers the models it lists, its own default still chosen.
-    await chat.executeJavaScript("window.lit.chatChoose('codex')")
+    // Its rail lists Codex's models, which it lists itself, without
+    // choosing Codex; picking one does.
+    await openPicker()
+    await chat.executeJavaScript("rail.querySelector('[data-id=\"codex\"]').click()")
+    assert.equal((await chatState()).agent, 'claude')
+    await waitFor(async () => (await rows()).length === 3, 'Codex’s models')
+    assert.deepEqual(await rows(), ['✓ Default · Whichever Codex picks', 'Fake Fast', 'Fake Big'])
+    await choose('Fake Fast')
     await waitFor(async () => (await chatState()).agent === 'codex' && !(await chatState()).checking, 'Codex to be chosen')
-    assert.deepEqual(await picker(), [false, 'Default model'])
-    ;({ menu } = await openMenu())
-    assert.deepEqual(labels(menu), ['✓ Codex’s Default', '—', 'Fake Fast', 'Fake Big', '—', 'Other…'])
-    // A full name typed in Settings shows as it is, checked in the menu.
+    assert.deepEqual(await picker(), [false, 'Fake Fast'])
+    assert.equal(JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).chatCodexModel, 'fake-fast')
+    // Codex isn't signed in here, which the sidebar asks for.
+    assert.equal(await chat.executeJavaScript("document.getElementById('setup-title').textContent"), 'Sign in to Codex')
+    // A model typed as its name, with ↩, for one the agent doesn't list.
+    await openPicker()
+    await chat.executeJavaScript(`
+      search.value = 'fake-typed'
+      search.dispatchEvent(new Event('input'))
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    `)
+    await waitFor(async () => (await picker())[1] === 'fake-typed', 'the typed model')
+    assert.equal(JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).chatCodexModel, 'fake-typed')
+    // It shows, checked, among them.
+    await openPicker()
+    await waitFor(async () => (await rows()).length === 4, 'Codex’s models')
+    assert.deepEqual((await rows()).slice(1, 4), ['✓ fake-typed · Typed in Settings', 'Fake Fast', 'Fake Big'])
+    // Settings opens Settings at Agents.
     await lit(win, 'openSettings')
     const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
-    await settings.executeJavaScript("window.lit.settings.set('chatCodexModel', 'fake-typed')")
-    await waitFor(async () => (await picker())[1] === 'fake-typed', 'the typed model')
     await lit(win, 'closePopup').catch(() => {})
-    assert.deepEqual(labels((await openMenu()).menu).slice(2, 5), ['✓ fake-typed', 'Fake Fast', 'Fake Big'])
-    // Other… opens Settings at Agents, to type any.
     await settings.executeJavaScript("window.lit.settings.onOpen((next) => { window.openedAt = next.section }); null")
-    menus.at(-1).menu.items.find((item) => item.label === 'Other…').click()
+    await chat.executeJavaScript("document.getElementById('settings').click()")
     await waitFor(async () => (await settings.executeJavaScript('window.openedAt')) === 'agents', 'Settings to open at Agents')
     await lit(win, 'closePopup').catch(() => {})
     // Back to the default: no model flag.
-    menus.at(-1).menu.items[0].click()
+    await openPicker()
+    await choose('Default')
     await waitFor(async () => (await picker())[1] === 'Default model', 'the default again')
     assert.equal(JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).chatCodexModel, '')
+
+    // The chip under the field turns browsing off and on.
+    await chat.executeJavaScript("document.getElementById('browsing').click()")
+    await waitFor(async () => (await chatState()).browsing === false, 'browsing off')
+    await chat.executeJavaScript("document.getElementById('browsing').click()")
+    await waitFor(async () => (await chatState()).browsing === true, 'browsing on')
   } finally {
-    Menu.prototype.popup = realPopup
     await lit(win, 'closePopup').catch(() => {})
     await chat.executeJavaScript("window.lit.chatChoose('claude')")
     await lit(win, 'openSettings')

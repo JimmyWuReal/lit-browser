@@ -1084,7 +1084,7 @@ function createWindows({
 
     // The agent sidebar (src/chat-panel.js), at the pages' right.
     const chatPanel = createChatPanel({
-      win, profile, isPrivate, overlay, active, addTab, agentSetup, agents, bridge, changeSetting, popup,
+      win, profile, isPrivate, overlay, active, addTab, agentSetup, agents, bridge, changeSetting,
       controls: () => controls,
       layout: () => { layout(); sync() },
       raise: () => { for (const view of Object.values(popups)) win.contentView.addChildView(view) },

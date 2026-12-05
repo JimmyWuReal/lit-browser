@@ -46,28 +46,13 @@ test('a run answers with the model chosen, joined to its flag, or the agent’s 
   assert.ok(chat.argsFor('codex', { model: '--help' }).includes('--model=--help'))
 })
 
-test('the model picker names the model chosen, and its menu offers the default, each model and any other', () => {
+test('the model picker names the model chosen', () => {
   const models = [{ id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }]
   assert.equal(chat.modelName(models, ''), 'Default model')
   assert.equal(chat.modelName(models, 'opus'), 'Opus')
   // A full name typed in Settings, or one the agent hasn't said it has yet.
   assert.equal(chat.modelName(models, 'claude-opus-5-5'), 'claude-opus-5-5')
   assert.equal(chat.modelName([], 'opus'), 'opus')
-
-  const checked = (items) => items.filter((item) => item.checked).map((item) => item.label)
-  const byDefault = chat.modelMenu('claude', models, '')
-  assert.deepEqual(byDefault.map((item) => item.label ?? '—'), ['Claude Code’s Default', '—', 'Opus', 'Sonnet', '—', 'Other…'])
-  assert.deepEqual(checked(byDefault), ['Claude Code’s Default'])
-  assert.deepEqual(byDefault.filter((item) => item.command === 'model').map((item) => item.arg), ['', 'opus', 'sonnet'])
-  assert.equal(byDefault.at(-1).command, 'settings')
-  // A model's note goes beside its name.
-  assert.equal(chat.modelMenu('claude', [{ id: 'fable', name: 'Fable', note: 'costs' }], '')[2].label, 'Fable · costs')
-  assert.deepEqual(checked(chat.modelMenu('claude', models, 'sonnet')), ['Sonnet'])
-  // One not listed shows, checked, among them.
-  const typed = chat.modelMenu('codex', models, 'gpt-x')
-  assert.equal(typed[0].label, 'Codex’s Default')
-  assert.deepEqual(typed.slice(2, 5).map((item) => item.label), ['gpt-x', 'Opus', 'Sonnet'])
-  assert.deepEqual(checked(typed), ['gpt-x'])
 })
 
 test('tool calls read as what was done, Lit’s as browsing', () => {

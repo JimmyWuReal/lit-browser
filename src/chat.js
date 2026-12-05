@@ -322,30 +322,13 @@ function promptFor(text, page) {
   return `${text}\n\n(In Lit, the person is looking at ${page.title ? `“${page.title}” ` : ''}<${page.url}>.)`
 }
 
-// The model picker under the sidebar's message field. `models` is what the
-// agent offers ([{ id, name, note? }], see models in src/agent-setup.js) and
-// `chosen` the model setting's value. modelName is what the picker shows;
-// modelMenu its menu's items: the agent's default, the one chosen if the
-// agent doesn't list it (a full name typed in Settings), each model
-// offered, and Other…, which opens Settings to type any. Each item's
-// command is 'model' with the setting's new value, or 'settings'.
+// What the sidebar's model picker shows as the model chosen: `chosen`,
+// the model setting's value, by the name the agent gives it in `models`
+// (what it offers, [{ id, name, note? }], see models in
+// src/agent-setup.js), or as typed when the agent doesn't list it.
 function modelName(models, chosen) {
   if (!chosen) return 'Default model'
   return models.find((model) => model.id === chosen)?.name ?? chosen
 }
 
-function modelMenu(agent, models, chosen) {
-  // A note goes in the label itself, as a menu's sublabels need a newer macOS.
-  const item = (label, value, note) => ({ label: note ? `${label} · ${note}` : label, command: 'model', arg: value, checked: value === chosen })
-  const listed = models.some((model) => model.id === chosen)
-  return [
-    item(`${AGENTS[agent].name}’s Default`, ''),
-    { type: 'separator' },
-    ...(chosen && !listed ? [item(chosen, chosen)] : []),
-    ...models.map((model) => item(model.name, model.id, model.note)),
-    { type: 'separator' },
-    { label: 'Other…', command: 'settings' },
-  ]
-}
-
-module.exports = { AGENTS, SERVER, argsFor, modelName, modelMenu, toolLabel, shellCommand, claudeParser, codexParser, run, conversation, addMessage, apply, promptFor }
+module.exports = { AGENTS, SERVER, argsFor, modelName, toolLabel, shellCommand, claudeParser, codexParser, run, conversation, addMessage, apply, promptFor }

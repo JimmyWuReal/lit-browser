@@ -453,7 +453,7 @@ const SECTIONS = [
         {
           key: 'chatClaudeModel',
           label: 'Claude Code model',
-          description: 'The model Claude Code answers with in the agent sidebar: an alias such as opus or sonnet, or a model’s full name. Leave empty for the one Claude Code uses on its own. You can pick one under the message field too. On some plans fable bills to usage credits, and here Claude Code doesn’t ask first.',
+          description: 'The model Claude Code answers with in the agent sidebar: an alias such as opus or sonnet, or a model’s full name. Leave empty for the one Claude Code uses on its own. You can pick one in the sidebar’s model picker too. On some plans fable bills to usage credits, and here Claude Code doesn’t ask first.',
           type: 'text',
           placeholder: 'Claude Code’s default',
           default: '',
@@ -461,7 +461,7 @@ const SECTIONS = [
         {
           key: 'chatCodexModel',
           label: 'Codex model',
-          description: 'The model Codex answers with in the agent sidebar, by its name. Leave empty for the one Codex uses on its own. You can pick one under the message field too.',
+          description: 'The model Codex answers with in the agent sidebar, by its name. Leave empty for the one Codex uses on its own. You can pick one in the sidebar’s model picker too.',
           type: 'text',
           placeholder: 'Codex’s default',
           default: '',

@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { createAgentSetup, setupScript, codexModels } = require('../src/agent-setup')
-const { workingFolder } = require('../src/chat-panel')
+const { workingFolder, folderName } = require('../src/chat-panel')
 
 // A home folder with `installed` commands in ~/.local/bin, and a stand-in
 // execFile: the shell's environment has `shellPath` and `shellEnv`, each agent's status command
@@ -169,4 +169,11 @@ test('the working folder is the home folder unless the setting names another', (
   assert.equal(workingFolder('~/Code', '/Users/me'), '/Users/me/Code')
   assert.equal(workingFolder('/tmp/x', '/Users/me'), '/tmp/x')
   assert.equal(workingFolder('Notes', '/Users/me'), '/Users/me/Notes')
+})
+
+test('the sidebar shows the working folder with ~ for the home folder', () => {
+  assert.equal(folderName('/Users/me', '/Users/me'), '~')
+  assert.equal(folderName('/Users/me/Code', '/Users/me'), '~/Code')
+  assert.equal(folderName('/Users/meg', '/Users/me'), '/Users/meg')
+  assert.equal(folderName('/tmp/x', '/Users/me'), '/tmp/x')
 })

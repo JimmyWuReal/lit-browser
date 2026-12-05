@@ -5,115 +5,133 @@
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'">
   <title>Agent</title>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="theme.css">
   <style>
     :root {
       font-family: Inter, ui-sans-serif, system-ui, sans-serif;
       --mono: ui-monospace, 'SF Mono', Menlo, monospace;
       --settle: cubic-bezier(.22, 1, .36, 1);
+      --spring: cubic-bezier(.34, 1.4, .64, 1);
       --ready: #3fb950;
+      /* Claude's own orange, for its mark. */
+      --claude: #d97757;
+      /* Layers over the panel, mixed from its own color so they suit light
+         and dark alike: the message field, the model picker over it, and
+         the person's messages. */
+      --surface: color-mix(in srgb, var(--strong) 4%, var(--card));
+      --pop: color-mix(in srgb, var(--strong) 6%, var(--card));
+      --bubble: color-mix(in srgb, var(--strong) 9%, var(--card));
+      --edge: color-mix(in srgb, var(--strong) 11%, transparent);
+      --lift: 0 10px 30px rgba(0, 0, 0, .35), 0 1px 2px rgba(0, 0, 0, .3);
     }
-    @media (prefers-color-scheme: light) { :root { --ready: #1a7f37; } }
+    @media (prefers-color-scheme: light) {
+      :root { --ready: #1a7f37; --lift: 0 10px 30px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .06); }
+    }
     * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
     /* The panel is a card at the pages' right (see place in
        src/chat-panel.js), rounded by its view. */
     html, body { height: 100%; margin: 0; overflow: hidden; color: var(--text); background: var(--card); }
     body { display: flex; flex-direction: column; font-size: 13px; line-height: 1.55; }
-    button { font: inherit; color: inherit; }
+    button, input { font: inherit; color: inherit; }
     button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     [hidden] { display: none !important; }
+    .spacer { flex: 1; }
 
-    /* Its head: which agent, a new chat, and close. */
-    .head { display: flex; align-items: center; gap: 4px; padding: 10px 10px 8px 12px; }
-    .agents {
+    /* An agent's mark: Claude's in its orange, OpenAI's for Codex in the
+       text's color. */
+    .brand { display: grid; place-items: center; flex: 0 0 auto; width: 16px; height: 16px; }
+    .brand svg { width: 100%; height: 100%; }
+    .brand.is-claude { color: var(--claude); }
+    .brand.is-codex { color: var(--strong); }
+    /* Turning slowly while the agent answers. */
+    .is-running .brand svg { animation: spin 2.4s linear infinite; }
+
+    /* Its head: the agent, which opens the picker at its agent; a new chat,
+       and close. */
+    .head { display: flex; align-items: center; gap: 2px; padding: 10px 10px 6px 8px; }
+    .who {
       display: flex;
-      flex: 1;
-      min-width: 0;
-      gap: 2px;
-      padding: 3px;
-      border-radius: 999px;
-      box-shadow: inset 0 0 0 1px var(--line);
-    }
-    .agent {
-      display: flex;
-      flex: 1;
       align-items: center;
-      justify-content: center;
-      gap: 7px;
+      gap: 8px;
       min-width: 0;
-      height: 26px;
-      padding: 0 10px;
+      height: 32px;
+      padding: 0 10px 0 8px;
       border: 0;
       border-radius: 999px;
       background: transparent;
-      color: var(--muted);
-      font-size: 12px;
-      font-weight: 500;
-      letter-spacing: -.01em;
-      white-space: nowrap;
       cursor: pointer;
-      transition: color 200ms ease, background-color 200ms ease, box-shadow 200ms ease;
+      transition: background-color 200ms ease;
     }
-    .agent:hover { color: var(--text); }
-    .agent[aria-checked="true"] { color: var(--strong); background: var(--thumb); box-shadow: var(--thumb-shadow); }
-    .agent span { overflow: hidden; text-overflow: ellipsis; }
+    .who:hover, .who[aria-expanded="true"] { background: var(--hover); }
+    .who-name { overflow: hidden; color: var(--strong); font-weight: 500; letter-spacing: -.01em; text-overflow: ellipsis; white-space: nowrap; }
+    .who-state { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+    .chevron { flex: 0 0 auto; color: var(--dim); transition: transform 260ms var(--settle); }
+    [aria-expanded="true"] > .chevron { transform: rotate(180deg); }
     /* Its state: ready, needs signing in, not installed, or answering. */
-    .dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--dim); opacity: .6; }
-    .agent.is-ready .dot { background: var(--ready); opacity: 1; }
-    .agent.is-signed-out .dot { background: var(--warn); opacity: 1; }
-    .agent.is-running .dot { background: var(--accent); opacity: 1; animation: pulse 1.2s ease-in-out infinite; }
+    .dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--dim); opacity: .6; transition: background-color 300ms ease; }
+    .is-ready .dot { background: var(--ready); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ready) 18%, transparent); }
+    .is-signed-out .dot { background: var(--warn); opacity: 1; }
+    .is-running .dot { background: var(--accent); opacity: 1; animation: pulse 1.2s ease-in-out infinite; }
     @keyframes pulse { 50% { opacity: .35; } }
+    @keyframes spin { to { transform: rotate(360deg); } }
 
     .icon-button {
       display: grid;
       place-items: center;
-      width: 28px;
-      height: 28px;
+      width: 30px;
+      height: 30px;
       flex: 0 0 auto;
       padding: 0;
       border: 0;
       border-radius: 999px;
       background: transparent;
-      color: var(--soft);
+      color: var(--muted);
       cursor: pointer;
-      transition: color 180ms ease-out, background-color 200ms ease, transform 140ms var(--settle);
+      transition: color 180ms ease-out, background-color 200ms ease, transform 160ms var(--settle);
     }
     .icon-button:hover { color: var(--strong); background: var(--hover); }
-    .icon-button:active { transform: scale(.94); }
+    .icon-button:active { transform: scale(.9); }
     .icon-button:disabled { opacity: .35; cursor: default; background: transparent; transform: none; }
 
     /* The conversation. */
-    .log { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 16px 16px; }
-    .messages { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; list-style: none; }
+    .log { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; padding: 6px 16px 20px; }
+    .messages { display: flex; flex-direction: column; gap: 16px; margin: 0; padding: 0; list-style: none; }
     .message { min-width: 0; user-select: text; }
-    .message.is-user { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; align-self: flex-end; max-width: 88%; }
+    /* A message comes in from below, once. */
+    .message.is-new { animation: rise 420ms var(--settle) both; }
+    .message.is-user.is-new { transform-origin: bottom right; animation-name: rise-in; }
+    @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+    @keyframes rise-in { from { opacity: 0; transform: translateY(10px) scale(.96); } }
+    .message.is-user { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; align-self: flex-end; max-width: 86%; }
     .bubble {
       max-width: 100%;
-      padding: 7px 12px;
-      border-radius: 16px 16px 4px 16px;
+      padding: 8px 13px;
+      border-radius: 18px 18px 6px 18px;
       color: var(--strong);
-      background: var(--accent-soft);
+      background: var(--bubble);
       white-space: pre-wrap;
       overflow-wrap: anywhere;
     }
-    .message.is-agent { display: flex; flex-direction: column; gap: 6px; }
-    .text { overflow-wrap: anywhere; }
+    .message.is-agent { display: flex; flex-direction: column; gap: 8px; }
+    .text { color: var(--text); overflow-wrap: anywhere; }
     .text > :first-child { margin-top: 0; }
     .text > :last-child { margin-bottom: 0; }
-    .text p, .text ul, .text ol, .text pre, .text blockquote { margin: 0 0 8px; }
+    .text p, .text ul, .text ol, .text pre, .text blockquote { margin: 0 0 9px; }
     .text ul, .text ol { padding-left: 20px; }
-    .text li + li { margin-top: 2px; }
-    .text h4 { margin: 12px 0 4px; font-size: 13px; font-weight: 500; color: var(--strong); }
-    .text strong { font-weight: 500; color: var(--strong); }
+    .text li + li { margin-top: 3px; }
+    .text li::marker { color: var(--dim); }
+    .text h4 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; color: var(--strong); }
+    .text strong { font-weight: 600; color: var(--strong); }
     .text a { color: var(--accent); text-decoration: none; cursor: pointer; }
-    .text a:hover { text-decoration: underline; }
-    .text code { padding: 1px 4px; border-radius: 4px; background: var(--well); font-family: var(--mono); font-size: 11.5px; }
+    .text a:hover { text-decoration: underline; text-underline-offset: 2px; }
+    .text code { padding: 1px 5px; border-radius: 5px; background: var(--well); font-family: var(--mono); font-size: 11.5px; }
     .text pre {
-      padding: 8px 10px;
+      padding: 10px 12px;
       overflow-x: auto;
-      border-radius: 10px;
+      border-radius: 12px;
       background: var(--well);
+      box-shadow: inset 0 0 0 1px var(--rule);
       font-family: var(--mono);
       font-size: 11.5px;
       line-height: 1.5;
@@ -123,13 +141,23 @@
     .text blockquote { padding-left: 10px; color: var(--soft); box-shadow: inset 2px 0 0 var(--line); }
 
     /* A tool call: what the agent did, quietly, its state at the left. */
-    .tool { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: 12px; }
-    .tool-state { display: grid; place-items: center; flex: 0 0 auto; width: 14px; height: 14px; }
-    .tool.is-failed .tool-state { color: var(--danger); }
+    .tool { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; }
+    .tool-state {
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      width: 18px;
+      height: 18px;
+      border-radius: 6px;
+      color: var(--dim);
+      background: var(--well);
+    }
+    .tool.is-failed .tool-state { color: var(--danger); background: color-mix(in srgb, var(--danger-fill) 14%, transparent); }
     .tool-label { flex: 0 0 auto; color: var(--soft); }
     .tool-detail {
       min-width: 0;
       overflow: hidden;
+      color: var(--dim);
       text-overflow: ellipsis;
       white-space: nowrap;
       font-family: var(--mono);
@@ -143,12 +171,21 @@
       border-radius: 50%;
       animation: spin 800ms linear infinite;
     }
-    @keyframes spin { to { transform: rotate(360deg); } }
 
-    .thinking { color: var(--muted); font-size: 12px; animation: pulse 1.4s ease-in-out infinite; }
+    /* Thinking…, a light passing over it. */
+    .thinking {
+      align-self: flex-start;
+      color: transparent;
+      background: linear-gradient(90deg, var(--dim) 0%, var(--dim) 40%, var(--strong) 50%, var(--dim) 60%, var(--dim) 100%) 0 0 / 300% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      font-size: 12.5px;
+      animation: shimmer 1.8s linear infinite;
+    }
+    @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -50% 0; } }
     .error {
-      padding: 8px 10px;
-      border-radius: 10px;
+      padding: 9px 12px;
+      border-radius: 12px;
       color: var(--danger);
       background: color-mix(in srgb, var(--danger-fill) 12%, transparent);
       font-size: 12px;
@@ -163,9 +200,11 @@
       flex-direction: column;
       gap: 8px;
       margin: 4px 0 16px;
-      padding: 14px;
+      padding: 16px;
       border-radius: var(--round-card);
-      box-shadow: inset 0 0 0 1px var(--line);
+      background: var(--surface);
+      box-shadow: inset 0 0 0 1px var(--edge);
+      animation: rise 420ms var(--settle) both;
     }
     .setup strong { font-weight: 500; color: var(--strong); }
     .setup p { margin: 0; color: var(--soft); font-size: 12.5px; }
@@ -180,151 +219,301 @@
       font-weight: 500;
       letter-spacing: -.01em;
       white-space: nowrap;
-      transition: box-shadow 200ms ease, transform 140ms var(--settle), opacity 160ms ease-out;
+      transition: box-shadow 200ms ease, transform 160ms var(--settle), opacity 160ms ease-out;
     }
     .primary-button { color: var(--on-accent); background: var(--accent); }
     .primary-button:hover { filter: brightness(1.08); }
     .outline-button { color: var(--strong); background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
     .outline-button:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .primary-button:active, .outline-button:active { transform: scale(.97); transition-duration: 55ms; }
+    .primary-button:active, .outline-button:active { transform: scale(.96); transition-duration: 60ms; }
     .primary-button:disabled, .outline-button:disabled { opacity: .4; cursor: default; transform: none; }
 
-    /* Before the first message. */
-    .empty { display: flex; flex-direction: column; gap: 10px; padding: 18vh 4px 0; }
-    .empty h1 { margin: 0; font-size: 17px; font-weight: 500; letter-spacing: -.02em; color: var(--strong); }
-    .empty p { margin: 0; color: var(--muted); font-size: 12.5px; }
-    .ideas { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 6px; }
+    /* Before the first message: in the middle, coming in a line at a time. */
+    .empty { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: auto 0; padding: 24px 0; text-align: center; }
+    .empty > * { animation: rise 520ms var(--settle) both; }
+    .empty > :nth-child(2) { animation-delay: 50ms; }
+    .empty > :nth-child(3) { animation-delay: 100ms; }
+    .empty > :nth-child(4) { animation-delay: 150ms; }
+    .empty .brand { width: 30px; height: 30px; margin-bottom: 6px; }
+    .empty .brand svg { animation: spin-in 900ms var(--settle) both; }
+    @keyframes spin-in { from { opacity: 0; transform: rotate(-120deg) scale(.6); } }
+    .empty h1 { margin: 0; font-size: 19px; font-weight: 500; letter-spacing: -.025em; color: var(--strong); }
+    .empty p { max-width: 280px; margin: 0; color: var(--muted); font-size: 12.5px; }
+    .ideas { display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: 14px; }
     .idea {
-      max-width: 100%;
-      padding: 6px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 9px 12px;
       border: 0;
-      border-radius: 999px;
+      border-radius: 12px;
       color: var(--soft);
-      background: transparent;
-      box-shadow: inset 0 0 0 1px var(--line);
+      background: var(--surface);
+      box-shadow: inset 0 0 0 1px var(--edge);
       font-size: 12.5px;
       text-align: left;
       cursor: pointer;
-      transition: box-shadow 200ms ease, color 180ms ease-out;
+      transition: box-shadow 200ms ease, color 180ms ease-out, background-color 200ms ease, transform 160ms var(--settle);
     }
-    .idea:hover { color: var(--strong); box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .idea span { flex: 1; min-width: 0; }
+    .idea svg { flex: 0 0 auto; color: var(--dim); opacity: 0; transform: translateX(-4px); transition: opacity 200ms ease, transform 260ms var(--settle); }
+    .idea:hover { color: var(--strong); background: var(--pop); box-shadow: inset 0 0 0 1px var(--line); }
+    .idea:hover svg { opacity: 1; transform: none; }
+    .idea:active { transform: scale(.98); }
 
-    /* Writing a message. */
-    .composer { padding: 0 10px 10px; }
+    /* Writing a message: a card with the field, and under it what goes
+       with it (the page, the model) and send. */
+    .composer { position: relative; padding: 0 10px 8px; }
     .field {
       display: flex;
-      align-items: flex-end;
-      gap: 6px;
-      padding: 6px 6px 6px 14px;
-      border-radius: 20px;
-      background: var(--panel);
-      box-shadow: inset 0 0 0 1px var(--line);
-      transition: box-shadow 200ms ease;
+      flex-direction: column;
+      border-radius: 18px;
+      background: var(--surface);
+      box-shadow: inset 0 0 0 1px var(--edge), var(--lift);
+      transition: box-shadow 240ms ease;
     }
-    .field:focus-within { box-shadow: inset 0 0 0 1px var(--line-live), 0 0 0 3px var(--accent-glow); }
+    .field:focus-within { box-shadow: inset 0 0 0 1px var(--line-hover), 0 0 0 4px var(--accent-glow), var(--lift); }
     textarea {
-      flex: 1;
+      display: block;
       min-width: 0;
       max-height: 40vh;
-      margin: 5px 0;
-      padding: 0;
+      margin: 0;
+      padding: 13px 14px 4px;
       border: 0;
       outline: 0;
       resize: none;
       color: var(--strong);
       background: transparent;
       font: inherit;
-      line-height: 1.45;
+      line-height: 1.5;
     }
     textarea::placeholder { color: var(--dim); }
-    .send {
-      width: 28px;
-      height: 28px;
-      color: var(--on-accent);
-      background: var(--accent);
-    }
-    .send:hover { color: var(--on-accent); background: var(--accent); filter: brightness(1.08); }
-    .send:disabled { color: var(--muted); background: var(--hover-strong); filter: none; }
-    .context {
+    .tools { display: flex; align-items: center; gap: 4px; padding: 6px 7px 7px 8px; }
+    /* The page on show, to add to the next message, and once added, its
+       title and exact address, as they will be sent, over the field. */
+    .attach {
       display: flex;
       align-items: center;
       gap: 6px;
-      min-height: 22px;
-      padding: 4px 6px 0;
-      color: var(--dim);
-      font-size: 11.5px;
-    }
-    /* The page on show, to add to the next message: offered quietly, and
-       once added, its title and exact address, as they will be sent. */
-    .attach {
-      display: flex;
-      flex: 1;
-      align-items: center;
-      gap: 5px;
       min-width: 0;
-      height: 22px;
-      padding: 0 8px 0 6px;
+      height: 28px;
+      padding: 0 10px 0 8px;
       border: 0;
       border-radius: 999px;
       background: transparent;
       color: var(--muted);
-      font-size: 11.5px;
+      font-size: 12px;
       cursor: pointer;
       transition: color 180ms ease-out, background-color 200ms ease;
     }
     .attach:hover { color: var(--strong); background: var(--hover); }
+    .attach[aria-pressed="true"] { color: var(--accent); }
     .attach svg { flex: 0 0 auto; }
-    .attach-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .attach[aria-pressed="true"] { color: var(--strong); background: var(--accent-soft); }
-    .attach .remove { display: none; }
-    .attach[aria-pressed="true"] .add { display: none; }
-    .attach[aria-pressed="true"] .remove { display: block; }
-    .spacer { flex: 1; }
-    .sent-page { max-width: 100%; padding: 0 4px; overflow: hidden; color: var(--dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-    .link-button {
-      flex: 0 0 auto;
-      padding: 0;
-      border: 0;
-      background: none;
-      color: var(--muted);
+    .page-chip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      max-width: calc(100% - 20px);
+      margin: 10px 10px -2px;
+      padding: 5px 5px 5px 8px;
+      align-self: flex-start;
+      border-radius: 10px;
+      background: var(--well);
+      box-shadow: inset 0 0 0 1px var(--edge);
       font-size: 11.5px;
-      cursor: pointer;
+      animation: chip-in 360ms var(--spring) both;
     }
-    .link-button:hover { color: var(--strong); }
-    /* The model the agent answers with; a menu to pick another. */
+    @keyframes chip-in { from { opacity: 0; transform: translateY(4px) scale(.92); } }
+    .page-chip .globe { display: grid; place-items: center; flex: 0 0 auto; width: 22px; height: 22px; border-radius: 6px; color: var(--accent); background: var(--accent-soft); }
+    .page-chip-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+    .page-chip-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #page-title { color: var(--strong); font-weight: 500; }
+    #page-url { color: var(--dim); font-size: 10.5px; }
+    .page-chip .icon-button { width: 22px; height: 22px; }
+    /* The model the agent answers with, which opens the picker. */
     .model {
       display: flex;
       flex: 0 1 auto;
       align-items: center;
-      gap: 3px;
+      gap: 6px;
       min-width: 0;
-      max-width: 50%;
-      height: 22px;
-      padding: 0 6px 0 8px;
+      height: 28px;
+      padding: 0 8px 0 9px;
       border: 0;
       border-radius: 999px;
       background: transparent;
-      color: var(--muted);
+      color: var(--soft);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: color 180ms ease-out, background-color 200ms ease;
+    }
+    .model:hover, .model[aria-expanded="true"] { color: var(--strong); background: var(--hover); }
+    .model .brand { width: 14px; height: 14px; }
+    .model span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* Send, a lit sphere of the accent; Stop while the agent answers. */
+    .send {
+      position: relative;
+      width: 32px;
+      height: 32px;
+      color: var(--on-accent);
+      background:
+        radial-gradient(circle at 32% 26%, color-mix(in srgb, #fff 38%, transparent), transparent 55%),
+        var(--accent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, #fff 16%, transparent), 0 4px 14px color-mix(in srgb, var(--accent) 38%, transparent);
+      transition: transform 200ms var(--spring), box-shadow 240ms ease, filter 200ms ease, opacity 200ms ease;
+    }
+    .send:hover { color: var(--on-accent); background: radial-gradient(circle at 32% 26%, color-mix(in srgb, #fff 38%, transparent), transparent 55%), var(--accent); filter: brightness(1.1); transform: translateY(-1px); }
+    .send:disabled { opacity: 1; color: var(--dim); background: var(--hover-strong); box-shadow: none; filter: none; }
+    .send svg { position: absolute; inset: 0; margin: auto; transition: opacity 180ms ease, transform 300ms var(--spring); }
+    .send .icon-stop { opacity: 0; transform: scale(.4) rotate(-90deg); }
+    .send.is-running .icon-send { opacity: 0; transform: translateY(-8px) scale(.6); }
+    .send.is-running .icon-stop { opacity: 1; transform: none; }
+    /* Under the card: the folder the agent works in, and whether it may
+       browse, as quiet chips. */
+    .context { display: flex; align-items: center; gap: 2px; min-height: 26px; padding: 6px 4px 0; }
+    .chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      height: 24px;
+      padding: 0 8px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--dim);
       font-size: 11.5px;
       cursor: pointer;
       transition: color 180ms ease-out, background-color 200ms ease;
     }
-    .model:hover { color: var(--strong); background: var(--hover); }
-    .model span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .model svg { flex: 0 0 auto; }
+    .chip:hover { color: var(--strong); background: var(--hover); }
+    .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chip svg { flex: 0 0 auto; }
+    #browsing[aria-pressed="true"] svg { color: var(--ready); }
+    .sent-page { max-width: 100%; padding: 0 4px; overflow: hidden; color: var(--dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* The model picker: the agents at the left, the chosen one's models at
+       the right, to search and pick from. Over the field, or under the head
+       when the head opened it. */
+    .picker {
+      position: fixed;
+      left: 10px;
+      right: 10px;
+      z-index: 2;
+      display: flex;
+      max-height: min(380px, calc(100vh - 120px));
+      overflow: hidden;
+      border-radius: var(--round-card);
+      background: var(--pop);
+      box-shadow: inset 0 0 0 1px var(--edge), var(--shadow);
+      visibility: hidden;
+      opacity: 0;
+      transform: translateY(8px) scale(.97);
+      transform-origin: 50% 100%;
+      transition: opacity 160ms ease, transform 220ms var(--settle), visibility 0s 220ms;
+      pointer-events: none;
+    }
+    .picker.at-top { transform: translateY(-8px) scale(.97); transform-origin: 50% 0; }
+    .picker.is-open {
+      visibility: visible;
+      opacity: 1;
+      transform: none;
+      transition: opacity 140ms ease, transform 360ms var(--spring), visibility 0s;
+      pointer-events: auto;
+    }
+    .rail {
+      position: relative;
+      display: flex;
+      flex: 0 0 auto;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px 6px;
+      box-shadow: inset -1px 0 0 var(--rule);
+    }
+    .rail-mark {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 3px;
+      height: 18px;
+      border-radius: 0 3px 3px 0;
+      background: var(--accent);
+      transition: transform 320ms var(--spring);
+    }
+    .rail button {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      cursor: pointer;
+      opacity: .55;
+      transition: opacity 200ms ease, background-color 200ms ease, transform 160ms var(--settle);
+    }
+    .rail button:hover { opacity: 1; background: var(--hover); }
+    .rail button:active { transform: scale(.92); }
+    .rail button[aria-selected="true"] { opacity: 1; background: var(--hover-strong); }
+    .rail .brand { width: 18px; height: 18px; }
+    .rail .dot { position: absolute; right: 5px; bottom: 5px; box-shadow: 0 0 0 2px var(--pop); }
+    .pane { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+    .search { display: flex; align-items: center; gap: 8px; margin: 6px 8px 0; padding: 0 6px; height: 38px; color: var(--dim); box-shadow: inset 0 -1px 0 var(--rule); }
+    .search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: var(--strong); font-size: 12.5px; }
+    .search input::placeholder { color: var(--dim); }
+    .search:focus-within { color: var(--soft); box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 60%, transparent); }
+    .options { flex: 1; min-height: 0; margin: 0; padding: 6px; overflow-y: auto; list-style: none; }
+    .option {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 34px;
+      padding: 5px 8px;
+      border-radius: 9px;
+      color: var(--soft);
+      cursor: pointer;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+    .option.is-active { color: var(--strong); background: var(--hover-strong); }
+    .option .brand { width: 14px; height: 14px; }
+    .option-text { display: flex; flex: 1; flex-direction: column; min-width: 0; line-height: 1.3; }
+    .option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .option-note { overflow: hidden; color: var(--dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+    .option .check { flex: 0 0 auto; color: var(--accent); }
+    .option[aria-selected="true"] { color: var(--strong); }
+    /* Its rows come in one after another as it opens. */
+    .picker.is-fresh .option, .picker.is-fresh .picker-note { animation: rise 320ms var(--settle) both; animation-delay: calc(var(--i, 0) * 22ms + 40ms); }
+    .picker-note { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 10px; color: var(--muted); font-size: 12px; }
+    .picker-note .loading { display: flex; align-items: center; gap: 8px; }
+    .picker-foot { display: flex; align-items: center; gap: 6px; padding: 6px 8px 8px 14px; color: var(--dim); font-size: 11px; box-shadow: inset 0 1px 0 var(--rule); }
+    .picker-foot kbd { padding: 0 4px; border-radius: 4px; background: var(--well); font: inherit; }
+    .link-button { flex: 0 0 auto; height: 24px; padding: 0 8px; border: 0; border-radius: 999px; background: none; color: var(--muted); font-size: 11.5px; cursor: pointer; transition: color 180ms ease-out, background-color 200ms ease; }
+    .link-button:hover { color: var(--strong); background: var(--hover); }
 
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         transition-duration: .01ms !important;
         animation-duration: .01ms !important;
         animation-iteration-count: 1 !important;
+        animation-delay: 0ms !important;
       }
     }
   </style>
 </head>
 <body>
   <div class="head">
-    <div class="agents" id="agents" role="radiogroup" aria-label="Agent"></div>
+    <button class="who" id="who" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker">
+      <span class="brand" id="who-brand"></span>
+      <span class="who-name" id="who-name"></span>
+      <span class="who-state"><span class="dot"></span><span id="who-state"></span></span>
+      <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+    </button>
+    <span class="spacer"></span>
     <button class="icon-button" id="reset" type="button" aria-label="New chat" title="New Chat">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -348,6 +537,7 @@
       </div>
     </section>
     <div class="empty" id="empty" hidden>
+      <span class="brand" id="empty-brand"></span>
       <h1 id="empty-title"></h1>
       <p id="empty-text"></p>
       <div class="ideas" id="ideas"></div>
@@ -355,30 +545,72 @@
     <ol class="messages" id="messages" aria-live="polite"></ol>
   </div>
 
+  <div class="picker" id="picker" role="dialog" aria-label="Agent and model">
+    <div class="rail" id="rail" role="tablist" aria-label="Agent" aria-orientation="vertical">
+      <span class="rail-mark" id="rail-mark"></span>
+    </div>
+    <div class="pane">
+      <label class="search">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+        <input id="search" type="text" placeholder="Search models…" autocomplete="off" spellcheck="false"
+          role="combobox" aria-expanded="true" aria-controls="options" aria-label="Search models">
+      </label>
+      <ul class="options" id="options" role="listbox" aria-label="Models"></ul>
+      <div class="picker-foot">
+        <span><kbd>↑↓</kbd> to move · <kbd>↩</kbd> to pick</span>
+        <span class="spacer"></span>
+        <button class="link-button" id="settings" type="button">Settings</button>
+      </div>
+    </div>
+  </div>
+
   <form class="composer" id="composer">
-    <div class="field">
+    <div class="field" id="field">
+      <div class="page-chip" id="page-chip" hidden>
+        <span class="globe">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20"></path><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+        </span>
+        <span class="page-chip-text"><span id="page-title"></span><span id="page-url"></span></span>
+        <button class="icon-button" id="unattach" type="button" aria-label="Leave the page out" title="Leave Out">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+        </button>
+      </div>
       <textarea id="input" rows="1" aria-label="Message" spellcheck="true"></textarea>
-      <button class="icon-button send" id="send" type="submit" aria-label="Send" title="Send (↩)">
-        <svg class="icon-send" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7"></path><path d="M12 19V5"></path></svg>
-        <svg class="icon-stop" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" hidden><rect width="10" height="10" rx="2" fill="currentColor"></rect></svg>
-      </button>
+      <div class="tools">
+        <button class="attach" id="attach" type="button" aria-pressed="false" hidden>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
+          <span id="attach-text">Add page</span>
+        </button>
+        <span class="spacer"></span>
+        <button class="model" id="model" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" hidden>
+          <span class="brand" id="model-brand"></span>
+          <span id="model-name"></span>
+          <svg class="chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+        </button>
+        <button class="icon-button send" id="send" type="submit" aria-label="Send" title="Send (↩)">
+          <svg class="icon-send" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7"></path><path d="M12 19V5"></path></svg>
+          <svg class="icon-stop" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="2.5" fill="currentColor"></rect></svg>
+        </button>
+      </div>
     </div>
     <div class="context">
-      <button class="attach" id="attach" type="button" aria-pressed="false" hidden>
-        <svg class="add" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
-        <svg class="remove" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
-        <span class="attach-text" id="attach-text"></span>
+      <button class="chip" id="folder" type="button">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg>
+        <span id="folder-name"></span>
       </button>
       <span class="spacer"></span>
-      <button class="model" id="model" type="button" aria-haspopup="menu" hidden>
-        <span id="model-name"></span>
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 9 5-5 5 5"></path><path d="m7 15 5 5 5-5"></path></svg>
+      <button class="chip" id="browsing" type="button" aria-pressed="false">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20"></path><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+        <span id="browsing-text"></span>
       </button>
-      <button class="link-button" id="settings" type="button">Settings</button>
     </div>
   </form>
 
@@ -389,7 +621,6 @@
     // streaming in leaves the rest, and what is selected there, alone.
     // Not `lit`, which window.lit already names.
     const api = window.lit
-    const agentsGroup = document.getElementById('agents')
     const log = document.getElementById('log')
     const list = document.getElementById('messages')
     const empty = document.getElementById('empty')
@@ -399,6 +630,11 @@
     const sendButton = document.getElementById('send')
     const attach = document.getElementById('attach')
     const modelButton = document.getElementById('model')
+    const whoButton = document.getElementById('who')
+    const picker = document.getElementById('picker')
+    const rail = document.getElementById('rail')
+    const search = document.getElementById('search')
+    const options = document.getElementById('options')
     // The address of the page on show the next message goes with, if the
     // person added it; never sent unless they did.
     let attached = null
@@ -415,6 +651,21 @@
       return node
     }
     const current = () => state.agents.find((agent) => agent.id === state.agent)
+    const isReady = (agent) => agent.installed === true && agent.signedIn !== false
+
+    // Each agent's mark (Claude's, and OpenAI's for Codex), as an element.
+    const MARKS = {
+      claude: '<path fill="currentColor" d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/>',
+      codex: '<path fill="currentColor" d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/>',
+    }
+    // Puts agent `id`'s mark in `holder` (a .brand), unless it is there.
+    function mark(holder, id) {
+      if (holder.dataset.agent === id) return holder
+      holder.dataset.agent = id
+      holder.className = `brand is-${id}`
+      holder.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${MARKS[id] ?? ''}</svg>`
+      return holder
+    }
 
     // Markdown, as agents write it, to elements: code blocks, headings,
     // lists, quotes and paragraphs, with code, bold, italics and links in
@@ -556,28 +807,17 @@
       return root
     }
 
-    function drawAgents() {
-      if (agentsGroup.children.length !== state.agents.length) {
-        agentsGroup.replaceChildren(...state.agents.map(({ id }) => {
-          const button = el('button', 'agent')
-          button.type = 'button'
-          button.setAttribute('role', 'radio')
-          button.dataset.id = id
-          button.append(el('span', 'dot'), el('span'))
-          button.addEventListener('click', () => api.chatChoose(id))
-          return button
-        }))
-      }
-      for (const agent of state.agents) {
-        const button = agentsGroup.querySelector(`[data-id="${agent.id}"]`)
-        button.lastChild.textContent = agent.name
-        button.setAttribute('aria-checked', String(agent.id === state.agent))
-        button.tabIndex = agent.id === state.agent ? 0 : -1
-        button.classList.toggle('is-ready', agent.installed === true && agent.signedIn !== false)
-        button.classList.toggle('is-signed-out', agent.installed === true && agent.signedIn === false)
-        button.classList.toggle('is-running', agent.running)
-        button.title = agent.running ? `${agent.name} is answering` : agent.installed === false ? `${agent.name} isn’t installed` : agent.signedIn === false ? `${agent.name} isn’t signed in` : agent.name
-      }
+    // The head: the agent, and how it is.
+    function drawHead() {
+      const agent = current()
+      mark(document.getElementById('who-brand'), agent.id)
+      document.getElementById('who-name').textContent = agent.name
+      const words = agent.running ? 'Answering' : isReady(agent) ? 'Ready' : agent.installed === false ? 'Not installed' : agent.signedIn === false ? 'Signed out' : ''
+      document.getElementById('who-state').textContent = words
+      whoButton.classList.toggle('is-ready', isReady(agent))
+      whoButton.classList.toggle('is-signed-out', agent.installed === true && agent.signedIn === false)
+      whoButton.classList.toggle('is-running', agent.running)
+      whoButton.title = 'Choose the agent and its model'
     }
 
     // What setting the agent up takes, if anything.
@@ -616,9 +856,15 @@
 
     function drawEmpty() {
       const agent = current()
-      const ready = agent.installed === true && agent.signedIn !== false
-      empty.hidden = state.messages.length > 0 || !ready
+      const wasHidden = empty.hidden
+      empty.hidden = state.messages.length > 0 || !isReady(agent)
       if (empty.hidden) return
+      // Shown again (a new chat, another agent): its lines come in again.
+      if (wasHidden || empty.dataset.agent !== agent.id) {
+        empty.dataset.agent = agent.id
+        empty.replaceChildren(...empty.children)
+      }
+      mark(document.getElementById('empty-brand'), agent.id)
       document.getElementById('empty-title').textContent = `Chat with ${agent.name}`
       document.getElementById('empty-text').textContent = state.browsing
         ? `It runs on this Mac with your settings, and can open tabs here to look things up and get things done for you.`
@@ -631,8 +877,10 @@
       if (holder.dataset.drawn === ideas.join('\n')) return
       holder.dataset.drawn = ideas.join('\n')
       holder.replaceChildren(...ideas.map((idea) => {
-        const button = el('button', 'idea', idea)
+        const button = el('button', 'idea')
         button.type = 'button'
+        button.append(el('span', '', idea))
+        button.insertAdjacentHTML('beforeend', '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>')
         // Fills the message field, to send or change; one about the page
         // adds it, as the chip under the field shows.
         button.addEventListener('click', () => {
@@ -661,7 +909,12 @@
         if (previous?.drawn === drawn) return
         const root = drawMessage(message, last)
         if (previous) previous.root.replaceWith(root)
-        else list.append(root)
+        else {
+          // Comes in from below, the first time only.
+          root.classList.add('is-new')
+          root.addEventListener('animationend', () => root.classList.remove('is-new'), { once: true })
+          list.append(root)
+        }
         drawnMessages.set(message.id, { root, drawn })
       })
       // Kept at the bottom as a reply streams, unless scrolled up to read.
@@ -673,15 +926,24 @@
       input.placeholder = `Message ${agent.name}`
       input.disabled = agent.installed === false
       const running = state.running
-      sendButton.querySelector('.icon-send').hidden = running
-      sendButton.querySelector('.icon-stop').hidden = !running
+      sendButton.classList.toggle('is-running', running)
       sendButton.setAttribute('aria-label', running ? 'Stop' : 'Send')
       sendButton.title = running ? 'Stop' : 'Send (↩)'
       sendButton.disabled = !running && (!input.value.trim() || input.disabled)
       // Only once the agent is there to answer.
       modelButton.hidden = agent.installed !== true
+      mark(document.getElementById('model-brand'), agent.id)
       document.getElementById('model-name').textContent = state.model.name
       modelButton.title = `${agent.name} answers with ${state.model.id ? state.model.name : 'its default model'}. Click to pick another.`
+      // Where it works, the last folder of it named; and whether it browses.
+      document.getElementById('folder-name').textContent = state.folder.split('/').filter(Boolean).pop() ?? state.folder
+      document.getElementById('folder').title = `Agents work in ${state.folder}. Click to change it in Settings.`
+      const browsingChip = document.getElementById('browsing')
+      browsingChip.setAttribute('aria-pressed', String(state.browsing))
+      document.getElementById('browsing-text').textContent = state.browsing ? 'Can browse' : 'No browsing'
+      browsingChip.title = state.browsing
+        ? `${agent.name} can open tabs here to look things up for you. Click to turn that off.`
+        : `${agent.name} can’t use Lit. Click to let it open tabs here to look things up for you.`
       drawAttach()
     }
 
@@ -689,22 +951,193 @@
       // Another page now: what was added isn't on show any more.
       if (attached && attached !== state.page?.url) attached = null
       attach.hidden = !state.page
+      const on = Boolean(state.page) && attached === state.page.url
+      const chip = document.getElementById('page-chip')
+      chip.hidden = !on
       if (!state.page) return
-      const on = attached === state.page.url
       const name = state.page.title || state.page.url
       attach.setAttribute('aria-pressed', String(on))
-      document.getElementById('attach-text').textContent = on ? `“${name}” · ${state.page.url.replace(/^https?:\/\//, '')}` : 'Add this page'
+      document.getElementById('attach-text').textContent = on ? 'Added' : 'Add page'
+      document.getElementById('page-title').textContent = name
+      document.getElementById('page-url').textContent = state.page.url.replace(/^https?:\/\//, '')
+      chip.title = `${name}\n${state.page.url}`
       attach.title = on
         ? `Your next message tells ${current().name} you’re on “${name}”, ${state.page.url}. Click to leave it out.`
         : `Tell ${current().name} you’re on “${name}” with your next message`
     }
 
     function draw() {
-      drawAgents()
+      drawHead()
       drawSetup()
       drawEmpty()
       drawMessages()
       drawComposer()
+      if (pickerOpen) drawPicker()
+    }
+
+    // The model picker. Its rail picks which agent's models it lists (the
+    // one chatted with, as it opens); picking one of them chooses that
+    // agent and model. Typing filters them, and offers to use what was
+    // typed as the model's name, for a model the agent doesn't list.
+    let pickerOpen = false
+    let pickerAgent = null
+    let pickerItems = []
+    let activeIndex = 0
+    let freshTimer = null
+
+    const pickerAgentState = () => state.agents.find((agent) => agent.id === pickerAgent) ?? current()
+    // What it lists for `agent`: { value, name, note }, value the model
+    // setting's ('' for the agent's default).
+    function itemsFor(agent) {
+      const models = agent.models ?? []
+      const items = [{ value: '', name: 'Default', note: `Whichever ${agent.name} picks` }]
+      if (agent.model && !models.some((model) => model.id === agent.model)) items.push({ value: agent.model, name: agent.model, note: 'Typed in Settings' })
+      items.push(...models.map((model) => ({ value: model.id, name: model.name, note: model.note ?? '' })))
+      const query = search.value.trim()
+      if (!query) return items
+      const lower = query.toLowerCase()
+      const found = items.filter((item) => item.value && `${item.name} ${item.value}`.toLowerCase().includes(lower))
+      if (!items.some((item) => item.value.toLowerCase() === lower)) found.push({ value: query, name: `Use “${query}”`, note: `Any model ${agent.name} has, by its name` })
+      return found
+    }
+
+    // Plays its rows' entrance, as it opens or lists another agent's.
+    function freshen() {
+      picker.classList.add('is-fresh')
+      clearTimeout(freshTimer)
+      freshTimer = setTimeout(() => picker.classList.remove('is-fresh'), 600)
+    }
+
+    function drawRail() {
+      const railMark = document.getElementById('rail-mark')
+      for (const agent of state.agents) {
+        let button = rail.querySelector(`[data-id="${agent.id}"]`)
+        if (!button) {
+          button = el('button')
+          button.type = 'button'
+          button.setAttribute('role', 'tab')
+          button.dataset.id = agent.id
+          button.append(mark(el('span'), agent.id), el('span', 'dot'))
+          button.addEventListener('click', () => {
+            if (pickerAgent === agent.id) return
+            pickerAgent = agent.id
+            activeIndex = 0
+            freshen()
+            drawPicker()
+            search.focus()
+          })
+          rail.append(button)
+        }
+        button.setAttribute('aria-selected', String(agent.id === pickerAgent))
+        button.tabIndex = -1
+        button.classList.toggle('is-ready', isReady(agent))
+        button.classList.toggle('is-signed-out', agent.installed === true && agent.signedIn === false)
+        button.classList.toggle('is-running', agent.running)
+        button.title = agent.name
+        if (agent.id === pickerAgent) railMark.style.transform = `translateY(${button.offsetTop + (button.offsetHeight - 18) / 2}px)`
+      }
+    }
+
+    function drawPicker() {
+      drawRail()
+      const agent = pickerAgentState()
+      search.placeholder = `Search ${agent.name} models…`
+      // Not on the Mac (yet): say so, and offer to set it up. One signed
+      // out lists its models; the sidebar asks to sign in once it's chosen.
+      if (agent.installed !== true) {
+        pickerItems = []
+        const note = el('li', 'picker-note')
+        if (agent.installed === null) note.append(el('span', '', `Looking for ${agent.name}…`))
+        else {
+          note.append(el('span', '', `${agent.name} isn’t on this Mac yet.`))
+          const button = el('button', 'primary-button', `Set Up ${agent.name}`)
+          button.type = 'button'
+          button.addEventListener('click', () => {
+            closePicker()
+            api.chatChoose(agent.id)
+          })
+          note.append(button)
+        }
+        options.dataset.drawn = ''
+        return options.replaceChildren(note)
+      }
+      pickerItems = itemsFor(agent)
+      activeIndex = Math.min(activeIndex, Math.max(pickerItems.length - 1, 0))
+      const drawn = JSON.stringify([agent.id, agent.model, agent.models === null, pickerItems])
+      if (options.dataset.drawn !== drawn) {
+        options.dataset.drawn = drawn
+        const rows = pickerItems.map((item, index) => {
+          const row = el('li', 'option')
+          row.id = `option-${index}`
+          row.setAttribute('role', 'option')
+          row.style.setProperty('--i', index)
+          row.setAttribute('aria-selected', String(item.value === agent.model && !item.name.startsWith('Use “')))
+          const text = el('span', 'option-text')
+          text.append(el('span', 'option-name', item.name))
+          if (item.note) text.append(el('span', 'option-note', item.note))
+          row.append(mark(el('span'), agent.id), text)
+          if (row.getAttribute('aria-selected') === 'true') row.insertAdjacentHTML('beforeend', '<svg class="check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>')
+          row.addEventListener('pointermove', () => setActive(index))
+          row.addEventListener('click', () => pick(index))
+          return row
+        })
+        // Still asking the agent which models it has.
+        if (agent.models === null && !search.value.trim()) {
+          const loading = el('li', 'picker-note')
+          loading.style.setProperty('--i', rows.length)
+          const line = el('span', 'loading')
+          line.append(el('span', 'spinner'), el('span', '', `Asking ${agent.name} for its models…`))
+          loading.append(line)
+          rows.push(loading)
+        }
+        options.replaceChildren(...rows)
+      }
+      setActive(activeIndex)
+    }
+
+    function setActive(index) {
+      activeIndex = index
+      options.querySelectorAll('.option').forEach((row, each) => row.classList.toggle('is-active', each === index))
+      const row = document.getElementById(`option-${index}`)
+      if (row) search.setAttribute('aria-activedescendant', row.id)
+      row?.scrollIntoView({ block: 'nearest' })
+    }
+
+    function pick(index) {
+      const item = pickerItems[index]
+      if (!item) return
+      api.chatModel(pickerAgent, item.value)
+      closePicker()
+      input.focus()
+    }
+
+    // Opens it over the message field, or under the head when `from` is
+    // the head's button.
+    function openPicker(from) {
+      if (!state) return
+      pickerOpen = true
+      pickerAgent = state.agent
+      search.value = ''
+      const atTop = from === whoButton
+      picker.classList.toggle('at-top', atTop)
+      picker.style.top = atTop ? `${whoButton.getBoundingClientRect().bottom + 6}px` : 'auto'
+      picker.style.bottom = atTop ? 'auto' : `${innerHeight - document.getElementById('field').getBoundingClientRect().top + 8}px`
+      options.dataset.drawn = ''
+      freshen()
+      drawPicker()
+      activeIndex = Math.max(pickerItems.findIndex((item) => item.value === pickerAgentState().model), 0)
+      setActive(activeIndex)
+      picker.classList.add('is-open')
+      for (const button of [whoButton, modelButton]) button.setAttribute('aria-expanded', String(button === from))
+      search.focus()
+      api.chatLoadModels()
+    }
+
+    function closePicker() {
+      if (!pickerOpen) return
+      pickerOpen = false
+      picker.classList.remove('is-open')
+      for (const button of [whoButton, modelButton]) button.setAttribute('aria-expanded', 'false')
     }
 
     api.onChatState((next) => {
@@ -744,6 +1177,13 @@
       drawAttach()
       input.focus()
     })
+    document.getElementById('unattach').addEventListener('click', () => {
+      attached = null
+      drawAttach()
+      input.focus()
+    })
+    document.getElementById('folder').addEventListener('click', () => api.chatSettings())
+    document.getElementById('browsing').addEventListener('click', () => state && api.chatBrowsing(!state.browsing))
     setUpButton.addEventListener('click', () => {
       settingUp.add(state.agent)
       api.chatSetUp(state.agent)
@@ -755,20 +1195,43 @@
       input.focus()
     })
     document.getElementById('close').addEventListener('click', () => api.chatClose())
-    document.getElementById('settings').addEventListener('click', () => api.chatSettings())
-    // A native menu, its choice over the button as a pop-up button's is.
-    modelButton.addEventListener('click', () => {
-      const box = modelButton.getBoundingClientRect()
-      api.chatModelMenu(box.left, box.top)
+    document.getElementById('settings').addEventListener('click', () => {
+      closePicker()
+      api.chatSettings()
     })
-    // ← and → move between the agents, as in a radio group.
-    agentsGroup.addEventListener('keydown', (event) => {
-      if (!state || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
-      const ids = state.agents.map((agent) => agent.id)
-      const next = ids[(ids.indexOf(state.agent) + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length]
-      api.chatChoose(next)
-      requestAnimationFrame(() => agentsGroup.querySelector(`[data-id="${next}"]`)?.focus())
+    for (const button of [modelButton, whoButton]) {
+      button.addEventListener('click', () => (pickerOpen ? closePicker() : openPicker(button)))
+    }
+    search.addEventListener('input', () => {
+      activeIndex = 0
+      drawPicker()
     })
+    // ↑ and ↓ move through the models, ⇥ to the next agent's; ↩ picks.
+    search.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        if (pickerItems.length) setActive((activeIndex + (event.key === 'ArrowDown' ? 1 : pickerItems.length - 1)) % pickerItems.length)
+      } else if (event.key === 'Enter') {
+        event.preventDefault()
+        pick(activeIndex)
+      } else if (event.key === 'Tab') {
+        event.preventDefault()
+        const ids = state.agents.map((agent) => agent.id)
+        rail.querySelector(`[data-id="${ids[(ids.indexOf(pickerAgent) + (event.shiftKey ? ids.length - 1 : 1)) % ids.length]}"]`)?.click()
+      }
+    })
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !pickerOpen) return
+      event.preventDefault()
+      const from = whoButton.getAttribute('aria-expanded') === 'true' ? whoButton : modelButton
+      closePicker()
+      from.focus()
+    })
+    // A click anywhere else closes it.
+    document.addEventListener('pointerdown', (event) => {
+      if (pickerOpen && !picker.contains(event.target) && !modelButton.contains(event.target) && !whoButton.contains(event.target)) closePicker()
+    })
+    addEventListener('blur', closePicker)
   </script>
 </body>
 </html>
