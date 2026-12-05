@@ -1,0 +1,162 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { snapshot, linksOf, MAX_LENGTH } = require('../src/snapshot')
+
+// Accessibility nodes as getFullAXTree answers them, from a short outline:
+// [role, name, { value, props, ignored, backend }, ...children]. Each gets
+// the next id, and its backendDOMNodeId is that id unless given.
+function tree(outline) {
+  const nodes = []
+  let next = 1
+  const add = ([role, name, extra = {}, ...children], parentId) => {
+    const nodeId = String(next++)
+    const node = {
+      nodeId,
+      ...(parentId && { parentId }),
+      ignored: Boolean(extra.ignored),
+      role: { type: 'role', value: role },
+      ...(name !== null && { name: { type: 'computedString', value: name } }),
+      ...(extra.value !== undefined && { value: { type: 'string', value: extra.value } }),
+      properties: Object.entries(extra.props ?? {}).map(([key, value]) => ({ name: key, value: { type: 'x', value } })),
+      ...(extra.backend !== null && { backendDOMNodeId: extra.backend ?? Number(nodeId) }),
+      childIds: [],
+    }
+    nodes.push(node)
+    node.childIds = children.map((child) => add(child, nodeId))
+    return nodeId
+  }
+  add(outline)
+  return nodes
+}
+
+test('a page reads as an outline of roles, names and refs', () => {
+  const nodes = tree(['RootWebArea', 'Home', {},
+    ['none', null, { ignored: true },
+      ['heading', 'Welcome', { props: { level: 1 } }, ['StaticText', 'Welcome', {}, ['InlineTextBox', 'Welcome', { backend: null }]]],
+      ['paragraph', '', {}, ['StaticText', 'Some '], ['StaticText', 'bold'], ['StaticText', ' text.']],
+      ['generic', '', {}, ['button', 'Go', {}, ['StaticText', 'Go']]],
+      ['LabelText', '', {}, ['StaticText', 'Email '], ['textbox', 'Email', { value: 'ada@example.com' }, ['generic', '', {}, ['StaticText', 'ada@example.com']]]],
+      ['checkbox', 'Remember me', { props: { checked: 'true', focused: true } }],
+      ['list', '', {}, ['listitem', '', { props: { level: 1 } }, ['ListMarker', '• '], ['StaticText', 'One']]],
+    ],
+  ])
+  const { text, refs } = snapshot(nodes)
+  assert.equal(text, [
+    '- heading "Welcome" [level=1] [ref=e1]',
+    '- paragraph [ref=e2]: Some bold text.',
+    '- button "Go" [ref=e3]',
+    '- text: Email',
+    '- textbox "Email" [ref=e4]: ada@example.com',
+    '- checkbox "Remember me" [checked] [active] [ref=e5]',
+    '- list [ref=e6]:',
+    '  - listitem [ref=e7]: One',
+  ].join('\n'))
+  // Each ref names its element's DOM node.
+  const idOf = (role, name) => nodes.find((node) => node.role.value === role && node.name?.value === name).backendDOMNodeId
+  assert.equal(refs.get('e1'), idOf('heading', 'Welcome'))
+  assert.equal(refs.get('e3'), idOf('button', 'Go'))
+  assert.equal(refs.size, 7)
+})
+
+test('links show where they go, and select boxes their options', () => {
+  const nodes = tree(['RootWebArea', 'Shop', {},
+    ['link', 'Pricing', {}, ['StaticText', 'Pricing']],
+    ['combobox', 'Size', { value: 'M', props: { expanded: true, disabled: true } }, ['MenuListPopup', '', {}, ['option', 'S'], ['option', 'M', { props: { selected: true } }]]],
+    ['button', 'Bold', { props: { pressed: 'mixed' } }],
+  ])
+  const pricing = nodes.find((node) => node.name?.value === 'Pricing').backendDOMNodeId
+  const { text } = snapshot(nodes, new Map([[pricing, 'https://shop.example/pricing']]))
+  assert.equal(text, [
+    '- link "Pricing" [ref=e1]:',
+    '  - /url: https://shop.example/pricing',
+    '- combobox "Size" [disabled] [expanded] [ref=e2]: M',
+    '- button "Bold" [pressed=mixed] [ref=e3]',
+  ].join('\n'))
+})
+
+test('a select with no value lists its options', () => {
+  const { text } = snapshot(tree(['RootWebArea', '', {},
+    ['listbox', 'Size', {}, ['option', 'S'], ['option', 'M', { props: { selected: true } }]],
+  ]))
+  assert.equal(text, '- listbox "Size" [ref=e1]:\n  - option "S" [ref=e2]\n  - option "M" [selected] [ref=e3]')
+})
+
+test('text that could read as YAML is quoted, and names are escaped', () => {
+  const { text } = snapshot(tree(['RootWebArea', '', {},
+    ['paragraph', '', {}, ['StaticText', 'Count: 0']],
+    ['paragraph', '', {}, ['StaticText', '- not a list']],
+    ['paragraph', '', {}, ['StaticText', 'true']],
+    ['button', 'Say "hi"\nnow'],
+  ]))
+  assert.equal(text, [
+    '- paragraph [ref=e1]: "Count: 0"',
+    '- paragraph [ref=e2]: "- not a list"',
+    '- paragraph [ref=e3]: "true"',
+    '- button "Say \\"hi\\" now" [ref=e4]',
+  ].join('\n'))
+})
+
+test('hidden and ignored nodes leave nothing but their shown children', () => {
+  const { text } = snapshot(tree(['RootWebArea', '', {},
+    ['generic', '', { ignored: true }, ['StaticText', 'Shown']],
+    ['generic', 'Labelled', {}, ['StaticText', 'Labelled']],
+    ['LineBreak', '\n'],
+  ]))
+  assert.equal(text, '- text: Shown\n- generic "Labelled" [ref=e1]')
+})
+
+test('a long run of text is written in pieces, every word of it kept', () => {
+  const words = Array.from({ length: 200 }, (_, index) => `word${index}`).join(' ')
+  const { text } = snapshot(tree(['RootWebArea', '', {}, ['paragraph', '', {}, ['StaticText', words]]]))
+  const lines = text.split('\n')
+  assert.equal(lines[0], '- paragraph [ref=e1]:')
+  assert.ok(lines.length > 3)
+  assert.ok(lines.slice(1).every((line) => line.startsWith('  - text: ') && line.length <= 312))
+  assert.equal(lines.slice(1).map((line) => line.slice('  - text: '.length)).join(' '), words)
+  // A short one still reads inline.
+  assert.equal(snapshot(tree(['RootWebArea', '', {}, ['paragraph', '', {}, ['StaticText', 'Short']]])).text, '- paragraph [ref=e1]: Short')
+})
+
+test('an editor of the page’s own is a field, even with no role or name, or empty', () => {
+  const { text } = snapshot(tree(['RootWebArea', '', {},
+    ['generic', '', { props: { editable: 'richtext' } }],
+    ['generic', '', { props: { editable: 'richtext' } }, ['paragraph', '', { props: { editable: 'richtext' } }, ['StaticText', 'Draft']]],
+    ['textbox', 'Name', { value: 'Ada', props: { editable: 'plaintext' } }],
+  ]))
+  assert.equal(text, [
+    '- textbox [ref=e1]',
+    '- textbox [ref=e2]:',
+    '  - paragraph [ref=e3]: Draft',
+    '- textbox "Name" [ref=e4]: Ada',
+  ].join('\n'))
+})
+
+test('an empty page says so, and a long one is cut', () => {
+  assert.equal(snapshot(tree(['RootWebArea', ''])).text, '# The page has nothing to show yet.')
+  const rows = Array.from({ length: 3000 }, (_, index) => ['button', `Button number ${index}`])
+  const { text, refs } = snapshot(tree(['RootWebArea', '', {}, ...rows]))
+  assert.ok(text.length <= MAX_LENGTH + 100)
+  const [, next] = text.match(/# … \d+ more lines cut\. Take a snapshot with from: (\d+) for the rest\.$/)
+  // Every ref still names its element, even past the cut.
+  assert.equal(refs.size, 3000)
+  // Read on from there, refs the same; the last part says nothing is cut.
+  const rest = snapshot(tree(['RootWebArea', '', {}, ...rows]), new Map(), Number(next))
+  assert.match(rest.text, new RegExp(`^# Lines ${next} to \\d+ of 3000\\.\n- button "Button number ${Number(next) - 1}" \\[ref=e${next}\\]`))
+  assert.ok(rest.text.length <= MAX_LENGTH + 200)
+  const last = snapshot(tree(['RootWebArea', '', {}, ...rows]), new Map(), 2999)
+  assert.equal(last.text, '# Lines 2999 to 3000 of 3000.\n- button "Button number 2998" [ref=e2999]\n- button "Button number 2999" [ref=e3000]')
+})
+
+test('linksOf finds each link’s address, resolved against the page, in shadow roots too', () => {
+  const root = {
+    nodeName: '#document',
+    backendNodeId: 1,
+    children: [
+      { nodeName: 'A', backendNodeId: 2, attributes: ['class', 'x', 'href', '/about'] },
+      { nodeName: 'A', backendNodeId: 3, attributes: ['href', 'javascript:void 0'] },
+      { nodeName: 'A', backendNodeId: 4, attributes: ['name', 'top'] },
+      { nodeName: 'DIV', backendNodeId: 5, shadowRoots: [{ nodeName: '#document-fragment', backendNodeId: 6, children: [{ nodeName: 'AREA', backendNodeId: 7, attributes: ['href', 'https://other.example/'] }] }] },
+    ],
+  }
+  assert.deepEqual([...linksOf(root, 'https://site.example/a/b')], [[2, 'https://site.example/about'], [7, 'https://other.example/']])
+})

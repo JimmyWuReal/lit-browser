@@ -19,7 +19,8 @@
 //   setExtensionShortcut, openForProfile (src/profile-extensions.js);
 //   downloadsOf, downloadsState, removeDownloads (src/download-list.js);
 //   makeDefaultBrowser (src/default-browser.js); importSources, importFrom,
-//   openDiskAccess (src/browser-import.js).
+//   openDiskAccess (src/browser-import.js); stopAgents(controls), which
+//   lets go of the agents working in a window (src/agents.js).
 const { clipboard, shell } = require('electron')
 const { SPLIT_MOST } = require('./tabs')
 const historyStore = require('./history')
@@ -46,6 +47,7 @@ function registerMessages({
   downloadsOf, downloadsState, removeDownloads,
   makeDefaultBrowser,
   importSources, importFrom, openDiskAccess,
+  stopAgents,
 }) {
   // Toolbar messages, each checked against the window that sent it.
   const fromToolbar = (handler) => (event, ...args) => {
@@ -70,6 +72,8 @@ function registerMessages({
   ipcMain.on('toggle-sidebar', fromToolbar((c) => toggleTabSidebar(c.profile)))
   ipcMain.on('mute-tab', fromToolbar((c, id) => Number.isInteger(id) && c.toggleMute(id)))
   ipcMain.on('tab-menu', fromToolbar((c, id) => c.showTabMenu(id)))
+  // Stop, beside the agents' names in the strip.
+  ipcMain.on('stop-agents', fromToolbar((c) => stopAgents(c)))
   ipcMain.on('profile-menu', fromToolbar((c, at) => isPoint(at) && c.showProfileMenu(at)))
   ipcMain.on('ads-menu', fromToolbar((c, tabId, at) => c.isActive(tabId) && isPoint(at) && c.showAdsMenu(tabId, at)))
   ipcMain.on('extension-menu', fromToolbar((c, id, at) => typeof id === 'string' && isPoint(at) && c.showExtensionMenu(id, at)))

@@ -117,10 +117,12 @@ let nextPageId = 1
 
 class Tab {
   // `started` is whether it opens on something to load, rather than on the
-  // search box. Its page comes with open.
-  constructor(host, { started = false, newTabPage = false } = {}) {
+  // search box. Its page comes with open. `agent` is the agent (see
+  // src/agents.js) the tab is for while it works in it, else null.
+  constructor(host, { started = false, newTabPage = false, agent = null } = {}) {
     this.host = host
     this.id = nextTabId++
+    this.agent = agent
     this.view = null
     this.page = null
     this.title = ''
@@ -304,12 +306,12 @@ class Tab {
     // The page asked to be full screen (a video's button), or stopped.
     // Electron makes the window full screen with it; the toolbar hides.
     // One granted it only after its tab was left gives it back, as does one
-    // with a question in the toolbar.
+    // with a question in the toolbar, or an agent's, which would hide Stop.
     page.on('enter-html-full-screen', () => {
       this.fullScreen = 'on'
       host.pageEnteredFullScreen(this)
       host.sync()
-      if (!host.isActive(this) || this.prompts.length || this.signIns.length) this.leaveFullScreen()
+      if (!host.isActive(this) || this.prompts.length || this.signIns.length || this.agent) this.leaveFullScreen()
     })
     page.on('leave-html-full-screen', () => {
       this.fullScreen = null
@@ -396,6 +398,7 @@ class Tab {
     // keeps the link's tab.
     // A link to another app loads nothing in its tab, and its prompt is on
     // this one, so that tab stays behind and closes once the app was asked for.
+    // A tab an agent's page opens is the agent's too.
     page.setWindowOpenHandler(({ url, disposition }) => ({
       action: 'allow',
       outlivesOpener: true,
@@ -405,7 +408,9 @@ class Tab {
         const opened = host.addTab({
           webContents: options.webContents,
           background: toApp || (disposition === 'background-tab' && !host.profile.settings.switchToNewTabs),
+          focus: !this.agent,
           index: host.indexOf(this) + 1,
+          agent: this.agent,
         }).page
         if (toApp) opened.once('did-stop-loading', () => { if (!opened.getURL()) opened.close() })
         return opened
@@ -590,8 +595,9 @@ class Tab {
 
   // Whether it may go to sleep now, from main's timer every minute (see
   // sleepy in src/tabs.js). `shown` is whether it is on show.
+  // An agent's tab stays awake while the agent works in it.
   maySleep(now, minutes, shown) {
-    if (this.sleeping || this.page.isDestroyed()) return false
+    if (this.sleeping || this.page.isDestroyed() || this.agent) return false
     const { host, page } = this
     const site = permissions.originOf(this.url)
     const inUse = page.isBeingCaptured() || page.isCurrentlyAudible() || page.isDevToolsOpened() || host.mediaPages.has(page) ||
@@ -1228,6 +1234,8 @@ class Tab {
     return {
       id, title, url, favicon, loading, started,
       asleep: Boolean(asleep),
+      // The name of the agent working in it, which the strip marks it with.
+      agent: this.agent?.name ?? null,
       canGoBack: asleep ? asleep.history.index > 0 : !page.isDestroyed() && page.navigationHistory.canGoBack(),
       canGoForward: asleep ? asleep.history.index < asleep.history.entries.length - 1 : !page.isDestroyed() && page.navigationHistory.canGoForward(),
       audio: settings.tabAudio ? this.audio() : null,

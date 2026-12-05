@@ -124,13 +124,15 @@ function createWindows({
   // `url` opens in the new window's first tab.
   // `profile` is the one it browses as, for good; everything in it, from its
   // session to its settings, is that profile's.
+  // `agent` opens it for an agent (see src/agents.js), its first tab, on
+  // `url`, being the agent's; `inactive` shows it without taking focus.
   // `isPrivate` opens a private window: its own in-memory session, no history,
   // nothing to reopen, and no part in the session saved for the next launch.
   // It has its profile's settings and bookmarks, but
   // suggests only bookmarks, nothing from history, and starts every site at the default
   // zoom; only the sites' saved Blocks reach it. What changes in it goes when
   // it closes.
-  function createWindow({ key = nextWindowKey++, profile = currentProfile(), isPrivate = false, url, tabs: restored = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit } = {}) {
+  function createWindow({ key = nextWindowKey++, profile = currentProfile(), isPrivate = false, url, agent = null, inactive = false, tabs: restored = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit } = {}) {
     // A profile is chosen, by the picker or otherwise.
     closePicker()
     // A private window's own permission choices, kept in memory, under the
@@ -164,7 +166,7 @@ function createWindows({
     const win = new BrowserWindow({
       ...place,
       // See src/quiet.js. Going full screen would show a hidden window.
-      show: !quiet,
+      show: !quiet && !inactive,
       fullscreenable: !quiet,
       minWidth: 480,
       minHeight: 320,
@@ -179,6 +181,9 @@ function createWindows({
 
     const tabs = []
     let activeId = null
+    // The agents working in the window (see src/agents.js), from their first
+    // tab here until they are gone, even while they have no tab open.
+    const agentsHere = new Set(agent ? [agent] : [])
     const find = (id) => tabs.find((tab) => tab.id === id)
     const active = () => find(activeId)
     const ids = () => tabs.map((tab) => tab.id)
@@ -303,6 +308,8 @@ function createWindows({
         // The split view's tabs, shown or not, so the strip can mark them.
         split: split ? splitIds(split) : null,
         tabs: tabs.map((tab) => tab.forToolbar()),
+        // The names of the agents working in the window, for its Stop button.
+        agents: [...agentsHere].map((each) => each.name),
         // The active page's WebContents id, for its extension buttons'
         // badges and popups; -1 for none (or a private window, which has none).
         actionTab: page ? page.id : -1,
@@ -508,15 +515,17 @@ function createWindows({
     }
 
     // A new tab at `index`, made the active one unless it opens in the
-    // `background`; the rest is what it opens with (see open in src/tab.js).
+    // `background`, its page given focus unless `focus` is false; the rest is
+    // what it opens with (see open in src/tab.js).
     // `newTabPage`: the tab opens on what new tabs open (see newTabUrl), until
     // something else is loaded in it on purpose (see hasPages).
-    function addTab({ url, webContents, history, referrer, background = false, index = tabs.length, newTabPage = false } = {}) {
-      const tab = new Tab(host, { started: Boolean(url || webContents || history), newTabPage })
+    // `agent`: the agent the tab is for (see src/agents.js), or null.
+    function addTab({ url, webContents, history, referrer, background = false, focus = true, index = tabs.length, newTabPage = false, agent = null } = {}) {
+      const tab = new Tab(host, { started: Boolean(url || webContents || history), newTabPage, agent })
       tabs.splice(index, 0, tab)
       tab.open({ url, webContents, history, referrer })
       if (background) sync()
-      else activate(tab.id)
+      else activate(tab.id, focus)
       return tab
     }
 
@@ -1237,6 +1246,9 @@ function createWindows({
       pageMessage(contents, frame, site, message, value) {
         const tab = tabOf(contents)
         if (!tab) return
+        // An agent's tab never lists saved logins, addresses or cards, so
+        // none can be filled where it could read them.
+        if (tab.agent && (message === 'field' || message === 'autofill-field')) return
         // A login field came into focus, or left it: the list of logins under
         // it. The same for an address or card form's field.
         if (message === 'field') showFillList('login', tab, frame, site, value)
@@ -1315,6 +1327,33 @@ function createWindows({
         tab.newTabPage = false
         if (tab.id === activeId) show(tab)
         tab.page.loadURL(url).catch(() => {})
+      },
+      // An agent's tabs here (see src/agents.js): those it opened, and those
+      // their pages opened, less any closing; whether a page is one of an
+      // agent's; whether any agent works here; how many tabs the window has; a new one, on `url`, made
+      // active without taking focus; loading `url` in one; and, once the
+      // agent is gone, its tabs left as plain ones.
+      agentTabs: (agent) => tabs.filter((tab) => tab.agent === agent && !tab.closedByUser),
+      isAgentPage: (contents) => Boolean(tabOf(contents)?.agent),
+      hasAgents: () => agentsHere.size > 0,
+      tabCount: () => tabs.length,
+      openAgentTab(agent, url) {
+        agentsHere.add(agent)
+        return addTab({ url, agent, focus: false })
+      },
+      // Answers the load's promise (Electron's loadURL), which fails if the
+      // page stays, as it does for a download.
+      loadAgentTab(tab, url) {
+        if (!tabs.includes(tab)) return Promise.resolve()
+        tab.started = true
+        tab.newTabPage = false
+        if (tab.id === activeId) show(tab, false)
+        return tab.page.loadURL(url)
+      },
+      releaseAgent(agent) {
+        agentsHere.delete(agent)
+        for (const tab of tabs) if (tab.agent === agent) tab.agent = null
+        sync()
       },
       // An extension's button, clicked by its shortcut or action.openPopup.
       clickExtension: (id) => win.webContents.send('extension-click', id),
@@ -1502,8 +1541,9 @@ function createWindows({
       const kept = cleanSplit(restoredSplit, tabs.length)
       if (kept) split = mapPanes(kept, (index) => tabs[index].id)
       activate(tabs[Math.min(activeIndex, tabs.length - 1)].id)
-    } else if (url) addTab({ url })
+    } else if (url) addTab({ url, agent, focus: !inactive })
     else newTab()
+    if (inactive) win.showInactive()
     return controls
   }
 

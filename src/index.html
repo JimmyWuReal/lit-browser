@@ -1125,6 +1125,57 @@
     }
     .private .private-badge { display: flex; }
     .private .open-downloads { margin-left: 0; }
+
+    /* An agent's tabs (see src/agents.js) wear a dot of the accent on their
+       icon and a ring, and while any is in the window the strip names its
+       agent, with Stop to let it go. */
+    .tab.is-agent .tab-select { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+    .tab.is-agent .tab-icon { position: relative; }
+    .tab.is-agent .tab-icon::after {
+      content: '';
+      position: absolute;
+      right: -3px;
+      bottom: -3px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 1.5px var(--bg);
+    }
+    .agent-badge {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      height: 24px;
+      min-width: 0;
+      margin-left: auto;
+      padding: 0 3px 0 8px;
+      border-radius: 999px;
+      color: var(--strong);
+      background: var(--accent-soft);
+      font-size: 11.5px;
+      font-weight: 500;
+      letter-spacing: -.01em;
+      white-space: nowrap;
+      animation: profile-in 200ms var(--settle);
+      -webkit-app-region: no-drag;
+    }
+    .agent-badge svg { flex: 0 0 auto; color: var(--accent); }
+    .agent-name { min-width: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+    .has-agents .agent-badge { display: flex; }
+    .has-agents .open-downloads { margin-left: 0; }
+    .agent-stop {
+      height: 18px;
+      padding: 0 8px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font: inherit;
+      transition: filter 200ms ease, transform 140ms var(--settle);
+    }
+    .agent-stop:hover { filter: brightness(1.08); }
+    .agent-stop:active { transform: scale(.96); transition-duration: 55ms; }
     .private-note {
       display: none;
       position: absolute;
@@ -1172,6 +1223,14 @@
         <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path><path d="m2 2 20 20"></path>
       </svg>
       Private
+    </span>
+    <span class="agent-badge" id="agent-badge" role="status">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M12 8V4H8"></path><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path>
+      </svg>
+      <span class="agent-name" id="agent-name"></span>
+      <button class="agent-stop" id="agent-stop" type="button" title="Let go of the agent: it can’t use Lit again until you allow it">Stop</button>
     </span>
     <button class="icon-button open-downloads is-hidden" id="open-downloads" type="button" tabindex="-1" aria-label="Downloads" title="Downloads" data-shortcut="shortcuts.downloads">
       <svg class="downloads-ring" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
@@ -1384,6 +1443,7 @@
     const address = document.getElementById('address')
     const zoomButton = document.getElementById('zoom')
     const downloadsButton = document.getElementById('open-downloads')
+    const agentName = document.getElementById('agent-name')
     const sidebarButton = document.getElementById('toggle-sidebar')
     const adsButton = document.getElementById('open-ads')
     const findBox = document.getElementById('find')
@@ -1551,17 +1611,22 @@
         elements.root.classList.toggle('is-split', Boolean(next.split?.includes(tab.id)))
         elements.root.classList.toggle('is-beside', !isActive && Boolean(panes?.ids.includes(tab.id)))
         elements.root.classList.toggle('is-asleep', Boolean(tab.asleep))
+        elements.root.classList.toggle('is-agent', Boolean(tab.agent))
         elements.select.setAttribute('aria-selected', String(isActive))
         elements.select.tabIndex = isActive ? 0 : -1
         elements.close.tabIndex = isActive ? 0 : -1
         elements.title.textContent = label
-        elements.select.title = tab.asleep ? `${label}\nAsleep, loads when shown` : label
+        elements.select.title = [label, tab.agent && `${tab.agent} is using this tab`, tab.asleep && 'Asleep, loads when shown'].filter(Boolean).join('\n')
         // Narrow tabs hide their title text, so name the tab directly.
-        const states = [tab.audio && (tab.audio === 'muted' ? 'muted' : 'playing sound'), tab.asleep && 'asleep'].filter(Boolean)
+        const states = [tab.agent && `used by ${tab.agent}`, tab.audio && (tab.audio === 'muted' ? 'muted' : 'playing sound'), tab.asleep && 'asleep'].filter(Boolean)
         elements.select.setAttribute('aria-label', [label, ...states].join(', '))
         drawIcon(elements, tab)
         drawAudio(elements, tab, isActive)
       })
+      // The agents working here, and Stop.
+      const agents = next.agents ?? []
+      document.body.classList.toggle('has-agents', agents.length > 0)
+      agentName.textContent = agents.length ? `${agents.join(' and ')} ${agents.length > 1 ? 'are' : 'is'} using Lit` : ''
       // A new layout puts the thumb straight in place, rather than gliding
       // it across from where the tabs were.
       placeThumb({ animate: !relaid })
@@ -2490,6 +2555,9 @@
     sidebarButton.addEventListener('click', () => window.lit.toggleSidebar())
     document.getElementById('open-settings').addEventListener('click', () => window.lit.openSettings())
     downloadsButton.addEventListener('click', () => window.lit.openDownloads())
+    // Like the strip's other buttons, a click leaves focus with the page.
+    document.getElementById('agent-stop').addEventListener('mousedown', (event) => event.preventDefault())
+    document.getElementById('agent-stop').addEventListener('click', () => window.lit.stopAgents())
 
     // Its menu hangs from the button.
     const profileButton = document.getElementById('open-profile')

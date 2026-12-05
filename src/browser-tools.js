@@ -1,0 +1,535 @@
+// The browser tools an agent drives Lit with: list, open and navigate its
+// tabs, read a page as a snapshot (src/snapshot.js), click, type and press
+// keys on what the snapshot names by ref, and take a screenshot. They drive
+// each page in Lit's own process, through the DevTools protocol of its
+// WebContents (`webContents.debugger`), with no debugging port open to
+// anyone else; its input events reach a page even in a window out of sight.
+//
+// TOOLS describes them, as MCP lists tools (see src/mcp.js), and
+// createBrowserTools(agent) runs them for one agent. They need nothing from
+// where the agent is (src/agents.js serves them to coding agents over a
+// socket), only `agent`, which owns the tabs:
+//   tabs()          its tabs, each { id, title, url, error, page }, page
+//                   being the WebContents
+//   current()       the tab it acts on, or null
+//   select(id)      makes its tab `id` current, and shows it; false if none
+//   close(id)       closes its tab `id` (its window's last is left blank,
+//                   to keep the window, answering 'cleared'); answers,
+//                   once it has closed or its page stayed, false if there
+//                   is none
+//   open(url)       a new tab of its own on `url`, made current; answers it
+//   navigate(tab, url)  loads `url` in the tab; answers a promise that
+//                   fails if it doesn't (as Electron's loadURL does)
+//   resolve(input)  the address typed `input` opens, as the address bar
+//                   would (a search for anything that isn't one)
+//   describeError(tab)  what went wrong loading the tab's page, or null
+// Nothing here reads Lit's saved passwords, addresses or cards.
+const { snapshot, linksOf } = require('./snapshot')
+
+const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
+const ref = { type: 'string', description: 'The element’s ref from the latest snapshot, such as e12.' }
+
+const TOOLS = [
+  {
+    name: 'tabs',
+    description: 'Lists your tabs in Lit, the current one marked. Give `select` to make another of them current, or `close` to close one.',
+    inputSchema: object({
+      select: { type: 'integer', description: 'The id of a tab to make current.' },
+      close: { type: 'integer', description: 'The id of a tab to close. Your last tab is left on a blank page instead.' },
+    }),
+  },
+  {
+    name: 'open',
+    description: 'Opens a new tab of your own in Lit, in a window of its own, signed in to sites as the person’s Lit profile, makes it current, and answers its snapshot once it loads.',
+    inputSchema: object({ url: { type: 'string', description: 'A web address, or words to search for.' } }, ['url']),
+  },
+  {
+    name: 'navigate',
+    description: 'Loads an address in the current tab (opening one if you have none), and answers its snapshot once it loads.',
+    inputSchema: object({ url: { type: 'string', description: 'A web address, or words to search for.' } }, ['url']),
+  },
+  {
+    name: 'snapshot',
+    description: 'Answers the current tab’s page as an accessibility tree: each element’s role, name and state, with a ref to click, type or press keys on. Refs hold until the next snapshot. A long page is cut; give `from` to read on.',
+    inputSchema: object({ from: { type: 'integer', minimum: 1, description: 'The line to start at, as a cut snapshot says. Leave it out for the top.' } }),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'click',
+    description: 'Clicks an element of the current tab’s page, scrolling it into view first, and answers the page’s snapshot after.',
+    inputSchema: object({ ref }, ['ref']),
+  },
+  {
+    name: 'type',
+    description: 'Replaces what is in a text field (or picks the option of a select whose text or value matches) with `text`, then submits if `submit` is true (pressing Enter, or for a select submitting its form), and answers the page’s snapshot after.',
+    inputSchema: object({
+      ref,
+      text: { type: 'string', description: 'The text to put in the field. Empty clears it.' },
+      submit: { type: 'boolean', description: 'Whether to submit after, as Enter does.' },
+    }, ['ref', 'text']),
+  },
+  {
+    name: 'press',
+    description: 'Presses a key, such as Enter, Escape, ArrowDown, Tab, PageDown or a, with modifiers as in Shift+Tab or Meta+a, on an element (focusing it first) or on whatever has focus, and answers the page’s snapshot after.',
+    inputSchema: object({
+      key: { type: 'string', description: 'The key, with any of Alt, Control, Meta and Shift before it, joined by +.' },
+      ref: { ...ref, description: 'The element to focus first, by its ref from the latest snapshot. Leave it out for whatever has focus.' },
+    }, ['key']),
+  },
+  {
+    name: 'screenshot',
+    description: 'Answers a PNG image of what the current tab shows.',
+    inputSchema: object({}),
+    annotations: { readOnlyHint: true },
+  },
+]
+
+// The pages an agent may read and use: web pages, and blank ones.
+const WEB_PAGE = /^(https?:|about:blank$|blob:https?:)/i
+
+// A mistake the agent can fix, answered as the tool's error.
+class ToolError extends Error {}
+
+// How long, in milliseconds: the page may take to answer a command, a load
+// is waited for, and an action is given to start a load or change the page.
+const ANSWER_TIME = 10_000
+const LOAD_TIME = 15_000
+const SETTLE_TIME = 300
+
+// Keys: for a name, its key code, DOM `code` and the text it types.
+const NAMED_KEYS = {
+  Enter: [13, 'Enter', '\r'], Tab: [9, 'Tab'], Escape: [27, 'Escape'], Backspace: [8, 'Backspace'], Delete: [46, 'Delete'],
+  Space: [32, 'Space', ' '], Insert: [45, 'Insert'], Home: [36, 'Home'], End: [35, 'End'], PageUp: [33, 'PageUp'], PageDown: [34, 'PageDown'],
+  ArrowLeft: [37, 'ArrowLeft'], ArrowUp: [38, 'ArrowUp'], ArrowRight: [39, 'ArrowRight'], ArrowDown: [40, 'ArrowDown'],
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`F${index + 1}`, [112 + index, `F${index + 1}`]])),
+}
+// The DevTools protocol's modifier bits, by the names agents use for them.
+const MODIFIERS = { Alt: 1, Option: 1, Control: 2, Ctrl: 2, Meta: 4, Cmd: 4, Command: 4, Shift: 8 }
+// On a Mac, ⌘ shortcuts for editing are the menu's, which a key event sent
+// to the page never reaches, so they go as the editing command itself.
+// Never paste: the clipboard is the person's, and could hold a password.
+const MAC_COMMANDS = { a: 'selectAll', z: 'undo' }
+// The keys that read or change the clipboard, on any system: ⌘ or Ctrl
+// with C, X or V (with ⇧ too), ⇧Insert, Ctrl+Insert and ⇧Delete.
+const usesClipboard = (key, modifiers) => (/^[cvx]$/i.test(key) && Boolean(modifiers & (MODIFIERS.Control | MODIFIERS.Meta))) ||
+  (key === 'Insert' && Boolean(modifiers & (MODIFIERS.Shift | MODIFIERS.Control))) ||
+  (key === 'Delete' && Boolean(modifiers & MODIFIERS.Shift))
+
+// A key as `press` takes it ('Enter', 'Shift+Tab', 'Meta+a', 'Control++')
+// as the DevTools protocol's key event fields: { key, code, keyCode, text,
+// modifiers, commands }. Throws a ToolError for one it doesn't know.
+function parseKey(combo, platform = process.platform) {
+  const match = typeof combo === 'string' && /^((?:[A-Za-z]+\+)*)(.+)$/s.exec(combo)
+  if (!match) throw new ToolError('Give a key to press, such as Enter or Shift+Tab.')
+  let modifiers = 0
+  for (const name of match[1].split('+').filter(Boolean)) {
+    const bit = MODIFIERS[Object.keys(MODIFIERS).find((each) => each.toLowerCase() === name.toLowerCase())]
+    if (!bit) throw new ToolError(`${name} isn’t a modifier. Use Alt, Control, Meta or Shift.`)
+    modifiers |= bit
+  }
+  const shift = Boolean(modifiers & MODIFIERS.Shift)
+  const shortcut = Boolean(modifiers & (MODIFIERS.Alt | MODIFIERS.Control | MODIFIERS.Meta))
+  let key = match[2]
+  let keyCode
+  let code
+  let text = ''
+  const named = Object.keys(NAMED_KEYS).find((each) => each.toLowerCase() === key.toLowerCase())
+  if (named) {
+    [keyCode, code, text = ''] = NAMED_KEYS[named]
+    key = named === 'Space' ? ' ' : named
+    // Enter still sends its return, as ⌘Enter does to send in many apps.
+    if (shortcut && named !== 'Enter') text = ''
+  } else if ([...key].length === 1) {
+    if (shift) key = key.toUpperCase()
+    const upper = key.toUpperCase()
+    keyCode = /^[A-Z0-9]$/.test(upper) ? upper.charCodeAt(0) : 0
+    code = /^[A-Z]$/.test(upper) ? `Key${upper}` : /^\d$/.test(key) ? `Digit${key}` : ''
+    text = shortcut ? '' : key
+  } else {
+    throw new ToolError(`${key} isn’t a key Lit knows. Use a single character, or one of ${Object.keys(NAMED_KEYS).slice(0, 16).join(', ')} or F1–F12.`)
+  }
+  if (usesClipboard(key, modifiers)) throw new ToolError('Agents can’t copy, cut or paste in Lit: the clipboard is the person’s. Type text instead.')
+  const command = platform === 'darwin' && (modifiers & ~MODIFIERS.Shift) === MODIFIERS.Meta && MAC_COMMANDS[key.toLowerCase()]
+  const commands = command ? [command === 'undo' && shift ? 'redo' : command] : []
+  return { key, code, keyCode, text, modifiers, commands }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// Resolves once the page stops loading, closes, or `ms` pass.
+function loadEnd(page, ms = LOAD_TIME) {
+  return new Promise((resolve) => {
+    if (page.isDestroyed()) return resolve()
+    const done = () => {
+      clearTimeout(timer)
+      page.removeListener('did-stop-loading', done)
+      page.removeListener('destroyed', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    page.on('did-stop-loading', done)
+    page.on('destroyed', done)
+  })
+}
+
+// Run in the element `type` fills: a select picks the option named by the
+// text; a field is focused and what is in it selected, for the text to
+// replace. Answers { selected } or { ready }, or { error } saying why not.
+const PREPARE_FIELD = `function (text, submit) {
+  if (this.tagName === 'SELECT') {
+    const wanted = text.trim().toLowerCase()
+    const option = [...this.options].find((each) => each.label.trim().toLowerCase() === wanted || each.value.toLowerCase() === wanted)
+    if (!option) return { error: 'It has no option ' + JSON.stringify(text) + '. Its options: ' + [...this.options].map((each) => JSON.stringify(each.label.trim())).join(', ') + '.' }
+    if (this.disabled) return { error: 'It is disabled.' }
+    if (option.disabled || option.closest('optgroup')?.disabled) return { error: 'Its option ' + JSON.stringify(option.label.trim()) + ' is disabled.' }
+    this.focus()
+    // By its place, as two options may share a value.
+    this.selectedIndex = option.index
+    this.dispatchEvent(new Event('input', { bubbles: true }))
+    this.dispatchEvent(new Event('change', { bubbles: true }))
+    // Enter on a select submits nothing (on a Mac it opens its menu), so
+    // its form is submitted as Enter in one of its fields would: by its
+    // first submit button, if it has one, and not while that is disabled.
+    if (submit && this.form) {
+      const button = [...this.form.elements].find((each) => each.type === 'submit' && /^(BUTTON|INPUT)$/.test(each.tagName))
+      if (button?.disabled) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but its form’s submit button is disabled, so it wasn’t sent.' }
+      this.form.requestSubmit(button)
+    }
+    return { selected: option.label.trim() }
+  }
+  const field = this.tagName === 'TEXTAREA' || (this.tagName === 'INPUT' && !/^(checkbox|radio|file|button|submit|reset|image|range|color|hidden)$/i.test(this.type))
+  if (!field && !this.isContentEditable) return { error: 'It isn’t a text field. Click it instead.' }
+  if (this.disabled || this.readOnly) return { error: 'It is disabled or read-only.' }
+  this.focus()
+  // In a shadow root, the document's active element is the root's host.
+  const active = this.getRootNode().activeElement
+  if (active !== this && !this.contains(active)) return { error: 'It wouldn’t take focus.' }
+  if (field) this.select()
+  else document.execCommand('selectAll')
+  return { ready: true }
+}`
+
+// Run in the element a click is meant for, given what is at the point it
+// would land: null when that is it or inside it, else what is in the way,
+// as its tag with its id and classes, and nothing of its other attributes
+// or what is in it (a value there could be a password).
+const COVERED_BY = `function (hit) {
+  for (let node = hit; node; node = node.parentNode || node.host) if (node === this) return null
+  const element = hit && (hit.nodeType === 1 ? hit : hit.parentElement)
+  if (!element) return 'something else'
+  const named = ['id', 'class'].filter((name) => element.getAttribute(name)).map((name) => ' ' + name + '=' + JSON.stringify(element.getAttribute(name).slice(0, 80)))
+  return '<' + element.localName + named.join('') + '>'
+}`
+
+function createBrowserTools(agent) {
+  // The pages it has attached to, to let go of (release), and each page's
+  // refs from its latest snapshot.
+  const attached = new Set()
+  const refsOf = new WeakMap()
+  // Once released, a tool still running sends nothing more.
+  let released = false
+
+  // A DevTools protocol command to the page. The first attaches, and makes
+  // the page act as if it has focus, as its window may not. The page must
+  // be on the web as it is sent and still as it answers, in case the person
+  // took the tab somewhere else while a tool was working in it.
+  async function cdp(page, method, params = {}) {
+    if (released) throw new ToolError('Lit stopped you.')
+    if (page.isDestroyed()) throw new ToolError('The tab closed.')
+    if (!page.debugger.isAttached()) {
+      try {
+        page.debugger.attach('1.3')
+      } catch (error) {
+        throw new ToolError(`Lit can’t control this tab: ${error.message}`)
+      }
+      attached.add(page)
+      // Refs name the document they were read from; another, as the page
+      // goes somewhere else (whoever sent it), has none.
+      const forget = () => refsOf.delete(page)
+      page.on('did-navigate', forget)
+      page.debugger.once('detach', () => { attached.delete(page); forget(); page.removeListener('did-navigate', forget) })
+      await inTime(page.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })).catch(() => {})
+    }
+    try {
+      onWeb(page)
+      const answer = await inTime(page.debugger.sendCommand(method, params))
+      onWeb(page)
+      return answer
+    } catch (error) {
+      if (error instanceof ToolError) throw error
+      if (/no node|node .*not found|could not find node|cannot find context/i.test(error.message)) throw new ToolError('That element is no longer on the page. Take a new snapshot.')
+      throw error
+    }
+  }
+
+  // A page's answer, or a refusal once ANSWER_TIME passes without one.
+  async function inTime(answer) {
+    let timer
+    const late = new Promise((_resolve, reject) => {
+      timer = setTimeout(() => reject(new ToolError('The page didn’t answer in time. A dialog in Lit may be waiting for the person using it.')), ANSWER_TIME)
+    })
+    try {
+      return await Promise.race([answer, late])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  function current() {
+    const tab = agent.current()
+    if (!tab) throw new ToolError('You have no tab open. Use open first.')
+    if (tab.page.isDestroyed()) throw new ToolError('The tab closed. Use tabs to pick another, or open one.')
+    return readable(tab)
+  }
+
+  // Only web pages are the agent's to read or use, wherever the tab has
+  // gone since: never a file, nor one of Lit's or an extension's pages.
+  function onWeb(page) {
+    if (!page.isDestroyed() && !WEB_PAGE.test(page.getURL() || 'about:blank')) throw new ToolError('This tab is on a page that isn’t on the web, which agents can’t use. Use navigate to leave it, or open another tab.')
+  }
+  function readable(tab) {
+    onWeb(tab.page)
+    return tab
+  }
+
+  function address(input) {
+    if (typeof input !== 'string' || !input.trim()) throw new ToolError('Give an address to open.')
+    const url = agent.resolve(input)
+    if (!/^https?:/i.test(url) && url !== 'about:blank') throw new ToolError('Only web addresses (http and https) can be opened.')
+    return url
+  }
+
+  // The backendDOMNodeId the latest snapshot gave `name`.
+  function nodeOf(page, name) {
+    if (typeof name !== 'string' || !name) throw new ToolError('Give the ref of an element, such as e12, from the latest snapshot.')
+    const id = refsOf.get(page)?.get(name)
+    if (id === undefined) throw new ToolError(`There is no ${name} in this tab’s latest snapshot. Take a snapshot and use a ref from it.`)
+    return id
+  }
+  // Just before input meant for an element by ref: the page must still be
+  // the document the ref was read from.
+  function stillThere(page) {
+    if (!refsOf.has(page)) throw new ToolError('The page changed before Lit could act on it. Take a new snapshot.')
+  }
+
+  // The tab's page as text, its refs kept for the actions that follow.
+  async function read(tab, note = '', from = 1) {
+    const { page } = readable(tab)
+    const [{ nodes }, { root }] = await Promise.all([
+      cdp(page, 'Accessibility.getFullAXTree'),
+      cdp(page, 'DOM.getDocument', { depth: -1 }),
+    ])
+    const { text, refs } = snapshot(nodes, linksOf(root, root.baseURL || page.getURL()), from)
+    refsOf.set(page, refs)
+    const error = agent.describeError(tab)
+    return [
+      note,
+      `- Tab: ${tab.id}`,
+      `- Page URL: ${page.getURL()}`,
+      `- Page Title: ${page.getTitle()}`,
+      error && `- Error: ${error}`,
+      '- Page Snapshot:',
+      '```yaml',
+      text,
+      '```',
+    ].filter(Boolean).join('\n')
+  }
+
+  // Does `act` on the tab, gives the page a moment to react, waits for a
+  // load it started, then answers the snapshot of the current tab: a tab
+  // the action opened, made current, else the same one.
+  async function act(tab, action) {
+    const { page } = tab
+    const before = new Set(agent.tabs().map((each) => each.id))
+    // A load the action started, until it is done.
+    let loading = false
+    const started = (details) => { if (details?.isMainFrame && !details.isSameDocument) loading = true }
+    const stopped = () => { loading = false }
+    page.on('did-start-navigation', started)
+    page.on('did-stop-loading', stopped)
+    try {
+      await action()
+      await sleep(SETTLE_TIME)
+      if (!page.isDestroyed() && (loading || page.isLoadingMainFrame())) await loadEnd(page)
+    } finally {
+      page.removeListener('did-start-navigation', started)
+      page.removeListener('did-stop-loading', stopped)
+    }
+    const opened = agent.tabs().find((each) => !before.has(each.id))
+    if (opened) agent.select(opened.id)
+    const now = agent.current()
+    if (!now || now.page.isDestroyed()) return 'The tab closed. Use tabs to pick another, or open one.'
+    if (now === tab) return read(tab)
+    if (now.page.isLoadingMainFrame()) await loadEnd(now.page)
+    return read(now, now === opened ? `A new tab opened, ${now.id}, and is now current.` : `That tab closed; ${now.id} is now current.`)
+  }
+
+  async function press(page, combo) {
+    const { key, code, keyCode, text, modifiers, commands } = parseKey(combo)
+    await cdp(page, 'Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, text, unmodifiedText: text, modifiers, commands })
+    await cdp(page, 'Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers })
+  }
+
+  // Chromium drops input sent to a page before it has drawn, so a page just
+  // loaded, or scrolled, gets a frame or two first (but not forever: a page
+  // out of sight may draw none).
+  async function painted(page) {
+    const frames = cdp(page, 'Runtime.evaluate', { expression: 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))', awaitPromise: true })
+    await Promise.race([frames.catch(() => {}), sleep(500)])
+  }
+
+  async function focus(page, backendNodeId) {
+    await cdp(page, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
+    await cdp(page, 'DOM.focus', { backendNodeId })
+  }
+
+  // Clicks the element's middle, once it is in view, unless something else
+  // is over it there as the button goes down (after the pointer moves
+  // there, which can open a menu over it).
+  async function click(page, backendNodeId) {
+    await cdp(page, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
+    const { quads } = await cdp(page, 'DOM.getContentQuads', { backendNodeId })
+    const { cssLayoutViewport: view } = await cdp(page, 'Page.getLayoutMetrics')
+    const points = (quads ?? []).map((quad) => ({ x: (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y: (quad[1] + quad[3] + quad[5] + quad[7]) / 4 }))
+    const point = points.find(({ x, y }) => x >= 0 && y >= 0 && (!view || (x < view.clientWidth && y < view.clientHeight))) ?? points[0]
+    if (!point) throw new ToolError('That element takes up no room on the page, so it can’t be clicked.')
+    const x = Math.round(point.x)
+    const y = Math.round(point.y)
+    const mouse = (type) => cdp(page, 'Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 })
+    await painted(page)
+    await mouse('mouseMoved')
+    await painted(page)
+    const hit = await cdp(page, 'DOM.getNodeForLocation', { x, y, includeUserAgentShadowDOM: true }).catch(() => null)
+    if (!hit?.backendNodeId) throw new ToolError('Lit couldn’t tell what is at that element’s middle, so it didn’t click. Take a new snapshot.')
+    if (hit.backendNodeId !== backendNodeId) {
+      const [target, over] = await Promise.all([backendNodeId, hit.backendNodeId].map((id) => cdp(page, 'DOM.resolveNode', { backendNodeId: id })))
+      const { result } = await cdp(page, 'Runtime.callFunctionOn', { objectId: target.object.objectId, functionDeclaration: COVERED_BY, arguments: [{ objectId: over.object.objectId }], returnByValue: true })
+      if (result?.value) throw new ToolError(`Something else is over that element and would take the click: ${result.value}`)
+    }
+    stillThere(page)
+    await mouse('mousePressed')
+    await mouse('mouseReleased')
+  }
+
+  async function type(page, backendNodeId, text, submit) {
+    await cdp(page, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
+    const { object: element } = await cdp(page, 'DOM.resolveNode', { backendNodeId })
+    const { result, exceptionDetails } = await cdp(page, 'Runtime.callFunctionOn', { objectId: element.objectId, functionDeclaration: PREPARE_FIELD, arguments: [{ value: text }, { value: Boolean(submit) }], returnByValue: true })
+    const answer = result?.value
+    if (exceptionDetails || !answer) throw new ToolError('That element can’t be typed into.')
+    if (answer.error) throw new ToolError(answer.error)
+    if (!answer.ready) return
+    stillThere(page)
+    if (text) await cdp(page, 'Input.insertText', { text })
+    else await press(page, 'Backspace')
+    if (submit) await press(page, 'Enter')
+  }
+
+  const reply = (text) => ({ content: [{ type: 'text', text }] })
+
+  const handlers = {
+    async tabs({ select, close }) {
+      if (select !== undefined && !agent.select(select)) throw new ToolError(`You have no tab ${select}.`)
+      const closed = close === undefined ? null : await agent.close(close)
+      if (closed === false) throw new ToolError(`You have no tab ${close}.`)
+      const tabs = agent.tabs()
+      // A page can ask the person before it closes, and stay.
+      const stayed = closed === 'cleared' ? `Tab ${close} is the last in your window, so it was left on a blank page instead.\n`
+        : closed && tabs.some((tab) => tab.id === close) ? `Tab ${close} didn’t close: its page asked to stay, and was kept.\n` : ''
+      if (!tabs.length) return reply('You have no tabs. Use open to start one.')
+      const now = agent.current()
+      // A tab off the web says nothing of where it is.
+      const line = (tab) => (WEB_PAGE.test((!tab.page.isDestroyed() && tab.page.getURL()) || tab.url || 'about:blank')
+        ? `${tab.title || 'Untitled'} — ${tab.url || 'about:blank'}`
+        : 'A page that isn’t on the web, which agents can’t use')
+      return reply(stayed + tabs.map((tab) => `- ${tab.id}: ${line(tab)}${tab === now ? ' (current)' : ''}`).join('\n'))
+    },
+    async open({ url }) {
+      const tab = agent.open(address(url))
+      await loadEnd(tab.page)
+      return reply(await read(tab))
+    },
+    async navigate({ url }) {
+      const target = address(url)
+      const tab = agent.current()
+      if (!tab || tab.page.isDestroyed()) return handlers.open({ url: target })
+      // The load fails at once if the page stays, as for an address that
+      // downloads or has nothing to show, with no load to wait for.
+      const from = tab.page.getURL()
+      let failed = null
+      const loaded = Promise.resolve(agent.navigate(tab, target)).catch((error) => { failed = error })
+      await Promise.race([loaded, loadEnd(tab.page)])
+      if (!tab.page.isDestroyed() && tab.page.isLoadingMainFrame()) await loadEnd(tab.page)
+      const stayed = Boolean(failed) && target !== from && !tab.page.isDestroyed() && tab.page.getURL() === from
+      return reply(await read(tab, stayed ? 'The page didn’t change: the address had nothing to show, or downloaded a file.' : ''))
+    },
+    async snapshot({ from }) {
+      if (from !== undefined && !(Number.isInteger(from) && from >= 1)) throw new ToolError('`from` is a line number, 1 or more.')
+      return reply(await read(current(), '', from))
+    },
+    async click({ ref: name }) {
+      const tab = current()
+      const node = nodeOf(tab.page, name)
+      return reply(await act(tab, () => click(tab.page, node)))
+    },
+    async type({ ref: name, text, submit = false }) {
+      if (typeof text !== 'string') throw new ToolError('Give the text to type.')
+      const tab = current()
+      const node = nodeOf(tab.page, name)
+      return reply(await act(tab, () => type(tab.page, node, text, submit === true)))
+    },
+    async press({ key, ref: name }) {
+      parseKey(key)
+      const tab = current()
+      const node = name === undefined ? null : nodeOf(tab.page, name)
+      return reply(await act(tab, async () => {
+        if (node !== null) {
+          await focus(tab.page, node)
+          stillThere(tab.page)
+        }
+        await press(tab.page, key)
+      }))
+    },
+    async screenshot() {
+      const { page } = current()
+      const image = await page.capturePage()
+      onWeb(page)
+      if (image.isEmpty()) throw new ToolError('The tab has nothing on show to capture yet.')
+      // At the page's own size, not the screen's pixels.
+      const { width } = image.getSize()
+      return { content: [{ type: 'image', mimeType: 'image/png', data: image.resize({ width, quality: 'good' }).toPNG().toString('base64') }] }
+    },
+  }
+
+  // Runs tool `name`, answering an MCP tool result: { content, isError? }.
+  // Released, it does nothing, and a tool still running answers nothing it
+  // found.
+  async function call(name, args) {
+    const stopped = { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
+    if (released) return stopped
+    const handler = Object.hasOwn(handlers, name) ? handlers[name] : null
+    if (!handler) return { content: [{ type: 'text', text: `Lit has no tool ${name}.` }], isError: true }
+    try {
+      const result = await handler(args && typeof args === 'object' ? args : {})
+      return released ? stopped : result
+    } catch (error) {
+      if (released) return stopped
+      return { content: [{ type: 'text', text: error instanceof ToolError ? error.message : `Lit couldn’t do that: ${error.message}` }], isError: true }
+    }
+  }
+
+  // Lets go of every page it attached to, as the agent stops, for good.
+  function release() {
+    released = true
+    for (const page of attached) {
+      try {
+        if (!page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach()
+      } catch {}
+    }
+    attached.clear()
+  }
+
+  return { call, release }
+}
+
+module.exports = { TOOLS, createBrowserTools, parseKey, ToolError }

@@ -47,6 +47,12 @@ function onPermissionCheck(store, contents, permission, requestingOrigin, detail
 }
 
 function createPermissionRequests({ windows }) {
+  // An agent's tab (see src/agents.js) is refused everything Lit guards,
+  // whatever the site was allowed: what the agent reads of the page (its
+  // snapshots and screenshots) could hold the clipboard, the camera's
+  // picture or where the person is.
+  const isAgentPage = (contents) => Boolean(contents) && [...windows()].some((controls) => controls.isAgentPage?.(contents))
+
   // Pages given a camera, a microphone or a screen since they loaded, which
   // may be in a call, so their tabs never go to sleep. Electron can't say
   // when a page stops using them; a new page in the tab starts again.
@@ -73,7 +79,7 @@ function createPermissionRequests({ windows }) {
   // navigation is stopped (will-redirect). A service worker's redirect makes no
   // request, so it is only stopped.
   function onAppRedirect(store, { webContents: page, url, redirectURL }) {
-    if (!page || !permissions.opensApp(redirectURL)) return
+    if (!page || !permissions.opensApp(redirectURL) || isAgentPage(page)) return
     // One a frame started is refused, as its other requests are.
     if ([...windows()].some((controls) => controls.startedByFrame(page))) return
     answerRequest(store, page, permissions.originOf(url), permissions.kindsOf('openExternal', [], redirectURL), (allowed) => {
@@ -93,9 +99,12 @@ function createPermissionRequests({ windows }) {
   // or duplicated tab, not yet on a page, has no site. Anything not from a tab (Lit's own pages, a
   // service worker) is refused too. `store` is the session's choices.
   function onPermissionRequest(store, contents, permission, callback, details) {
-    if (permission === 'display-capture') return onShareRequest(contents, callback, details)
+    if (permission === 'display-capture') return isAgentPage(contents) ? callback(false) : onShareRequest(contents, callback, details)
+    // Nor does a page an agent works in write to the person's clipboard.
+    if (permission === 'clipboard-sanitized-write' && isAgentPage(contents)) return callback(false)
     const kinds = permissions.kindsOf(permission, details.mediaTypes, details.externalURL)
     if (!kinds) return callback(true)
+    if (isAgentPage(contents)) return callback(false)
     const site = siteFor(contents, details.securityOrigin ?? details.requestingUrl)
     if (!details.isMainFrame && !details.securityOrigin) return callback(false)
     const usesMedia = kinds.includes('camera') || kinds.includes('microphone')
@@ -172,7 +181,13 @@ function createPermissionRequests({ windows }) {
     callback(grant.streams)
   }
 
-  return { mediaPages, onAppRedirect, onPermissionRequest, onPermissionCheck, onDisplayMedia, grantShare }
+  // Checks from an agent's tab read as refused too.
+  function onAgentPermissionCheck(store, contents, permission, requestingOrigin, details) {
+    if (isAgentPage(contents) && permissions.checkKindsOf(permission, details.mediaType)) return false
+    return onPermissionCheck(store, contents, permission, requestingOrigin, details)
+  }
+
+  return { mediaPages, onAppRedirect, onPermissionRequest, onPermissionCheck: onAgentPermissionCheck, onDisplayMedia, grantShare }
 }
 
 module.exports = { createPermissionRequests, siteFor, ownFrames, canCaptureScreen, openScreenPermission }
