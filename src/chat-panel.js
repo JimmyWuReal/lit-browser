@@ -29,6 +29,9 @@ const chat = require('./chat')
 const PANEL_WIDTH = 380
 // How often, at most, a streaming reply is sent to the page, in milliseconds.
 const SEND_EVERY = 40
+// How long the model menu waits for the agent to say which models it has,
+// in milliseconds.
+const MENU_WAIT = 1000
 
 // The folder a run works in: the Working folder setting's, ~ for the home
 // folder, or the home folder when it is empty.
@@ -59,6 +62,8 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   let checking = false
   let problem = null
   let closed = false
+  // Whether the model menu is waiting to open.
+  let menuPending = false
 
   const settings = () => profile.settings
   const browsing = () => settings().chatBrowsing
@@ -114,15 +119,16 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   }
   // Then the models each installed agent offers, which can take longer to
   // say; asked again on opening while one hasn't said.
+  // Answers once they all have.
   function loadModels(fresh = false) {
-    for (const [id, { path: file }] of Object.entries(status ?? {})) {
-      if (!file || (!fresh && offered[id]?.length)) continue
-      agentSetup.models(id, file, fresh).then((models) => {
+    return Promise.all(Object.entries(status ?? {}).map(([id, { path: file }]) => {
+      if (!file || (!fresh && offered[id]?.length)) return null
+      return agentSetup.models(id, file, fresh).then((models) => {
         if (closed || status?.[id]?.path !== file) return
         offered[id] = models
         send()
       }, () => {})
-    }
+    }))
   }
   const ready = (id) => Boolean(status?.[id]?.path) && status[id].signedIn !== false
 
@@ -296,14 +302,16 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     // The model picker's menu, with the chosen one at `at` ({ x, y }, in
     // the sidebar's page): picking one sets the agent's model setting, for
     // its next message in every window. While the agent is still saying
-    // which models it has, the menu waits for that (agentSetup asks once).
+    // which models it has, the menu waits for that a moment (agentSetup
+    // asks once), then shows what it knows; clicks meanwhile do nothing.
     async modelMenu(at) {
-      if (!view || !shown) return
+      if (!view || !shown || menuPending) return
       const id = current
       const file = status?.[id]?.path
       if (file && !offered[id]) {
-        offered[id] = await agentSetup.models(id, file).catch(() => [])
-        send()
+        menuPending = true
+        await Promise.race([loadModels(), new Promise((resolve) => setTimeout(resolve, MENU_WAIT))])
+        menuPending = false
         if (closed || !shown || current !== id) return
       }
       const bounds = view.getBounds()
