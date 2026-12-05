@@ -335,7 +335,8 @@ function modelName(models, chosen) {
 }
 
 function modelMenu(agent, models, chosen) {
-  const item = (label, value, note) => ({ label, ...(note && { sublabel: note }), command: 'model', arg: value, checked: value === chosen })
+  // A note goes in the label itself, as a menu's sublabels need a newer macOS.
+  const item = (label, value, note) => ({ label: note ? `${label} · ${note}` : label, command: 'model', arg: value, checked: value === chosen })
   const listed = models.some((model) => model.id === chosen)
   return [
     item(`${AGENTS[agent].name}’s Default`, ''),

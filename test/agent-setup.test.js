@@ -71,9 +71,12 @@ test('Claude Code offers its aliases, and Codex the models its catalog lists, in
   fs.rmSync(home, { recursive: true })
 })
 
-test('a Codex that can’t say which models it has offers none', async () => {
-  const { home, bin, setup } = setUp({ installed: ['codex'], catalog: null })
-  assert.deepEqual(await setup.models('codex', path.join(bin, 'codex')), [])
+test('a Codex that can’t say which models it has offers none, and is asked again', async () => {
+  const { home, bin, calls, setup } = setUp({ installed: ['codex'], catalog: null })
+  const codex = path.join(bin, 'codex')
+  assert.deepEqual(await setup.models('codex', codex), [])
+  assert.deepEqual(await setup.models('codex', codex), [])
+  assert.equal(calls.filter((call) => call.args[0] === 'debug').length, 2)
   fs.rmSync(home, { recursive: true })
 })
 

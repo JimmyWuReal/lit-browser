@@ -1676,9 +1676,8 @@ test('the agent sidebar’s model picker sets the model each agent answers with'
     }
     const labels = (menu) => menu.items.map((item) => (item.type === 'separator' ? '—' : `${item.checked ? '✓ ' : ''}${item.label}`))
     let { menu, options } = await openMenu()
-    assert.deepEqual(labels(menu), ['✓ Claude Code’s Default', '—', 'Fable', 'Opus', 'Sonnet', 'Haiku', '—', 'Other…'])
     // Fable says it may bill to usage credits.
-    assert.match(menu.items.find((item) => item.label === 'Fable').sublabel, /usage credits/)
+    assert.deepEqual(labels(menu), ['✓ Claude Code’s Default', '—', 'Fable · may bill to usage credits', 'Opus', 'Sonnet', 'Haiku', '—', 'Other…'])
     // Its choice sits over the button, as a pop-up button's does.
     assert.equal(options.positioningItem, 0)
     assert.equal(options.window, win)

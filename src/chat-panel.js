@@ -110,11 +110,15 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     }
     checking = false
     send()
-    // Then the models each offers, which can take longer to say.
+    loadModels(fresh)
+  }
+  // Then the models each installed agent offers, which can take longer to
+  // say; asked again on opening while one hasn't said.
+  function loadModels(fresh = false) {
     for (const [id, { path: file }] of Object.entries(status ?? {})) {
-      if (!file) continue
+      if (!file || (!fresh && offered[id]?.length)) continue
       agentSetup.models(id, file, fresh).then((models) => {
-        if (status?.[id]?.path !== file) return
+        if (closed || status?.[id]?.path !== file) return
         offered[id] = models
         send()
       }, () => {})
@@ -146,6 +150,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     panel.webContents.focus()
     panel.webContents.send('chat-focus')
     if (!status || !ready(current)) check(Boolean(status))
+    else loadModels()
     send()
   }
 

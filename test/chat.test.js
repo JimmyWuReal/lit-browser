@@ -60,9 +60,8 @@ test('the model picker names the model chosen, and its menu offers the default, 
   assert.deepEqual(checked(byDefault), ['Claude Code’s Default'])
   assert.deepEqual(byDefault.filter((item) => item.command === 'model').map((item) => item.arg), ['', 'opus', 'sonnet'])
   assert.equal(byDefault.at(-1).command, 'settings')
-  // A model's note goes under its name.
-  assert.equal(chat.modelMenu('claude', [{ id: 'fable', name: 'Fable', note: 'Costs' }], '')[2].sublabel, 'Costs')
-  assert.ok(!('sublabel' in byDefault[2]))
+  // A model's note goes beside its name.
+  assert.equal(chat.modelMenu('claude', [{ id: 'fable', name: 'Fable', note: 'costs' }], '')[2].label, 'Fable · costs')
   assert.deepEqual(checked(chat.modelMenu('claude', models, 'sonnet')), ['Sonnet'])
   // One not listed shows, checked, among them.
   const typed = chat.modelMenu('codex', models, 'gpt-x')

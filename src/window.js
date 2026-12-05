@@ -677,15 +677,13 @@ function createWindows({
     // Pops up a right-click menu of items from src/menus.js, at `at` ({ x, y },
     // in the window) or the pointer; `run` gets each chosen item's command and
     // arg. Shortcuts are only shown, since the application menu already answers
-    // them. An item with `checked` has a check mark when it is true, and a
-    // `sublabel` shows in small type under its label. `at.item`
+    // them. An item with `checked` has a check mark when it is true. `at.item`
     // puts that item, rather than the menu's top, at `at`, as a pop-up button
     // opens on its choice.
     function popup(items, run, at) {
       if (!items.length || win.isDestroyed()) return
       Menu.buildFromTemplate(items.map((item) => (item.menuItem || (item.type === 'separator' ? item : {
         label: item.label,
-        sublabel: item.sublabel,
         enabled: item.enabled ?? true,
         ...(item.checked !== undefined && { type: 'checkbox', checked: item.checked }),
         accelerator: item.accelerator || undefined,

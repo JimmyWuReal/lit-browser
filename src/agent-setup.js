@@ -39,7 +39,7 @@ const SETUP = {
     // usage credits, which `claude -p` never asks before doing, so its
     // `note` says so where it is picked.
     models: [
-      { id: 'fable', name: 'Fable', note: 'May bill to usage credits, without asking' },
+      { id: 'fable', name: 'Fable', note: 'may bill to usage credits' },
       { id: 'opus', name: 'Opus' },
       { id: 'sonnet', name: 'Sonnet' },
       { id: 'haiku', name: 'Haiku' },
@@ -193,18 +193,22 @@ function createAgentSetup({ folder, openPath, shell = process.env.SHELL || '/bin
   }
 
   // The models the agent at `file` offers to pick ([{ id, name }]): its
-  // own list, or as many as it says it has, asked once for each file
-  // unless `fresh`. Apart from status, as asking can take a while.
+  // own list, or as many as it says it has ([] if it couldn't say),
+  // asked once for each file unless `fresh`, and again after it couldn't.
+  // Apart from status, as asking can take a while.
   const catalogs = new Map()
   function models(id, file, fresh = false) {
     const { models: listed = [], catalog } = SETUP[id]
     if (!catalog) return Promise.resolve(listed)
     if (fresh || !catalogs.has(file)) {
-      catalogs.set(file, runEnv().then((runEnvironment) => new Promise((resolve) => {
+      const asked = runEnv().then((runEnvironment) => new Promise((resolve) => {
         execFile(file, catalog, { timeout: STATUS_TIME, env: runEnvironment, maxBuffer: 4 * 1024 * 1024 }, (error, stdout = '') => {
-          resolve(error ? [] : codexModels(String(stdout)))
+          const found = error ? [] : codexModels(String(stdout))
+          if (!found.length && catalogs.get(file) === asked) catalogs.delete(file)
+          resolve(found)
         })
-      })))
+      }))
+      catalogs.set(file, asked)
     }
     return catalogs.get(file)
   }
