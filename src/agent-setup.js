@@ -179,30 +179,32 @@ function createAgentSetup({ folder, openPath, shell = process.env.SHELL || '/bin
     })
   }
 
-  // The models the agent at `file` offers to pick ([{ id, name }]): its
-  // own list, or as many as it says it has.
-  async function models(id, file, runEnvironment) {
-    const { models: listed = [], catalog } = SETUP[id]
-    if (!catalog) return listed
-    return new Promise((resolve) => {
-      execFile(file, catalog, { timeout: STATUS_TIME, env: runEnvironment, maxBuffer: 4 * 1024 * 1024 }, (error, stdout = '') => {
-        resolve(error ? [] : codexModels(String(stdout)))
-      })
-    })
-  }
-
-  // Each agent's { path, signedIn, models }: path null, and models [],
-  // while it isn't installed. `fresh` reads the shell's PATH again, as
-  // after installing one.
+  // Each agent's { path, signedIn }: path null while it isn't installed.
+  // `fresh` reads the shell's PATH again, as after installing one.
   async function status(fresh = false) {
     const runEnvironment = await runEnv(fresh)
     const entries = await Promise.all(Object.keys(AGENTS).map(async (id) => {
       const file = await locate(id)
-      if (!file) return [id, { path: null, signedIn: false, models: [] }]
-      const [isSignedIn, offered] = await Promise.all([signedIn(id, file, runEnvironment), models(id, file, runEnvironment)])
-      return [id, { path: file, signedIn: isSignedIn, models: offered }]
+      return [id, { path: file, signedIn: file ? await signedIn(id, file, runEnvironment) : false }]
     }))
     return Object.fromEntries(entries)
+  }
+
+  // The models the agent at `file` offers to pick ([{ id, name }]): its
+  // own list, or as many as it says it has, asked once for each file
+  // unless `fresh`. Apart from status, as asking can take a while.
+  const catalogs = new Map()
+  function models(id, file, fresh = false) {
+    const { models: listed = [], catalog } = SETUP[id]
+    if (!catalog) return Promise.resolve(listed)
+    if (fresh || !catalogs.has(file)) {
+      catalogs.set(file, runEnv().then((runEnvironment) => new Promise((resolve) => {
+        execFile(file, catalog, { timeout: STATUS_TIME, env: runEnvironment, maxBuffer: 4 * 1024 * 1024 }, (error, stdout = '') => {
+          resolve(error ? [] : codexModels(String(stdout)))
+        })
+      })))
+    }
+    return catalogs.get(file)
   }
 
   // Opens Terminal on the script that sets up `id`; answers why it
@@ -222,7 +224,7 @@ function createAgentSetup({ folder, openPath, shell = process.env.SHELL || '/bin
     return error ? `Lit couldn’t open Terminal: ${error}` : null
   }
 
-  return { status, locate, runEnv, setUp }
+  return { status, models, locate, runEnv, setUp }
 }
 
 module.exports = { createAgentSetup, setupScript, codexModels, SETUP }

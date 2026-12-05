@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { createAgentSetup, setupScript, codexModels, SETUP } = require('../src/agent-setup')
+const { createAgentSetup, setupScript, codexModels } = require('../src/agent-setup')
 const { workingFolder } = require('../src/chat-panel')
 
 // A home folder with `installed` commands in ~/.local/bin, and a stand-in
@@ -36,7 +36,7 @@ function setUp({ installed = [], shellPath = '/usr/bin:/bin', shellEnv = {}, sig
 test('agents are found on the shell’s PATH or in the usual folders, and asked whether they are signed in', async () => {
   const { home, bin, calls, setup } = setUp({ installed: ['claude'], signedIn: { claude: true } })
   const status = await setup.status()
-  assert.deepEqual(status, { claude: { path: path.join(bin, 'claude'), signedIn: true, models: SETUP.claude.models }, codex: { path: null, signedIn: false, models: [] } })
+  assert.deepEqual(status, { claude: { path: path.join(bin, 'claude'), signedIn: true }, codex: { path: null, signedIn: false } })
   assert.deepEqual(calls.find((call) => call.file.endsWith('claude')).args, ['auth', 'status'])
   // The shell is asked once, unless asked to look afresh.
   await setup.status()
@@ -48,28 +48,32 @@ test('agents are found on the shell’s PATH or in the usual folders, and asked 
 
 test('an agent signed out, or that can’t say, is told apart', async () => {
   const { home, bin, setup } = setUp({ installed: ['claude', 'codex'], signedIn: { codex: 'slow' } })
-  const status = await setup.status()
-  assert.equal(status.claude.signedIn, false)
-  assert.equal(status.codex.signedIn, null)
+  assert.deepEqual(await setup.status(), { claude: { path: path.join(bin, 'claude'), signedIn: false }, codex: { path: path.join(bin, 'codex'), signedIn: null } })
   fs.rmSync(home, { recursive: true })
 })
 
-test('Claude Code offers its aliases, and Codex the models its catalog lists, in its order', async () => {
+test('Claude Code offers its aliases, and Codex the models its catalog lists, in its order, asked once', async () => {
   const { home, bin, calls, setup } = setUp({ installed: ['claude', 'codex'], shellEnv: { CODEX_HOME: '/c' } })
-  const status = await setup.status()
-  assert.deepEqual(status.claude.models.map((model) => model.id), ['fable', 'opus', 'sonnet', 'haiku'])
-  assert.deepEqual(status.codex.models, [{ id: 'gpt-a', name: 'GPT-A' }, { id: 'gpt-b', name: 'GPT-B' }])
+  const codex = path.join(bin, 'codex')
+  assert.deepEqual((await setup.models('claude', path.join(bin, 'claude'))).map((model) => model.id), ['fable', 'opus', 'sonnet', 'haiku'])
+  assert.deepEqual(await setup.models('codex', codex), [{ id: 'gpt-a', name: 'GPT-A' }, { id: 'gpt-b', name: 'GPT-B' }])
   // Asked of the very one found, with the run's environment.
-  const asked = calls.find((call) => call.args[0] === 'debug')
-  assert.equal(asked.file, path.join(bin, 'codex'))
-  assert.deepEqual(asked.args, ['debug', 'models'])
-  assert.equal(asked.options.env.CODEX_HOME, '/c')
+  const asked = () => calls.filter((call) => call.args[0] === 'debug')
+  assert.equal(asked()[0].file, codex)
+  assert.deepEqual(asked()[0].args, ['debug', 'models'])
+  assert.equal(asked()[0].options.env.CODEX_HOME, '/c')
+  // Status doesn't wait for it; a fresh look asks again.
+  await setup.status()
+  await setup.models('codex', codex)
+  assert.equal(asked().length, 1)
+  await setup.models('codex', codex, true)
+  assert.equal(asked().length, 2)
   fs.rmSync(home, { recursive: true })
 })
 
 test('a Codex that can’t say which models it has offers none', async () => {
-  const { home, setup } = setUp({ installed: ['codex'], catalog: null })
-  assert.deepEqual((await setup.status()).codex.models, [])
+  const { home, bin, setup } = setUp({ installed: ['codex'], catalog: null })
+  assert.deepEqual(await setup.models('codex', path.join(bin, 'codex')), [])
   fs.rmSync(home, { recursive: true })
 })
 

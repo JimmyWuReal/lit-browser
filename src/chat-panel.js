@@ -51,9 +51,11 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   let current = profile.settings.chatAgent
   const conversations = Object.fromEntries(Object.keys(chat.AGENTS).map((id) => [id, chat.conversation(id)]))
   const runs = new Map()
-  // Each agent's { path, signedIn, models }, from agentSetup, or null
-  // until known; whether it is being looked for; and the last setup error.
+  // Each agent's { path, signedIn }, from agentSetup, or null until known;
+  // whether it is being looked for; and the last setup error.
   let status = null
+  // The models each installed agent offers, once it has said.
+  const offered = {}
   let checking = false
   let problem = null
   let closed = false
@@ -64,7 +66,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   // The model `id` answers with ('' for its own default), and the models
   // it offers, once known.
   const modelOf = (id) => settings()[chat.AGENTS[id].modelSetting].trim()
-  const modelsOf = (id) => status?.[id]?.models ?? []
+  const modelsOf = (id) => offered[id] ?? []
 
   // What the page draws (see onChatState in src/preload.js).
   function state() {
@@ -108,6 +110,15 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     }
     checking = false
     send()
+    // Then the models each offers, which can take longer to say.
+    for (const [id, { path: file }] of Object.entries(status ?? {})) {
+      if (!file) continue
+      agentSetup.models(id, file, fresh).then((models) => {
+        if (status?.[id]?.path !== file) return
+        offered[id] = models
+        send()
+      }, () => {})
+    }
   }
   const ready = (id) => Boolean(status?.[id]?.path) && status[id].signedIn !== false
 
