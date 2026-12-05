@@ -1717,12 +1717,12 @@ test('the agent sidebar’s model picker sets the model each agent answers with'
     pickerOpen
   `)
   const rows = () => chat.executeJavaScript(`[...document.querySelectorAll('#options .option')].map((row) =>
-    (row.getAttribute('aria-selected') === 'true' ? '✓ ' : '') + row.querySelector('.option-name').textContent + (row.querySelector('.option-note') ? ' · ' + row.querySelector('.option-note').textContent : ''))`)
+    (row.getAttribute('aria-selected') === 'true' ? '✓ ' : '') + row.querySelector('.option-name').textContent + (row.querySelector('.option-note').textContent ? ' · ' + row.querySelector('.option-note').textContent : ''))`)
   const choose = (name) => chat.executeJavaScript(`[...document.querySelectorAll('#options .option')].find((row) => row.querySelector('.option-name').textContent === ${JSON.stringify(name)}).click()`)
   try {
     assert.equal(await openPicker(), true)
     // Fable says it may bill to usage credits.
-    assert.deepEqual(await rows(), ['✓ Default · Whichever Claude Code picks', 'Fable · may bill to usage credits', 'Opus', 'Sonnet', 'Haiku'])
+    assert.deepEqual(await rows(), ['✓ Default', 'Fable · may bill to usage credits', 'Opus', 'Sonnet', 'Haiku'])
     await choose('Opus')
     assert.equal(await chat.executeJavaScript('pickerOpen'), false, 'Picking closes it')
     await waitFor(async () => (await picker())[1] === 'Opus', 'the picker to say Opus')
@@ -1752,7 +1752,7 @@ test('the agent sidebar’s model picker sets the model each agent answers with'
     await chat.executeJavaScript("rail.querySelector('[data-id=\"codex\"]').click()")
     assert.equal((await chatState()).agent, 'claude')
     await waitFor(async () => (await rows()).length === 3, 'Codex’s models')
-    assert.deepEqual(await rows(), ['✓ Default · Whichever Codex picks', 'Fake Fast', 'Fake Big'])
+    assert.deepEqual(await rows(), ['✓ Default', 'Fake Fast', 'Fake Big'])
     await choose('Fake Fast')
     await waitFor(async () => (await chatState()).agent === 'codex' && !(await chatState()).checking, 'Codex to be chosen')
     assert.deepEqual(await picker(), [false, 'Fake Fast'])

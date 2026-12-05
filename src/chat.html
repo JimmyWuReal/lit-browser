@@ -5,169 +5,164 @@
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'">
   <title>Agent</title>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
   <link rel="stylesheet" href="theme.css">
   <style>
+    /* Flat and monospaced: near-black layers with hairline edges, blue
+       for what is picked, and an indigo send. */
     :root {
-      font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-      --mono: ui-monospace, 'SF Mono', Menlo, monospace;
-      --settle: cubic-bezier(.22, 1, .36, 1);
-      --spring: cubic-bezier(.34, 1.4, .64, 1);
+      font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+      --ease: cubic-bezier(.22, 1, .36, 1);
       --ready: #3fb950;
-      /* Claude's own orange, for its mark. */
       --claude: #d97757;
-      /* Layers over the panel, mixed from its own color so they suit light
-         and dark alike: the message field, the model picker over it, and
-         the person's messages. */
-      --surface: color-mix(in srgb, var(--strong) 4%, var(--card));
-      --pop: color-mix(in srgb, var(--strong) 6%, var(--card));
-      --bubble: color-mix(in srgb, var(--strong) 9%, var(--card));
-      --edge: color-mix(in srgb, var(--strong) 11%, transparent);
-      --lift: 0 10px 30px rgba(0, 0, 0, .35), 0 1px 2px rgba(0, 0, 0, .3);
+      --blue: #2c61ed;
+      --page: #000;
+      --surface: #0f0f0f;
+      --pop: #121212;
+      --row: #262626;
+      --key: #262626;
+      --raise: #333;
+      --edge: #262626;
+      --divide: #1f1f1f;
+      --ink: #ededed;
+      --gray: #8b8b8b;
+      --faint: #5c5c5c;
     }
     @media (prefers-color-scheme: light) {
-      :root { --ready: #1a7f37; --lift: 0 10px 30px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .06); }
+      :root {
+        --ready: #1a7f37;
+        --blue: #2556d8;
+        --page: #fff;
+        --surface: #fafafa;
+        --pop: #fff;
+        --row: #f0f0f0;
+        --key: #ececec;
+        --raise: #fff;
+        --edge: #e2e2e2;
+        --divide: #ececec;
+        --ink: #171717;
+        --gray: #737373;
+        --faint: #a3a3a3;
+      }
     }
     * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
     /* The panel is a card at the pages' right (see place in
        src/chat-panel.js), rounded by its view. */
-    html, body { height: 100%; margin: 0; overflow: hidden; color: var(--text); background: var(--card); }
-    body { display: flex; flex-direction: column; font-size: 13px; line-height: 1.55; }
+    html, body { height: 100%; margin: 0; overflow: hidden; color: var(--ink); background: var(--page); }
+    body { display: flex; flex-direction: column; font-size: 12.5px; line-height: 1.6; }
     button, input { font: inherit; color: inherit; }
-    button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button:focus-visible, a:focus-visible { outline: 1px solid var(--blue); outline-offset: 2px; }
     [hidden] { display: none !important; }
     .spacer { flex: 1; }
+    svg { flex: 0 0 auto; }
 
-    /* An agent's mark: Claude's in its orange, OpenAI's for Codex in the
-       text's color. */
-    .brand { display: grid; place-items: center; flex: 0 0 auto; width: 16px; height: 16px; }
+    /* An agent's mark: Claude's in its orange, OpenAI's for Codex in grey. */
+    .brand { display: grid; place-items: center; flex: 0 0 auto; width: 15px; height: 15px; }
     .brand svg { width: 100%; height: 100%; }
     .brand.is-claude { color: var(--claude); }
-    .brand.is-codex { color: var(--strong); }
-    /* Turning slowly while the agent answers. */
-    .is-running .brand svg { animation: spin 2.4s linear infinite; }
+    .brand.is-codex { color: var(--gray); }
 
     /* Its head: the agent, which opens the picker at its agent; a new chat,
        and close. */
-    .head { display: flex; align-items: center; gap: 2px; padding: 10px 10px 6px 8px; }
+    .head { display: flex; align-items: center; gap: 2px; padding: 8px 8px 4px; }
     .who {
       display: flex;
       align-items: center;
       gap: 8px;
       min-width: 0;
-      height: 32px;
-      padding: 0 10px 0 8px;
+      height: 30px;
+      padding: 0 8px;
       border: 0;
-      border-radius: 999px;
+      border-radius: 8px;
       background: transparent;
       cursor: pointer;
-      transition: background-color 200ms ease;
+      transition: background-color 150ms ease;
     }
-    .who:hover, .who[aria-expanded="true"] { background: var(--hover); }
-    .who-name { overflow: hidden; color: var(--strong); font-weight: 500; letter-spacing: -.01em; text-overflow: ellipsis; white-space: nowrap; }
-    .who-state { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
-    .chevron { flex: 0 0 auto; color: var(--dim); transition: transform 260ms var(--settle); }
+    .who:hover, .who[aria-expanded="true"] { background: var(--row); }
+    .who-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .who-state { display: flex; align-items: center; gap: 6px; color: var(--gray); white-space: nowrap; }
+    .chevron { color: var(--faint); transition: transform 200ms var(--ease); }
     [aria-expanded="true"] > .chevron { transform: rotate(180deg); }
     /* Its state: ready, needs signing in, not installed, or answering. */
-    .dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--dim); opacity: .6; transition: background-color 300ms ease; }
-    .is-ready .dot { background: var(--ready); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ready) 18%, transparent); }
-    .is-signed-out .dot { background: var(--warn); opacity: 1; }
-    .is-running .dot { background: var(--accent); opacity: 1; animation: pulse 1.2s ease-in-out infinite; }
-    @keyframes pulse { 50% { opacity: .35; } }
+    .dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); transition: background-color 300ms ease; }
+    .is-ready .dot { background: var(--ready); }
+    .is-signed-out .dot { background: var(--warn); }
+    .is-running .dot { background: var(--blue); animation: pulse 1.2s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: .3; } }
     @keyframes spin { to { transform: rotate(360deg); } }
 
     .icon-button {
       display: grid;
       place-items: center;
-      width: 30px;
-      height: 30px;
+      width: 28px;
+      height: 28px;
       flex: 0 0 auto;
       padding: 0;
       border: 0;
-      border-radius: 999px;
+      border-radius: 8px;
       background: transparent;
-      color: var(--muted);
+      color: var(--gray);
       cursor: pointer;
-      transition: color 180ms ease-out, background-color 200ms ease, transform 160ms var(--settle);
+      transition: color 150ms ease, background-color 150ms ease, transform 120ms var(--ease);
     }
-    .icon-button:hover { color: var(--strong); background: var(--hover); }
-    .icon-button:active { transform: scale(.9); }
+    .icon-button:hover { color: var(--ink); background: var(--row); }
+    .icon-button:active { transform: scale(.92); }
     .icon-button:disabled { opacity: .35; cursor: default; background: transparent; transform: none; }
 
     /* The conversation. */
-    .log { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; padding: 6px 16px 20px; }
-    .messages { display: flex; flex-direction: column; gap: 16px; margin: 0; padding: 0; list-style: none; }
+    .log { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; padding: 8px 16px 20px; }
+    .messages { display: flex; flex-direction: column; gap: 18px; margin: 0; padding: 0; list-style: none; }
     .message { min-width: 0; user-select: text; }
     /* A message comes in from below, once. */
-    .message.is-new { animation: rise 420ms var(--settle) both; }
-    .message.is-user.is-new { transform-origin: bottom right; animation-name: rise-in; }
-    @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
-    @keyframes rise-in { from { opacity: 0; transform: translateY(10px) scale(.96); } }
-    .message.is-user { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; align-self: flex-end; max-width: 86%; }
+    .message.is-new { animation: rise 280ms var(--ease) both; }
+    @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+    .message.is-user { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; align-self: flex-end; max-width: 88%; }
     .bubble {
       max-width: 100%;
-      padding: 8px 13px;
-      border-radius: 18px 18px 6px 18px;
-      color: var(--strong);
-      background: var(--bubble);
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: var(--surface);
+      box-shadow: inset 0 0 0 1px var(--edge);
       white-space: pre-wrap;
       overflow-wrap: anywhere;
     }
-    .message.is-agent { display: flex; flex-direction: column; gap: 8px; }
-    .text { color: var(--text); overflow-wrap: anywhere; }
+    .message.is-agent { display: flex; flex-direction: column; gap: 6px; }
+    .text { overflow-wrap: anywhere; }
     .text > :first-child { margin-top: 0; }
     .text > :last-child { margin-bottom: 0; }
-    .text p, .text ul, .text ol, .text pre, .text blockquote { margin: 0 0 9px; }
-    .text ul, .text ol { padding-left: 20px; }
-    .text li + li { margin-top: 3px; }
-    .text li::marker { color: var(--dim); }
-    .text h4 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; color: var(--strong); }
-    .text strong { font-weight: 600; color: var(--strong); }
-    .text a { color: var(--accent); text-decoration: none; cursor: pointer; }
-    .text a:hover { text-decoration: underline; text-underline-offset: 2px; }
-    .text code { padding: 1px 5px; border-radius: 5px; background: var(--well); font-family: var(--mono); font-size: 11.5px; }
+    .text p, .text ul, .text ol, .text pre, .text blockquote { margin: 0 0 10px; }
+    .text ul, .text ol { padding-left: 18px; }
+    .text li + li { margin-top: 2px; }
+    .text li::marker { color: var(--faint); }
+    .text h4 { margin: 14px 0 4px; font-size: inherit; font-weight: 700; }
+    .text strong { font-weight: 700; }
+    .text a { color: var(--blue); text-decoration: none; cursor: pointer; }
+    .text a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .text code { padding: 1px 4px; border-radius: 4px; background: var(--key); font-size: 11.5px; }
     .text pre {
       padding: 10px 12px;
       overflow-x: auto;
-      border-radius: 12px;
-      background: var(--well);
-      box-shadow: inset 0 0 0 1px var(--rule);
-      font-family: var(--mono);
+      border-radius: 8px;
+      background: var(--surface);
+      box-shadow: inset 0 0 0 1px var(--edge);
       font-size: 11.5px;
       line-height: 1.5;
       white-space: pre;
     }
     .text pre code { padding: 0; background: none; }
-    .text blockquote { padding-left: 10px; color: var(--soft); box-shadow: inset 2px 0 0 var(--line); }
+    .text blockquote { padding-left: 10px; color: var(--gray); box-shadow: inset 2px 0 0 var(--edge); }
 
     /* A tool call: what the agent did, quietly, its state at the left. */
-    .tool { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; }
-    .tool-state {
-      display: grid;
-      place-items: center;
-      flex: 0 0 auto;
-      width: 18px;
-      height: 18px;
-      border-radius: 6px;
-      color: var(--dim);
-      background: var(--well);
-    }
-    .tool.is-failed .tool-state { color: var(--danger); background: color-mix(in srgb, var(--danger-fill) 14%, transparent); }
-    .tool-label { flex: 0 0 auto; color: var(--soft); }
-    .tool-detail {
-      min-width: 0;
-      overflow: hidden;
-      color: var(--dim);
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      font-family: var(--mono);
-      font-size: 11px;
-    }
+    .tool { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--gray); font-size: 11.5px; }
+    .tool-state { display: grid; place-items: center; flex: 0 0 auto; width: 14px; height: 14px; color: var(--faint); }
+    .tool.is-failed .tool-state { color: var(--danger); }
+    .tool-label { flex: 0 0 auto; }
+    .tool-detail { min-width: 0; overflow: hidden; color: var(--faint); text-overflow: ellipsis; white-space: nowrap; }
     .spinner {
       width: 10px;
       height: 10px;
-      border: 1.5px solid var(--line);
-      border-top-color: var(--accent);
+      border: 1.5px solid var(--edge);
+      border-top-color: var(--blue);
       border-radius: 50%;
       animation: spin 800ms linear infinite;
     }
@@ -176,23 +171,23 @@
     .thinking {
       align-self: flex-start;
       color: transparent;
-      background: linear-gradient(90deg, var(--dim) 0%, var(--dim) 40%, var(--strong) 50%, var(--dim) 60%, var(--dim) 100%) 0 0 / 300% 100%;
+      background: linear-gradient(90deg, var(--faint) 0%, var(--faint) 40%, var(--ink) 50%, var(--faint) 60%, var(--faint) 100%) 0 0 / 300% 100%;
       -webkit-background-clip: text;
       background-clip: text;
-      font-size: 12.5px;
       animation: shimmer 1.8s linear infinite;
     }
     @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -50% 0; } }
     .error {
-      padding: 9px 12px;
-      border-radius: 12px;
+      padding: 8px 12px;
+      border-radius: 8px;
       color: var(--danger);
-      background: color-mix(in srgb, var(--danger-fill) 12%, transparent);
-      font-size: 12px;
+      background: color-mix(in srgb, var(--danger-fill) 10%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger-fill) 30%, transparent);
+      font-size: 11.5px;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
     }
-    .note { color: var(--muted); font-size: 12px; }
+    .note { color: var(--gray); font-size: 11.5px; }
 
     /* Setting up the agent: installing it, or signing in. */
     .setup {
@@ -200,201 +195,175 @@
       flex-direction: column;
       gap: 8px;
       margin: 4px 0 16px;
-      padding: 16px;
-      border-radius: var(--round-card);
+      padding: 14px;
+      border-radius: 12px;
       background: var(--surface);
       box-shadow: inset 0 0 0 1px var(--edge);
-      animation: rise 420ms var(--settle) both;
+      animation: rise 280ms var(--ease) both;
     }
-    .setup strong { font-weight: 500; color: var(--strong); }
-    .setup p { margin: 0; color: var(--soft); font-size: 12.5px; }
+    .setup strong { font-weight: 700; }
+    .setup p { margin: 0; color: var(--gray); }
     .setup .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
     .primary-button, .outline-button {
       height: 30px;
-      padding: 0 14px;
+      padding: 0 12px;
       border: 0;
-      border-radius: 999px;
+      border-radius: 8px;
       cursor: pointer;
-      font-size: 12.5px;
-      font-weight: 500;
-      letter-spacing: -.01em;
       white-space: nowrap;
-      transition: box-shadow 200ms ease, transform 160ms var(--settle), opacity 160ms ease-out;
+      transition: background-color 150ms ease, box-shadow 150ms ease, transform 120ms var(--ease);
     }
-    .primary-button { color: var(--on-accent); background: var(--accent); }
-    .primary-button:hover { filter: brightness(1.08); }
-    .outline-button { color: var(--strong); background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
-    .outline-button:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
-    .primary-button:active, .outline-button:active { transform: scale(.96); transition-duration: 60ms; }
+    .primary-button { color: var(--page); background: var(--ink); }
+    .primary-button:hover { opacity: .88; }
+    .outline-button { background: transparent; box-shadow: inset 0 0 0 1px var(--edge); }
+    .outline-button:hover { background: var(--row); }
+    .primary-button:active, .outline-button:active { transform: scale(.97); }
     .primary-button:disabled, .outline-button:disabled { opacity: .4; cursor: default; transform: none; }
 
-    /* Before the first message: in the middle, coming in a line at a time. */
-    .empty { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: auto 0; padding: 24px 0; text-align: center; }
-    .empty > * { animation: rise 520ms var(--settle) both; }
-    .empty > :nth-child(2) { animation-delay: 50ms; }
-    .empty > :nth-child(3) { animation-delay: 100ms; }
-    .empty > :nth-child(4) { animation-delay: 150ms; }
-    .empty .brand { width: 30px; height: 30px; margin-bottom: 6px; }
-    .empty .brand svg { animation: spin-in 900ms var(--settle) both; }
-    @keyframes spin-in { from { opacity: 0; transform: rotate(-120deg) scale(.6); } }
-    .empty h1 { margin: 0; font-size: 19px; font-weight: 500; letter-spacing: -.025em; color: var(--strong); }
-    .empty p { max-width: 280px; margin: 0; color: var(--muted); font-size: 12.5px; }
-    .ideas { display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: 14px; }
+    /* Before the first message: a question in the middle, coming in a line
+       at a time. */
+    .empty { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: auto 0; padding: 24px 0; text-align: center; }
+    .empty > * { animation: rise 420ms var(--ease) both; }
+    .empty > :nth-child(2) { animation-delay: 60ms; }
+    .empty > :nth-child(3) { animation-delay: 120ms; }
+    .empty h1 { margin: 0; font-size: 19px; font-weight: 400; line-height: 1.35; letter-spacing: -.01em; }
+    .empty p { max-width: 300px; margin: 0; color: var(--gray); }
+    .ideas { display: flex; flex-direction: column; align-items: center; gap: 2px; margin-top: 14px; }
     .idea {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      width: 100%;
-      padding: 9px 12px;
+      max-width: 100%;
+      padding: 4px 10px;
       border: 0;
-      border-radius: 12px;
-      color: var(--soft);
-      background: var(--surface);
-      box-shadow: inset 0 0 0 1px var(--edge);
-      font-size: 12.5px;
-      text-align: left;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--gray);
+      text-align: center;
       cursor: pointer;
-      transition: box-shadow 200ms ease, color 180ms ease-out, background-color 200ms ease, transform 160ms var(--settle);
+      transition: color 150ms ease, background-color 150ms ease;
     }
-    .idea span { flex: 1; min-width: 0; }
-    .idea svg { flex: 0 0 auto; color: var(--dim); opacity: 0; transform: translateX(-4px); transition: opacity 200ms ease, transform 260ms var(--settle); }
-    .idea:hover { color: var(--strong); background: var(--pop); box-shadow: inset 0 0 0 1px var(--line); }
-    .idea:hover svg { opacity: 1; transform: none; }
-    .idea:active { transform: scale(.98); }
+    .idea:hover { color: var(--ink); background: var(--row); }
 
-    /* Writing a message: a card with the field, and under it what goes
-       with it (the page, the model) and send. */
-    .composer { position: relative; padding: 0 10px 8px; }
+    /* Writing a message: a card with what goes with it (the page) over the
+       field, and under it attach, the model and send. */
+    .composer { position: relative; padding: 0 10px 6px; }
     .field {
       display: flex;
       flex-direction: column;
       border-radius: 18px;
       background: var(--surface);
-      box-shadow: inset 0 0 0 1px var(--edge), var(--lift);
-      transition: box-shadow 240ms ease;
+      box-shadow: inset 0 0 0 1px var(--edge);
+      transition: box-shadow 200ms ease;
     }
-    .field:focus-within { box-shadow: inset 0 0 0 1px var(--line-hover), 0 0 0 4px var(--accent-glow), var(--lift); }
+    .field:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 22%, transparent); }
     textarea {
       display: block;
       min-width: 0;
+      min-height: 48px;
       max-height: 40vh;
       margin: 0;
-      padding: 13px 14px 4px;
+      padding: 14px 16px 4px;
       border: 0;
       outline: 0;
       resize: none;
-      color: var(--strong);
+      color: var(--ink);
       background: transparent;
       font: inherit;
-      line-height: 1.5;
     }
-    textarea::placeholder { color: var(--dim); }
-    .tools { display: flex; align-items: center; gap: 4px; padding: 6px 7px 7px 8px; }
-    /* The page on show, to add to the next message, and once added, its
-       title and exact address, as they will be sent, over the field. */
-    .attach {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      min-width: 0;
-      height: 28px;
-      padding: 0 10px 0 8px;
-      border: 0;
-      border-radius: 999px;
-      background: transparent;
-      color: var(--muted);
-      font-size: 12px;
-      cursor: pointer;
-      transition: color 180ms ease-out, background-color 200ms ease;
-    }
-    .attach:hover { color: var(--strong); background: var(--hover); }
-    .attach[aria-pressed="true"] { color: var(--accent); }
-    .attach svg { flex: 0 0 auto; }
+    textarea::placeholder { color: var(--faint); }
+    .tools { display: flex; align-items: center; gap: 2px; padding: 4px 8px 8px 8px; }
+    .attach[aria-pressed="true"] { color: var(--blue); }
+    /* The page on show, added: its title and address, as they will be
+       sent, with × to leave it out. */
     .page-chip {
+      position: relative;
       display: flex;
       align-items: center;
       gap: 8px;
-      max-width: calc(100% - 20px);
-      margin: 10px 10px -2px;
-      padding: 5px 5px 5px 8px;
       align-self: flex-start;
-      border-radius: 10px;
-      background: var(--well);
+      max-width: calc(100% - 28px);
+      margin: 12px 14px 0;
+      padding: 6px 30px 6px 8px;
+      border-radius: 8px;
+      background: var(--page);
       box-shadow: inset 0 0 0 1px var(--edge);
-      font-size: 11.5px;
-      animation: chip-in 360ms var(--spring) both;
+      font-size: 11px;
+      line-height: 1.4;
+      animation: chip-in 240ms var(--ease) both;
     }
-    @keyframes chip-in { from { opacity: 0; transform: translateY(4px) scale(.92); } }
-    .page-chip .globe { display: grid; place-items: center; flex: 0 0 auto; width: 22px; height: 22px; border-radius: 6px; color: var(--accent); background: var(--accent-soft); }
-    .page-chip-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+    @keyframes chip-in { from { opacity: 0; transform: scale(.94); } }
+    .page-chip > svg { color: var(--gray); }
+    .page-chip-text { display: flex; flex-direction: column; min-width: 0; }
     .page-chip-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #page-title { color: var(--strong); font-weight: 500; }
-    #page-url { color: var(--dim); font-size: 10.5px; }
-    .page-chip .icon-button { width: 22px; height: 22px; }
+    #page-url { color: var(--faint); }
+    .page-chip .icon-button {
+      position: absolute;
+      top: 50%;
+      right: 4px;
+      width: 22px;
+      height: 22px;
+      margin-top: -11px;
+      border-radius: 50%;
+      color: var(--ink);
+      background: var(--page);
+      box-shadow: inset 0 0 0 1px var(--edge);
+    }
     /* The model the agent answers with, which opens the picker. */
     .model {
       display: flex;
       flex: 0 1 auto;
       align-items: center;
-      gap: 6px;
+      gap: 7px;
       min-width: 0;
-      height: 28px;
-      padding: 0 8px 0 9px;
+      height: 30px;
+      padding: 0 10px;
       border: 0;
-      border-radius: 999px;
+      border-radius: 8px;
       background: transparent;
-      color: var(--soft);
-      font-size: 12px;
-      font-weight: 500;
       cursor: pointer;
-      transition: color 180ms ease-out, background-color 200ms ease;
+      transition: background-color 150ms ease;
     }
-    .model:hover, .model[aria-expanded="true"] { color: var(--strong); background: var(--hover); }
-    .model .brand { width: 14px; height: 14px; }
-    .model span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    /* Send, a lit sphere of the accent; Stop while the agent answers. */
+    .model:hover, .model[aria-expanded="true"] { background: var(--row); }
+    .model span:not(.brand) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* Send, an indigo sphere; Stop while the agent answers. */
     .send {
       position: relative;
-      width: 32px;
-      height: 32px;
-      color: var(--on-accent);
-      background:
-        radial-gradient(circle at 32% 26%, color-mix(in srgb, #fff 38%, transparent), transparent 55%),
-        var(--accent);
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, #fff 16%, transparent), 0 4px 14px color-mix(in srgb, var(--accent) 38%, transparent);
-      transition: transform 200ms var(--spring), box-shadow 240ms ease, filter 200ms ease, opacity 200ms ease;
+      width: 34px;
+      height: 34px;
+      margin-left: 4px;
+      border-radius: 50%;
+      color: #fff;
+      background: radial-gradient(circle at 30% 25%, #3a3a8c 0%, #1c1946 55%, #110f2e 100%);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08), inset 0 1px 0 rgba(255, 255, 255, .12);
+      transition: transform 160ms var(--ease), filter 150ms ease, opacity 150ms ease;
     }
-    .send:hover { color: var(--on-accent); background: radial-gradient(circle at 32% 26%, color-mix(in srgb, #fff 38%, transparent), transparent 55%), var(--accent); filter: brightness(1.1); transform: translateY(-1px); }
-    .send:disabled { opacity: 1; color: var(--dim); background: var(--hover-strong); box-shadow: none; filter: none; }
-    .send svg { position: absolute; inset: 0; margin: auto; transition: opacity 180ms ease, transform 300ms var(--spring); }
-    .send .icon-stop { opacity: 0; transform: scale(.4) rotate(-90deg); }
-    .send.is-running .icon-send { opacity: 0; transform: translateY(-8px) scale(.6); }
+    .send:hover { color: #fff; background: radial-gradient(circle at 30% 25%, #3a3a8c 0%, #1c1946 55%, #110f2e 100%); filter: brightness(1.25); }
+    .send:disabled { opacity: .55; filter: none; }
+    .send svg { position: absolute; inset: 0; margin: auto; transition: opacity 150ms ease, transform 240ms var(--ease); }
+    .send .icon-stop { opacity: 0; transform: scale(.5); }
+    .send.is-running .icon-send { opacity: 0; transform: translateY(-6px); }
     .send.is-running .icon-stop { opacity: 1; transform: none; }
     /* Under the card: the folder the agent works in, and whether it may
-       browse, as quiet chips. */
-    .context { display: flex; align-items: center; gap: 2px; min-height: 26px; padding: 6px 4px 0; }
+       browse, quietly. */
+    .context { display: flex; align-items: center; gap: 2px; min-height: 28px; padding: 4px 6px 0; }
     .chip {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 7px;
       min-width: 0;
       height: 24px;
-      padding: 0 8px;
+      padding: 0 6px;
       border: 0;
-      border-radius: 999px;
+      border-radius: 6px;
       background: transparent;
-      color: var(--dim);
+      color: var(--gray);
       font-size: 11.5px;
       cursor: pointer;
-      transition: color 180ms ease-out, background-color 200ms ease;
+      transition: color 150ms ease, background-color 150ms ease;
     }
-    .chip:hover { color: var(--strong); background: var(--hover); }
+    .chip:hover { color: var(--ink); background: var(--row); }
     .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .chip svg { flex: 0 0 auto; }
-    #browsing[aria-pressed="true"] svg { color: var(--ready); }
-    .sent-page { max-width: 100%; padding: 0 4px; overflow: hidden; color: var(--dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+    .sent-page { max-width: 100%; padding: 0 2px; overflow: hidden; color: var(--faint); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 
-    /* The model picker: the agents at the left, the chosen one's models at
+    /* The model picker: the agents at the left, the picked one's models at
        the right, to search and pick from. Over the field, or under the head
        when the head opened it. */
     .picker {
@@ -403,96 +372,68 @@
       right: 10px;
       z-index: 2;
       display: flex;
-      max-height: min(380px, calc(100vh - 120px));
+      flex-direction: column;
+      max-height: min(400px, calc(100vh - 110px));
       overflow: hidden;
-      border-radius: var(--round-card);
+      border-radius: 10px;
       background: var(--pop);
-      box-shadow: inset 0 0 0 1px var(--edge), var(--shadow);
+      box-shadow: inset 0 0 0 1px var(--edge), 0 16px 40px rgba(0, 0, 0, .5);
       visibility: hidden;
       opacity: 0;
-      transform: translateY(8px) scale(.97);
-      transform-origin: 50% 100%;
-      transition: opacity 160ms ease, transform 220ms var(--settle), visibility 0s 220ms;
+      transform: translateY(4px);
+      transition: opacity 120ms ease, transform 160ms var(--ease), visibility 0s 160ms;
       pointer-events: none;
     }
-    .picker.at-top { transform: translateY(-8px) scale(.97); transform-origin: 50% 0; }
-    .picker.is-open {
-      visibility: visible;
-      opacity: 1;
-      transform: none;
-      transition: opacity 140ms ease, transform 360ms var(--spring), visibility 0s;
-      pointer-events: auto;
-    }
-    .rail {
-      position: relative;
-      display: flex;
-      flex: 0 0 auto;
-      flex-direction: column;
-      gap: 4px;
-      padding: 8px 6px;
-      box-shadow: inset -1px 0 0 var(--rule);
-    }
-    .rail-mark {
-      position: absolute;
-      left: 0;
-      top: 0;
-      width: 3px;
-      height: 18px;
-      border-radius: 0 3px 3px 0;
-      background: var(--accent);
-      transition: transform 320ms var(--spring);
-    }
+    @media (prefers-color-scheme: light) { .picker { box-shadow: inset 0 0 0 1px var(--edge), 0 16px 40px rgba(0, 0, 0, .1); } }
+    .picker.at-top { transform: translateY(-4px); }
+    .picker.is-open { visibility: visible; opacity: 1; transform: none; transition: opacity 120ms ease, transform 200ms var(--ease), visibility 0s; pointer-events: auto; }
+    .picker-body { display: flex; flex: 1; min-height: 0; }
+    .rail { position: relative; display: flex; flex: 0 0 auto; flex-direction: column; gap: 6px; padding: 10px 8px; box-shadow: inset -1px 0 0 var(--divide); }
+    /* Beside the agent picked. */
+    .rail-mark { position: absolute; top: 0; right: 3px; width: 2px; height: 18px; border-radius: 2px; background: var(--blue); transition: transform 240ms var(--ease); }
     .rail button {
-      position: relative;
       display: grid;
       place-items: center;
-      width: 34px;
-      height: 34px;
+      position: relative;
+      width: 32px;
+      height: 32px;
       padding: 0;
       border: 0;
-      border-radius: 10px;
+      border-radius: 8px;
       background: transparent;
       cursor: pointer;
-      opacity: .55;
-      transition: opacity 200ms ease, background-color 200ms ease, transform 160ms var(--settle);
+      opacity: .6;
+      transition: opacity 150ms ease, background-color 150ms ease;
     }
-    .rail button:hover { opacity: 1; background: var(--hover); }
-    .rail button:active { transform: scale(.92); }
-    .rail button[aria-selected="true"] { opacity: 1; background: var(--hover-strong); }
+    .rail button:hover, .rail button[aria-selected="true"] { opacity: 1; }
+    .rail button:hover { background: var(--row); }
     .rail .brand { width: 18px; height: 18px; }
-    .rail .dot { position: absolute; right: 5px; bottom: 5px; box-shadow: 0 0 0 2px var(--pop); }
+    .rail .brand.is-codex { color: var(--ink); }
+    .rail .dot { position: absolute; right: 3px; bottom: 3px; width: 5px; height: 5px; box-shadow: 0 0 0 2px var(--pop); }
     .pane { display: flex; flex: 1; flex-direction: column; min-width: 0; }
-    .search { display: flex; align-items: center; gap: 8px; margin: 6px 8px 0; padding: 0 6px; height: 38px; color: var(--dim); box-shadow: inset 0 -1px 0 var(--rule); }
-    .search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: var(--strong); font-size: 12.5px; }
-    .search input::placeholder { color: var(--dim); }
-    .search:focus-within { color: var(--soft); box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 60%, transparent); }
-    .options { flex: 1; min-height: 0; margin: 0; padding: 6px; overflow-y: auto; list-style: none; }
-    .option {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      min-height: 34px;
-      padding: 5px 8px;
-      border-radius: 9px;
-      color: var(--soft);
-      cursor: pointer;
-      transition: background-color 120ms ease, color 120ms ease;
-    }
-    .option.is-active { color: var(--strong); background: var(--hover-strong); }
-    .option .brand { width: 14px; height: 14px; }
-    .option-text { display: flex; flex: 1; flex-direction: column; min-width: 0; line-height: 1.3; }
-    .option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .option-note { overflow: hidden; color: var(--dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-    .option .check { flex: 0 0 auto; color: var(--accent); }
-    .option[aria-selected="true"] { color: var(--strong); }
-    /* Its rows come in one after another as it opens. */
-    .picker.is-fresh .option, .picker.is-fresh .picker-note { animation: rise 320ms var(--settle) both; animation-delay: calc(var(--i, 0) * 22ms + 40ms); }
-    .picker-note { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 10px; color: var(--muted); font-size: 12px; }
+    .search { display: flex; align-items: center; gap: 8px; height: 40px; margin: 4px 10px 0; padding: 0 2px; color: var(--gray); box-shadow: inset 0 -1px 0 var(--edge); transition: box-shadow 150ms ease; }
+    .search:focus-within { box-shadow: inset 0 -1px 0 var(--blue); }
+    .search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; caret-color: var(--ink); }
+    .search input::placeholder { color: var(--gray); }
+    .options { flex: 1; min-height: 0; margin: 0; padding: 8px 10px; overflow-y: auto; list-style: none; }
+    .option { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 8px; border-radius: 6px; cursor: pointer; }
+    .option.is-active { background: var(--row); }
+    .option-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .option .check { color: var(--gray); }
+    .option-note { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--faint); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+    kbd { flex: 0 0 auto; min-width: 22px; padding: 1px 4px; border-radius: 4px; color: var(--gray); background: var(--key); font: inherit; font-size: 10.5px; text-align: center; }
+    .picker-note { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 8px; color: var(--gray); }
     .picker-note .loading { display: flex; align-items: center; gap: 8px; }
-    .picker-foot { display: flex; align-items: center; gap: 6px; padding: 6px 8px 8px 14px; color: var(--dim); font-size: 11px; box-shadow: inset 0 1px 0 var(--rule); }
-    .picker-foot kbd { padding: 0 4px; border-radius: 4px; background: var(--well); font: inherit; }
-    .link-button { flex: 0 0 auto; height: 24px; padding: 0 8px; border: 0; border-radius: 999px; background: none; color: var(--muted); font-size: 11.5px; cursor: pointer; transition: color 180ms ease-out, background-color 200ms ease; }
-    .link-button:hover { color: var(--strong); background: var(--hover); }
+    /* Its rows come in one after another as it opens. */
+    .picker.is-fresh .option, .picker.is-fresh .picker-note { animation: rise 240ms var(--ease) both; animation-delay: calc(var(--i, 0) * 18ms); }
+    .picker-foot { display: flex; align-items: center; gap: 8px; padding: 8px 10px; box-shadow: inset 0 1px 0 var(--divide); }
+    /* Whether agents may browse, as a segmented control. */
+    .segments { display: flex; padding: 2px; border-radius: 8px; background: var(--row); }
+    .segments button { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--gray); cursor: pointer; transition: color 150ms ease, background-color 150ms ease; }
+    .segments button:hover { color: var(--ink); }
+    .segments button[aria-checked="true"] { color: var(--ink); background: var(--raise); }
+    .link-button { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--gray); cursor: pointer; transition: color 150ms ease, background-color 150ms ease; }
+    .link-button:hover { color: var(--ink); background: var(--row); }
 
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
@@ -510,7 +451,7 @@
       <span class="brand" id="who-brand"></span>
       <span class="who-name" id="who-name"></span>
       <span class="who-state"><span class="dot"></span><span id="who-state"></span></span>
-      <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25"
+      <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
     </button>
     <span class="spacer"></span>
@@ -537,7 +478,6 @@
       </div>
     </section>
     <div class="empty" id="empty" hidden>
-      <span class="brand" id="empty-brand"></span>
       <h1 id="empty-title"></h1>
       <p id="empty-text"></p>
       <div class="ideas" id="ideas"></div>
@@ -546,54 +486,62 @@
   </div>
 
   <div class="picker" id="picker" role="dialog" aria-label="Agent and model">
-    <div class="rail" id="rail" role="tablist" aria-label="Agent" aria-orientation="vertical">
-      <span class="rail-mark" id="rail-mark"></span>
-    </div>
-    <div class="pane">
-      <label class="search">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
-        <input id="search" type="text" placeholder="Search models…" autocomplete="off" spellcheck="false"
-          role="combobox" aria-expanded="true" aria-controls="options" aria-label="Search models">
-      </label>
-      <ul class="options" id="options" role="listbox" aria-label="Models"></ul>
-      <div class="picker-foot">
-        <span><kbd>↑↓</kbd> to move · <kbd>↩</kbd> to pick</span>
-        <span class="spacer"></span>
-        <button class="link-button" id="settings" type="button">Settings</button>
+    <div class="picker-body">
+      <div class="rail" id="rail" role="tablist" aria-label="Agent" aria-orientation="vertical">
+        <span class="rail-mark" id="rail-mark"></span>
       </div>
+      <div class="pane">
+        <label class="search">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"></circle><path d="m20.5 20.5-4-4"></path></svg>
+          <input id="search" type="text" placeholder="Search models..." autocomplete="off" spellcheck="false"
+            role="combobox" aria-expanded="true" aria-controls="options" aria-label="Search models">
+        </label>
+        <ul class="options" id="options" role="listbox" aria-label="Models"></ul>
+      </div>
+    </div>
+    <div class="picker-foot">
+      <div class="segments" id="browse-segments" role="radiogroup" aria-label="Browsing">
+        <button type="button" role="radio" data-browsing="true">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20"></path><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+          Browse
+        </button>
+        <button type="button" role="radio" data-browsing="false">Offline</button>
+      </div>
+      <span class="spacer"></span>
+      <button class="link-button" id="settings" type="button">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+        Settings
+      </button>
     </div>
   </div>
 
   <form class="composer" id="composer">
     <div class="field" id="field">
       <div class="page-chip" id="page-chip" hidden>
-        <span class="globe">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20"></path><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
-        </span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20"></path><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
         <span class="page-chip-text"><span id="page-title"></span><span id="page-url"></span></span>
         <button class="icon-button" id="unattach" type="button" aria-label="Leave the page out" title="Leave Out">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
         </button>
       </div>
       <textarea id="input" rows="1" aria-label="Message" spellcheck="true"></textarea>
       <div class="tools">
-        <button class="attach" id="attach" type="button" aria-pressed="false" hidden>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        <button class="icon-button attach" id="attach" type="button" aria-pressed="false" hidden>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
-          <span id="attach-text">Add page</span>
         </button>
         <span class="spacer"></span>
         <button class="model" id="model" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" hidden>
           <span class="brand" id="model-brand"></span>
           <span id="model-name"></span>
-          <svg class="chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
         </button>
         <button class="icon-button send" id="send" type="submit" aria-label="Send" title="Send (↩)">
-          <svg class="icon-send" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+          <svg class="icon-send" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.75"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7"></path><path d="M12 19V5"></path></svg>
           <svg class="icon-stop" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="2.5" fill="currentColor"></rect></svg>
         </button>
@@ -864,8 +812,7 @@
         empty.dataset.agent = agent.id
         empty.replaceChildren(...empty.children)
       }
-      mark(document.getElementById('empty-brand'), agent.id)
-      document.getElementById('empty-title').textContent = `Chat with ${agent.name}`
+      document.getElementById('empty-title').textContent = `What should ${agent.name} do?`
       document.getElementById('empty-text').textContent = state.browsing
         ? `It runs on this Mac with your settings, and can open tabs here to look things up and get things done for you.`
         : `It runs on this Mac with your settings.`
@@ -877,10 +824,8 @@
       if (holder.dataset.drawn === ideas.join('\n')) return
       holder.dataset.drawn = ideas.join('\n')
       holder.replaceChildren(...ideas.map((idea) => {
-        const button = el('button', 'idea')
+        const button = el('button', 'idea', idea)
         button.type = 'button'
-        button.append(el('span', '', idea))
-        button.insertAdjacentHTML('beforeend', '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>')
         // Fills the message field, to send or change; one about the page
         // adds it, as the chip under the field shows.
         button.addEventListener('click', () => {
@@ -957,7 +902,6 @@
       if (!state.page) return
       const name = state.page.title || state.page.url
       attach.setAttribute('aria-pressed', String(on))
-      document.getElementById('attach-text').textContent = on ? 'Added' : 'Add page'
       document.getElementById('page-title').textContent = name
       document.getElementById('page-url').textContent = state.page.url.replace(/^https?:\/\//, '')
       chip.title = `${name}\n${state.page.url}`
@@ -990,14 +934,14 @@
     // setting's ('' for the agent's default).
     function itemsFor(agent) {
       const models = agent.models ?? []
-      const items = [{ value: '', name: 'Default', note: `Whichever ${agent.name} picks` }]
+      const items = [{ value: '', name: 'Default', note: '' }]
       if (agent.model && !models.some((model) => model.id === agent.model)) items.push({ value: agent.model, name: agent.model, note: 'Typed in Settings' })
       items.push(...models.map((model) => ({ value: model.id, name: model.name, note: model.note ?? '' })))
       const query = search.value.trim()
       if (!query) return items
       const lower = query.toLowerCase()
       const found = items.filter((item) => item.value && `${item.name} ${item.value}`.toLowerCase().includes(lower))
-      if (!items.some((item) => item.value.toLowerCase() === lower)) found.push({ value: query, name: `Use “${query}”`, note: `Any model ${agent.name} has, by its name` })
+      if (!items.some((item) => item.value.toLowerCase() === lower)) found.push({ value: query, name: `Use “${query}”`, note: '' })
       return found
     }
 
@@ -1041,7 +985,7 @@
     function drawPicker() {
       drawRail()
       const agent = pickerAgentState()
-      search.placeholder = `Search ${agent.name} models…`
+      document.querySelectorAll('#browse-segments button').forEach((button) => button.setAttribute('aria-checked', String(button.dataset.browsing === String(state.browsing))))
       // Not on the Mac (yet): say so, and offer to set it up. One signed
       // out lists its models; the sidebar asks to sign in once it's chosen.
       if (agent.installed !== true) {
@@ -1072,11 +1016,11 @@
           row.setAttribute('role', 'option')
           row.style.setProperty('--i', index)
           row.setAttribute('aria-selected', String(item.value === agent.model && !item.name.startsWith('Use “')))
-          const text = el('span', 'option-text')
-          text.append(el('span', 'option-name', item.name))
-          if (item.note) text.append(el('span', 'option-note', item.note))
-          row.append(mark(el('span'), agent.id), text)
-          if (row.getAttribute('aria-selected') === 'true') row.insertAdjacentHTML('beforeend', '<svg class="check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>')
+          row.append(mark(el('span'), agent.id), el('span', 'option-name', item.name))
+          if (row.getAttribute('aria-selected') === 'true') row.insertAdjacentHTML('beforeend', '<svg class="check" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>')
+          row.append(el('span', 'option-note', item.note))
+          // ⌘1 to ⌘9 pick the first nine.
+          if (index < 9) row.append(el('kbd', '', `⌘${index + 1}`))
           row.addEventListener('pointermove', () => setActive(index))
           row.addEventListener('click', () => pick(index))
           return row
@@ -1184,6 +1128,9 @@
     })
     document.getElementById('folder').addEventListener('click', () => api.chatSettings())
     document.getElementById('browsing').addEventListener('click', () => state && api.chatBrowsing(!state.browsing))
+    document.querySelectorAll('#browse-segments button').forEach((button) => {
+      button.addEventListener('click', () => api.chatBrowsing(button.dataset.browsing === 'true'))
+    })
     setUpButton.addEventListener('click', () => {
       settingUp.add(state.agent)
       api.chatSetUp(state.agent)
@@ -1206,9 +1153,13 @@
       activeIndex = 0
       drawPicker()
     })
-    // ↑ and ↓ move through the models, ⇥ to the next agent's; ↩ picks.
+    // ↑ and ↓ move through the models, ⇥ to the next agent's; ↩ picks, as
+    // do ⌘1 to ⌘9.
     search.addEventListener('keydown', (event) => {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (event.metaKey && /^[1-9]$/.test(event.key)) {
+        event.preventDefault()
+        pick(Number(event.key) - 1)
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         if (pickerItems.length) setActive((activeIndex + (event.key === 'ArrowDown' ? 1 : pickerItems.length - 1)) % pickerItems.length)
       } else if (event.key === 'Enter') {
