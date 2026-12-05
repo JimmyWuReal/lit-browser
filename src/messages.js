@@ -157,6 +157,7 @@ function registerMessages({
   ipcMain.on('chat-set-up', fromChat((c, id) => typeof id === 'string' && c.chat.setUp(id)))
   ipcMain.on('chat-open-link', fromChat((c, url) => c.chat.openLink(url)))
   ipcMain.on('chat-settings', fromChat((c) => c.chat.openSettings()))
+  ipcMain.on('chat-model-menu', fromChat((c, x, y) => Number.isFinite(x) && Number.isFinite(y) && c.chat.modelMenu({ x, y })))
   ipcMain.on('chat-close', fromChat((c) => c.chat.close()))
   ipcMain.on('drop-tab', fromPopup('drop', (c, point) => c.dropTabAt(point)))
   ipcMain.handle('bookmarks-get', fromPopup('bookmarks', (c) => c.bookmarksState()))

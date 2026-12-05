@@ -1,5 +1,6 @@
 // Finding the agent sidebar's agents (src/chat.js) on the Mac, whether
-// they are signed in, and setting them up when not: one button opens
+// they are signed in, which models they offer, and setting them up when
+// not: one button opens
 // Terminal on a short script that installs the agent, if it isn't, and
 // signs in to it.
 // An app opened from the Dock or Finder gets a bare environment, not the
@@ -33,6 +34,14 @@ const SETUP = {
     installed: '$HOME/.local/bin',
     signIn: ['auth', 'login'],
     status: ['auth', 'status'],
+    // Its aliases, each for the latest model of its kind, so the list
+    // needn't change as new ones come out.
+    models: [
+      { id: 'fable', name: 'Fable' },
+      { id: 'opus', name: 'Opus' },
+      { id: 'sonnet', name: 'Sonnet' },
+      { id: 'haiku', name: 'Haiku' },
+    ],
   },
   codex: {
     // Without asking whether to start Codex, as signing in comes next.
@@ -40,6 +49,8 @@ const SETUP = {
     installed: '$HOME/.local/bin',
     signIn: ['login'],
     status: ['login', 'status'],
+    // Codex says which models it offers (see codexModels).
+    catalog: ['debug', 'models'],
   },
 }
 
@@ -49,7 +60,7 @@ const HOME_FOLDERS = ['.local/bin', '.claude/local', '.npm-global/bin', '.bun/bi
 const SYSTEM_FOLDERS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']
 
 // How long the shell gets to say its PATH, and an agent to say whether it
-// is signed in, in milliseconds.
+// is signed in or which models it offers, in milliseconds.
 const SHELL_TIME = 5000
 const STATUS_TIME = 10_000
 
@@ -87,6 +98,22 @@ function setupScript(id, file = null) {
     `echo "All set. Go back to Lit to chat with ${name}. You can close this window."`,
     '',
   ].join('\n')
+}
+
+// The models Codex's catalog (`codex debug models`, JSON) lists for people
+// to pick, in its order: [{ id, name }], or [] if it can't be read.
+function codexModels(text) {
+  let catalog
+  try {
+    catalog = JSON.parse(text)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(catalog?.models)) return []
+  return catalog.models
+    .filter((model) => model && typeof model.slug === 'string' && model.slug && model.visibility === 'list')
+    .sort((a, b) => (a.priority ?? Infinity) - (b.priority ?? Infinity))
+    .map((model) => ({ id: model.slug, name: typeof model.display_name === 'string' && model.display_name ? model.display_name : model.slug }))
 }
 
 function createAgentSetup({ folder, openPath, shell = process.env.SHELL || '/bin/zsh', home = os.homedir(), env = process.env, execFile = childProcess.execFile, systemFolders = SYSTEM_FOLDERS }) {
@@ -152,13 +179,28 @@ function createAgentSetup({ folder, openPath, shell = process.env.SHELL || '/bin
     })
   }
 
-  // Each agent's { path, signedIn }: path null while it isn't installed.
-  // `fresh` reads the shell's PATH again, as after installing one.
+  // The models the agent at `file` offers to pick ([{ id, name }]): its
+  // own list, or as many as it says it has.
+  async function models(id, file, runEnvironment) {
+    const { models: listed = [], catalog } = SETUP[id]
+    if (!catalog) return listed
+    return new Promise((resolve) => {
+      execFile(file, catalog, { timeout: STATUS_TIME, env: runEnvironment, maxBuffer: 4 * 1024 * 1024 }, (error, stdout = '') => {
+        resolve(error ? [] : codexModels(String(stdout)))
+      })
+    })
+  }
+
+  // Each agent's { path, signedIn, models }: path null, and models [],
+  // while it isn't installed. `fresh` reads the shell's PATH again, as
+  // after installing one.
   async function status(fresh = false) {
     const runEnvironment = await runEnv(fresh)
     const entries = await Promise.all(Object.keys(AGENTS).map(async (id) => {
       const file = await locate(id)
-      return [id, { path: file, signedIn: file ? await signedIn(id, file, runEnvironment) : false }]
+      if (!file) return [id, { path: null, signedIn: false, models: [] }]
+      const [isSignedIn, offered] = await Promise.all([signedIn(id, file, runEnvironment), models(id, file, runEnvironment)])
+      return [id, { path: file, signedIn: isSignedIn, models: offered }]
     }))
     return Object.fromEntries(entries)
   }
@@ -183,4 +225,4 @@ function createAgentSetup({ folder, openPath, shell = process.env.SHELL || '/bin
   return { status, locate, runEnv, setUp }
 }
 
-module.exports = { createAgentSetup, setupScript, SETUP }
+module.exports = { createAgentSetup, setupScript, codexModels, SETUP }

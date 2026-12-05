@@ -442,6 +442,23 @@ const SECTIONS = [
           options: [{ value: 'claude', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }],
           default: 'claude',
         },
+        // Read as each message is sent (argsFor in src/chat.js).
+        {
+          key: 'chatClaudeModel',
+          label: 'Claude Code model',
+          description: 'The model Claude Code answers with in the agent sidebar: an alias such as opus or sonnet, or a model’s full name. Leave empty for the one Claude Code uses on its own. You can pick one under the message field too.',
+          type: 'text',
+          placeholder: 'Claude Code’s default',
+          default: '',
+        },
+        {
+          key: 'chatCodexModel',
+          label: 'Codex model',
+          description: 'The model Codex answers with in the agent sidebar, by its name. Leave empty for the one Codex uses on its own. You can pick one under the message field too.',
+          type: 'text',
+          placeholder: 'Codex’s default',
+          default: '',
+        },
         {
           key: 'chatBrowsing',
           label: 'Let agents browse for you',

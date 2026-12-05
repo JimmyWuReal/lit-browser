@@ -291,6 +291,27 @@
       cursor: pointer;
     }
     .link-button:hover { color: var(--strong); }
+    /* The model the agent answers with; a menu to pick another. */
+    .model {
+      display: flex;
+      flex: 0 1 auto;
+      align-items: center;
+      gap: 3px;
+      min-width: 0;
+      max-width: 50%;
+      height: 22px;
+      padding: 0 6px 0 8px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: color 180ms ease-out, background-color 200ms ease;
+    }
+    .model:hover { color: var(--strong); background: var(--hover); }
+    .model span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .model svg { flex: 0 0 auto; }
 
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
@@ -352,6 +373,11 @@
         <span class="attach-text" id="attach-text"></span>
       </button>
       <span class="spacer"></span>
+      <button class="model" id="model" type="button" aria-haspopup="menu" hidden>
+        <span id="model-name"></span>
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 9 5-5 5 5"></path><path d="m7 15 5 5 5-5"></path></svg>
+      </button>
       <button class="link-button" id="settings" type="button">Settings</button>
     </div>
   </form>
@@ -372,6 +398,7 @@
     const input = document.getElementById('input')
     const sendButton = document.getElementById('send')
     const attach = document.getElementById('attach')
+    const modelButton = document.getElementById('model')
     // The address of the page on show the next message goes with, if the
     // person added it; never sent unless they did.
     let attached = null
@@ -651,6 +678,10 @@
       sendButton.setAttribute('aria-label', running ? 'Stop' : 'Send')
       sendButton.title = running ? 'Stop' : 'Send (↩)'
       sendButton.disabled = !running && (!input.value.trim() || input.disabled)
+      // Only once the agent is there to answer.
+      modelButton.hidden = agent.installed !== true
+      document.getElementById('model-name').textContent = state.model.name
+      modelButton.title = `${agent.name} answers with ${state.model.id ? state.model.name : 'its default model'}. Click to pick another.`
       drawAttach()
     }
 
@@ -725,6 +756,11 @@
     })
     document.getElementById('close').addEventListener('click', () => api.chatClose())
     document.getElementById('settings').addEventListener('click', () => api.chatSettings())
+    // A native menu, its choice over the button as a pop-up button's is.
+    modelButton.addEventListener('click', () => {
+      const box = modelButton.getBoundingClientRect()
+      api.chatModelMenu(box.left, box.top)
+    })
     // ← and → move between the agents, as in a radio group.
     agentsGroup.addEventListener('keydown', (event) => {
       if (!state || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return

@@ -3,13 +3,14 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { createAgentSetup, setupScript } = require('../src/agent-setup')
+const { createAgentSetup, setupScript, codexModels, SETUP } = require('../src/agent-setup')
 const { workingFolder } = require('../src/chat-panel')
 
 // A home folder with `installed` commands in ~/.local/bin, and a stand-in
-// execFile: the shell's environment has `shellPath` and `shellEnv`, and each agent's status command
-// exits as `signedIn` says ('slow' for a timeout).
-function setUp({ installed = [], shellPath = '/usr/bin:/bin', shellEnv = {}, signedIn = {}, env = {} } = {}) {
+// execFile: the shell's environment has `shellPath` and `shellEnv`, each agent's status command
+// exits as `signedIn` says ('slow' for a timeout), and Codex's catalog prints `catalog` (null to fail).
+const CATALOG = JSON.stringify({ models: [{ slug: 'gpt-b', display_name: 'GPT-B', visibility: 'list', priority: 2 }, { slug: 'gpt-a', display_name: 'GPT-A', visibility: 'list', priority: 1 }] })
+function setUp({ installed = [], shellPath = '/usr/bin:/bin', shellEnv = {}, signedIn = {}, env = {}, catalog = CATALOG } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-setup-'))
   const bin = path.join(home, '.local/bin')
   fs.mkdirSync(bin, { recursive: true })
@@ -22,6 +23,7 @@ function setUp({ installed = [], shellPath = '/usr/bin:/bin', shellEnv = {}, sig
       const printed = Object.entries({ PATH: shellPath, SHLVL: '2', ...shellEnv }).map(([name, value]) => `${name}=${value}\0`).join('')
       return callback(null, `Welcome!\n__LIT_ENV__\n${printed}__LIT_ENV__\n`)
     }
+    if (args[0] === 'debug') return catalog === null ? callback(Object.assign(new Error('exit 2'), { code: 2 })) : callback(null, catalog)
     const answer = signedIn[path.basename(file)]
     if (answer === true) return callback(null, '')
     if (answer === 'slow') return callback(Object.assign(new Error('timed out'), { killed: true, code: null }))
@@ -34,7 +36,7 @@ function setUp({ installed = [], shellPath = '/usr/bin:/bin', shellEnv = {}, sig
 test('agents are found on the shell’s PATH or in the usual folders, and asked whether they are signed in', async () => {
   const { home, bin, calls, setup } = setUp({ installed: ['claude'], signedIn: { claude: true } })
   const status = await setup.status()
-  assert.deepEqual(status, { claude: { path: path.join(bin, 'claude'), signedIn: true }, codex: { path: null, signedIn: false } })
+  assert.deepEqual(status, { claude: { path: path.join(bin, 'claude'), signedIn: true, models: SETUP.claude.models }, codex: { path: null, signedIn: false, models: [] } })
   assert.deepEqual(calls.find((call) => call.file.endsWith('claude')).args, ['auth', 'status'])
   // The shell is asked once, unless asked to look afresh.
   await setup.status()
@@ -46,8 +48,43 @@ test('agents are found on the shell’s PATH or in the usual folders, and asked 
 
 test('an agent signed out, or that can’t say, is told apart', async () => {
   const { home, bin, setup } = setUp({ installed: ['claude', 'codex'], signedIn: { codex: 'slow' } })
-  assert.deepEqual(await setup.status(), { claude: { path: path.join(bin, 'claude'), signedIn: false }, codex: { path: path.join(bin, 'codex'), signedIn: null } })
+  const status = await setup.status()
+  assert.equal(status.claude.signedIn, false)
+  assert.equal(status.codex.signedIn, null)
   fs.rmSync(home, { recursive: true })
+})
+
+test('Claude Code offers its aliases, and Codex the models its catalog lists, in its order', async () => {
+  const { home, bin, calls, setup } = setUp({ installed: ['claude', 'codex'], shellEnv: { CODEX_HOME: '/c' } })
+  const status = await setup.status()
+  assert.deepEqual(status.claude.models.map((model) => model.id), ['fable', 'opus', 'sonnet', 'haiku'])
+  assert.deepEqual(status.codex.models, [{ id: 'gpt-a', name: 'GPT-A' }, { id: 'gpt-b', name: 'GPT-B' }])
+  // Asked of the very one found, with the run's environment.
+  const asked = calls.find((call) => call.args[0] === 'debug')
+  assert.equal(asked.file, path.join(bin, 'codex'))
+  assert.deepEqual(asked.args, ['debug', 'models'])
+  assert.equal(asked.options.env.CODEX_HOME, '/c')
+  fs.rmSync(home, { recursive: true })
+})
+
+test('a Codex that can’t say which models it has offers none', async () => {
+  const { home, setup } = setUp({ installed: ['codex'], catalog: null })
+  assert.deepEqual((await setup.status()).codex.models, [])
+  fs.rmSync(home, { recursive: true })
+})
+
+test('Codex’s catalog gives the models it lists, by name, hidden ones left out', () => {
+  assert.deepEqual(codexModels(JSON.stringify({ models: [
+    { slug: 'late', display_name: 'Late', visibility: 'list' },
+    { slug: 'hidden', display_name: 'Hidden', visibility: 'hide', priority: 1 },
+    { slug: 'first', display_name: 'First', visibility: 'list', priority: 1 },
+    { slug: 'plain', visibility: 'list', priority: 2 },
+    { display_name: 'No slug', visibility: 'list' },
+    null,
+  ] })), [{ id: 'first', name: 'First' }, { id: 'plain', name: 'plain' }, { id: 'late', name: 'Late' }])
+  assert.deepEqual(codexModels('not json'), [])
+  assert.deepEqual(codexModels('{"models": {}}'), [])
+  assert.deepEqual(codexModels('null'), [])
 })
 
 test('a run gets the shell’s environment and the usual folders, and not the Claude Code session Lit ran in', async () => {

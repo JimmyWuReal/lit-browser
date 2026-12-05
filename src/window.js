@@ -677,16 +677,19 @@ function createWindows({
     // Pops up a right-click menu of items from src/menus.js, at `at` ({ x, y },
     // in the window) or the pointer; `run` gets each chosen item's command and
     // arg. Shortcuts are only shown, since the application menu already answers
-    // them.
+    // them. An item with `checked` has a check mark when it is true. `at.item`
+    // puts that item, rather than the menu's top, at `at`, as a pop-up button
+    // opens on its choice.
     function popup(items, run, at) {
       if (!items.length || win.isDestroyed()) return
       Menu.buildFromTemplate(items.map((item) => (item.menuItem || (item.type === 'separator' ? item : {
         label: item.label,
         enabled: item.enabled ?? true,
+        ...(item.checked !== undefined && { type: 'checkbox', checked: item.checked }),
         accelerator: item.accelerator || undefined,
         registerAccelerator: false,
         click: () => item.command && run(item.command, item.arg),
-      })))).popup({ window: win, ...(at && { x: Math.round(at.x), y: Math.round(at.y) }) })
+      })))).popup({ window: win, ...(at && { x: Math.round(at.x), y: Math.round(at.y) }), ...(at?.item >= 0 && { positioningItem: at.item }) })
     }
 
     // The right-click menu for a page, or (isPage false) for a text field in
@@ -1069,7 +1072,7 @@ function createWindows({
 
     // The agent sidebar (src/chat-panel.js), at the pages' right.
     const chatPanel = createChatPanel({
-      win, profile, isPrivate, overlay, active, addTab, agentSetup, agents, bridge, changeSetting,
+      win, profile, isPrivate, overlay, active, addTab, agentSetup, agents, bridge, changeSetting, popup,
       controls: () => controls,
       layout: () => { layout(); sync() },
       raise: () => { for (const view of Object.values(popups)) win.contentView.addChildView(view) },

@@ -19,7 +19,7 @@
 //   popups back over everything; focusPage(): gives the active tab focus.
 // - agentSetup (src/agent-setup.js), agents (src/agents.js), bridge: {
 //   command, args }, how Lit's MCP bridge runs, and changeSetting,
-//   openSettings(section): as in main and the window.
+//   openSettings(section), popup(items, run, at): as in main and the window.
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -43,7 +43,7 @@ function workingFolder(setting, home = os.homedir()) {
 // and address.
 const shareable = (tab) => (tab && /^https?:/i.test(tab.url) && !tab.error ? { title: tab.title, url: tab.url } : null)
 
-function createChatPanel({ win, profile, isPrivate, overlay, controls, active, addTab, layout, raise, focusPage, agentSetup, agents, bridge, changeSetting, openSettings }) {
+function createChatPanel({ win, profile, isPrivate, overlay, controls, active, addTab, layout, raise, focusPage, agentSetup, agents, bridge, changeSetting, openSettings, popup }) {
   let view = null
   let shown = false
   // The agent chatted with, the window's conversation with each, and each
@@ -51,8 +51,8 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   let current = profile.settings.chatAgent
   const conversations = Object.fromEntries(Object.keys(chat.AGENTS).map((id) => [id, chat.conversation(id)]))
   const runs = new Map()
-  // Each agent's { path, signedIn }, from agentSetup, or null until known;
-  // whether it is being looked for; and the last setup error.
+  // Each agent's { path, signedIn, models }, from agentSetup, or null
+  // until known; whether it is being looked for; and the last setup error.
   let status = null
   let checking = false
   let problem = null
@@ -61,6 +61,10 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   const settings = () => profile.settings
   const browsing = () => settings().chatBrowsing
   const page = () => shareable(active())
+  // The model `id` answers with ('' for its own default), and the models
+  // it offers, once known.
+  const modelOf = (id) => settings()[chat.AGENTS[id].modelSetting].trim()
+  const modelsOf = (id) => status?.[id]?.models ?? []
 
   // What the page draws (see onChatState in src/preload.js).
   function state() {
@@ -76,6 +80,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       checking,
       problem,
       browsing: browsing(),
+      model: { id: modelOf(current), name: chat.modelName(modelsOf(current), modelOf(current)) },
       page: page(),
       messages: conversations[current].messages,
       running: conversations[current].running,
@@ -219,6 +224,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       env,
       session: conversation.session,
       lit,
+      model: modelOf(id),
       onEvent(event) {
         chat.apply(conversation, event)
         if (event.type === 'done') {
@@ -271,6 +277,19 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       send()
     },
     check: () => check(true),
+    // The model picker's menu, with the chosen one at `at` ({ x, y }, in
+    // the sidebar's page): picking one sets the agent's model setting, for
+    // its next message in every window.
+    modelMenu(at) {
+      if (!view || !shown) return
+      const id = current
+      const bounds = view.getBounds()
+      const items = chat.modelMenu(id, modelsOf(id), modelOf(id))
+      popup(items, (command, value) => {
+        if (command === 'settings') openSettings('agents')
+        else if (command === 'model' && chat.AGENTS[id]) changeSetting(profile, chat.AGENTS[id].modelSetting, value)
+      }, { x: bounds.x + at.x, y: bounds.y + at.y, item: items.findIndex((item) => item.checked) })
+    },
     async setUp(id) {
       if (!chat.AGENTS[id]) return
       problem = await agentSetup.setUp(id)
