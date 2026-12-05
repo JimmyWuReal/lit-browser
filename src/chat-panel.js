@@ -1,0 +1,288 @@
+// A window's agent sidebar: src/chat.html in a view at the right of its
+// pages, where the person chats with Claude Code or Codex (src/chat.js).
+// It keeps the window's conversation with each agent, so switching agents
+// and back loses neither, and runs the agents: each message is one run,
+// in the Working folder setting's folder, told the page on show when Tell
+// agents which page you're on is on, and, while Let agents browse in this
+// window is on, with Lit's browser tools by a door of the run's own
+// (openDoor in src/agents.js), so its tabs open in this window. A window
+// closing stops its runs. Never in a private window, as the agents keep
+// their own history of each conversation.
+// `createChatPanel` takes what it needs of its window (see createWindow in
+// src/window.js):
+// - win, profile, overlay(name): the window, its profile, and a new view
+//   for one of its own pages, whose messages main answers for this window
+//   (src/messages.js, fromPopup('chat', ...)).
+// - controls(): the window's controls, for an agent's door; active(): its
+//   active tab; addTab(options): opens a tab; layout(): lays the window
+//   out again, the panel's view with it (see place); raise(): puts the
+//   popups back over everything; focusPage(): gives the active tab focus.
+// - agentSetup (src/agent-setup.js), agents (src/agents.js), bridge: {
+//   command, args }, how Lit's MCP bridge runs, and changeSetting,
+//   openSettings(section): as in main and the window.
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const chat = require('./chat')
+
+// How wide the panel is, at most half the pages' width.
+const PANEL_WIDTH = 380
+// How often, at most, a streaming reply is sent to the page, in milliseconds.
+const SEND_EVERY = 40
+
+// The folder a run works in: the Working folder setting's, ~ for the home
+// folder, or the home folder when it is empty.
+function workingFolder(setting, home = os.homedir()) {
+  const chosen = setting.trim()
+  if (!chosen) return home
+  if (chosen === '~') return home
+  return chosen.startsWith('~/') ? path.join(home, chosen.slice(2)) : path.resolve(home, chosen)
+}
+
+// The page to tell the agent about: a web page's title and address.
+const shareable = (tab) => (tab && /^https?:/i.test(tab.url) && !tab.error ? { title: tab.title, url: tab.url } : null)
+
+function createChatPanel({ win, profile, isPrivate, overlay, controls, active, addTab, layout, raise, focusPage, agentSetup, agents, bridge, changeSetting, openSettings }) {
+  let view = null
+  let shown = false
+  // The agent chatted with, the window's conversation with each, and each
+  // one's run while it answers: { handle }, its handle null until it starts.
+  let current = profile.settings.chatAgent
+  const conversations = Object.fromEntries(Object.keys(chat.AGENTS).map((id) => [id, chat.conversation(id)]))
+  const runs = new Map()
+  // Each agent's { path, signedIn }, from agentSetup, or null until known;
+  // whether it is being looked for; and the last setup error.
+  let status = null
+  let checking = false
+  let problem = null
+  let closed = false
+
+  const settings = () => profile.settings
+  const browsing = () => settings().chatBrowsing
+  const page = () => (settings().chatPageContext ? shareable(active()) : null)
+
+  // What the page draws (see onChatState in src/preload.js).
+  function state() {
+    const sharing = page()
+    return {
+      agent: current,
+      agents: Object.entries(chat.AGENTS).map(([id, { name }]) => ({
+        id,
+        name,
+        installed: status ? Boolean(status[id]?.path) : null,
+        signedIn: status ? status[id]?.signedIn ?? null : null,
+        running: conversations[id].running,
+      })),
+      checking,
+      problem,
+      browsing: browsing(),
+      page: sharing && { title: sharing.title, host: new URL(sharing.url).host },
+      messages: conversations[current].messages,
+      running: conversations[current].running,
+    }
+  }
+
+  let sendTimer = null
+  function send() {
+    if (!view || sendTimer || closed) return
+    sendTimer = setTimeout(() => {
+      sendTimer = null
+      if (!closed && !view.webContents.isDestroyed()) view.webContents.send('chat-state', state())
+    }, SEND_EVERY)
+  }
+
+  // Looks for the agents again; `fresh` reads the shell's PATH again too.
+  async function check(fresh = false) {
+    if (checking) return
+    checking = true
+    send()
+    try {
+      status = await agentSetup.status(fresh)
+    } catch {
+      status = null
+    }
+    checking = false
+    send()
+  }
+  const ready = (id) => Boolean(status?.[id]?.path) && status[id].signedIn !== false
+
+  function viewOf() {
+    if (view) return view
+    view = overlay('chat')
+    view.webContents.on('did-finish-load', send)
+    // Links in replies open as tabs of the window (openLink); nothing else
+    // leaves the page.
+    view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    view.webContents.on('will-navigate', (event) => event.preventDefault())
+    view.webContents.loadFile(path.join(__dirname, 'chat.html'))
+    return view
+  }
+
+  function open() {
+    if (isPrivate || closed) return
+    const panel = viewOf()
+    if (!shown) {
+      shown = true
+      win.contentView.addChildView(panel)
+      raise()
+      layout()
+    }
+    panel.webContents.focus()
+    panel.webContents.send('chat-focus')
+    if (!status || !ready(current)) check(Boolean(status))
+    send()
+  }
+
+  function close() {
+    if (!shown) return
+    shown = false
+    win.contentView.removeChildView(view)
+    layout()
+    focusPage()
+  }
+
+  // Where the panel goes, given the pages' room { x, y, width, height }:
+  // answers the room left for the pages. `framed` pages leave `gap` between.
+  function place(area, { framed, gap, radius, hidden }) {
+    if (!shown) return area
+    view.setVisible(!hidden)
+    if (hidden) return area
+    const width = Math.min(PANEL_WIDTH, Math.round(area.width / 2))
+    const between = framed ? gap : 0
+    const left = Math.max(area.width - width - between, 0)
+    view.setBounds({ x: area.x + left + between, y: area.y, width, height: area.height })
+    view.setBorderRadius(framed ? radius : 0)
+    return { ...area, width: left }
+  }
+
+  async function ask(text) {
+    const id = current
+    const conversation = conversations[id]
+    text = typeof text === 'string' ? text.trim() : ''
+    if (!text || conversation.running || closed) return
+    conversation.running = true
+    chat.addMessage(conversation, 'user', text)
+    const reply = chat.addMessage(conversation, 'agent')
+    // The run, once it has started; until then, stop() ends it here.
+    const entry = { handle: null }
+    runs.set(id, entry)
+    const mine = () => runs.get(id) === entry
+    send()
+    const fail = (message) => {
+      if (!mine()) return
+      runs.delete(id)
+      chat.apply(conversation, { type: 'error', message })
+      chat.apply(conversation, { type: 'done' })
+      send()
+    }
+    const file = status?.[id]?.path ?? (await agentSetup.locate(id))
+    if (!file) {
+      check(true)
+      return fail(`${chat.AGENTS[id].name} isn’t installed on this Mac. Set it up above, then try again.`)
+    }
+    const cwd = workingFolder(settings().chatFolder)
+    if (!fs.existsSync(cwd)) return fail(`Lit can’t find the working folder ${cwd}. Change it in Settings › Agents.`)
+    let door = null
+    if (browsing()) {
+      try {
+        door = await agents.openDoor({ profile, controls: controls() })
+      } catch {
+        // It can still answer, without browsing.
+      }
+    }
+    const env = await agentSetup.runEnv()
+    // Stopped, or the window closed, while it got ready.
+    if (!mine() || closed) {
+      door?.close()
+      return
+    }
+    // A session belongs to the folder it ran in; Claude Code can't resume
+    // it from another.
+    if (conversation.cwd !== cwd) conversation.session = null
+    conversation.cwd = cwd
+    const lit = door && { command: bridge.command, args: bridge.args, env: { ELECTRON_RUN_AS_NODE: '1', LIT_AGENT_SOCKET: door.socketPath } }
+    entry.handle = chat.run({
+      agent: id,
+      path: file,
+      prompt: chat.promptFor(text, page()),
+      cwd,
+      env,
+      session: conversation.session,
+      lit,
+      onEvent(event) {
+        chat.apply(conversation, event)
+        if (event.type === 'done') {
+          if (mine()) runs.delete(id)
+          door?.close()
+          // An error may be that it isn't signed in (any more).
+          if (reply.error) check()
+        }
+        send()
+      },
+    })
+  }
+
+  // Stops `id`'s run, the current agent's by default.
+  function stop(id = current) {
+    const entry = runs.get(id)
+    if (!entry) return
+    if (entry.handle) return entry.handle.stop()
+    runs.delete(id)
+    chat.apply(conversations[id], { type: 'done', stopped: true })
+    send()
+  }
+
+  return {
+    isOpen: () => shown,
+    open,
+    close,
+    toggle: () => (shown ? close() : open()),
+    place,
+    ask,
+    stop,
+    // Stop, in the strip: every run here.
+    stopAll() {
+      for (const id of [...runs.keys()]) stop(id)
+    },
+    // A new conversation with the current agent.
+    reset() {
+      stop()
+      conversations[current] = chat.conversation(current)
+      send()
+    },
+    choose(id) {
+      if (!chat.AGENTS[id] || id === current) return
+      current = id
+      // New windows start with it too.
+      if (settings().chatAgent !== id) changeSetting(profile, 'chatAgent', id)
+      if (!ready(id)) check(Boolean(status))
+      send()
+    },
+    check: () => check(true),
+    async setUp(id) {
+      if (!chat.AGENTS[id]) return
+      problem = await agentSetup.setUp(id)
+      send()
+    },
+    openLink(url) {
+      if (typeof url === 'string' && /^https?:\/\//i.test(url)) addTab({ url })
+    },
+    openSettings: () => openSettings('agents'),
+    // The window came to the front: back from setting up an agent in
+    // Terminal, maybe.
+    windowFocused() {
+      if (shown && status && !ready(current)) check(true)
+    },
+    // The tab on show, or a setting, changed.
+    changed: send,
+    // The window closed: its runs stop, and its page closes.
+    closeWindow() {
+      closed = true
+      clearTimeout(sendTimer)
+      for (const id of [...runs.keys()]) stop(id)
+      view?.webContents.close()
+    },
+  }
+}
+
+module.exports = { createChatPanel, workingFolder, PANEL_WIDTH }

@@ -17,7 +17,7 @@ const dataFolder = process.platform === 'darwin'
   : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'Lit')
 const socketPath = process.env.LIT_AGENT_SOCKET || path.join(dataFolder, 'agent.sock')
 
-const NOT_LISTENING = 'Lit isn’t open, or “Allow agents to control Lit” is off in its Settings › Privacy & Security. Turn it on, then reconnect.'
+const NOT_LISTENING = 'Lit isn’t open, or “Allow agents to control Lit” is off in its Settings › Agents. Turn it on, then reconnect.'
 
 const socket = net.connect(socketPath)
 socket.on('connect', () => {

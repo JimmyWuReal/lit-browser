@@ -433,3 +433,47 @@ test('nameOf names harnesses as people know them', () => {
   assert.equal(nameOf(null), 'An agent')
   assert.equal(nameOf({ name: 'a'.repeat(100) }).length, 60)
 })
+
+test('an agent started from the sidebar comes in by a door of its own, to its window, without asking', async () => {
+  const { agents, asked, windows, folder } = setUp()
+  // The window the sidebar is in, open already; the setting stays off.
+  const controls = windows.createWindow({ profile: PROFILES[1], url: 'https://mine.example/' })
+  controls.tabs[0].agent = null
+  const door = await agents.openDoor({ profile: PROFILES[1], controls })
+  assert.equal(agents.listening(), false)
+  assert.equal(fs.statSync(door.socketPath).mode & 0o777, 0o600)
+  assert.equal(fs.statSync(path.dirname(door.socketPath)).mode & 0o777, 0o700)
+  const client = await connect(door.socketPath)
+  const opened = await client.call('open', { url: 'news' })
+  assert.ok(!opened.isError, opened.content[0].text)
+  assert.deepEqual(asked, [], 'The person started it, so it isn’t asked about')
+  // In that window, as its profile, never a window of its own.
+  assert.equal(windows.opened.length, 1)
+  assert.equal(controls.tabs.length, 2)
+  assert.equal(controls.tabs[1].url, 'https://www.google.com/search?q=news')
+  // Only its own tabs, never the person's.
+  const listed = (await client.call('tabs')).content[0].text
+  assert.doesNotMatch(listed, /mine\.example/)
+  assert.ok(!fs.existsSync(path.join(folder, 'agents.json')), 'Nothing is remembered')
+  // Closing the door lets it go and removes the socket; its tabs stay, as
+  // the person's.
+  door.close()
+  await client.closed
+  assert.equal(controls.released.length, 1)
+  assert.equal(controls.tabs[1].agent, null)
+  assert.equal(fs.existsSync(path.dirname(door.socketPath)), false)
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('an agent let in by a door can’t open a window once its own is gone', async () => {
+  const { agents, windows, folder } = setUp()
+  const controls = windows.createWindow({ profile: PROFILES[0], url: 'https://mine.example/' })
+  const door = await agents.openDoor({ profile: PROFILES[0], controls })
+  windows.opened.length = 0
+  const client = await connect(door.socketPath)
+  const opened = await client.call('open', { url: 'https://example.com/' })
+  assert.equal(opened.isError, true)
+  assert.equal(windows.opened.length, 0)
+  door.close()
+  fs.rmSync(folder, { recursive: true })
+})

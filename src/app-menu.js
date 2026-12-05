@@ -155,6 +155,9 @@ function createAppMenu({ appName, controlsOf, openWindows, profiles, currentProf
           { type: 'separator' },
           // Unchecked with tabs across the top too, where it turns on vertical tabs.
           { label: 'Show Tab Sidebar', type: 'checkbox', checked: tabsPlace(settings) === 'side', accelerator: key('tabSidebar'), click: (_item, win) => toggleTabSidebar(controlsOf(win)?.profile ?? currentProfile()) },
+          // The agent sidebar (src/chat-panel.js), at the window's right; never
+          // in a private window.
+          { label: 'Show Agent Sidebar', accelerator: key('agentSidebar'), click: inFocused((c) => { c.closePopup(); c.toggleChat() }) },
           // The active tab beside a new one, or back to one tab at a time.
           { label: 'Split View', accelerator: key('splitView'), click: inFocused((c) => { c.closePopup(); c.toggleSplit() }) },
           // The active tab out of its split, the rest staying split.

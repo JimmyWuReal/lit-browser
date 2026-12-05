@@ -26,8 +26,17 @@
 //   whether one is still open.
 // - version: Lit's version, for the agent.
 // - warn(message, detail): tells the person something went wrong.
+//
+// An agent the person starts from a window's agent sidebar (src/chat.js)
+// comes in by a door of its own instead (openDoor): a socket made for that
+// one run, in a folder only Lit's user can open, whatever the setting.
+// Having been started by the person, it isn't asked about: it works in
+// that window, beside the chat, as its profile, in tabs marked as its own
+// until the run ends, under the same limits.
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const net = require('node:net')
+const os = require('node:os')
 const path = require('node:path')
 const { createSession, lines } = require('./mcp')
 const { TOOLS, createBrowserTools } = require('./browser-tools')
@@ -42,6 +51,8 @@ const ALLOWED = 'agents.json'
 
 // What the agent is told of Lit as it connects.
 const INSTRUCTIONS = 'Lit is the web browser of the person you work for. Your tabs open in a Lit window of your own, signed in to sites as the Lit profile they picked, so you can do on the web what they can. Start with open, read the page with snapshot, and act with click, type and press, naming elements by the refs a snapshot gives. They can watch you, and stop you at any time.'
+// And an agent come in by a door, from the sidebar.
+const DOOR_INSTRUCTIONS = 'Lit is the web browser of the person you are chatting with, in the sidebar of one of its windows. Your tabs open in that window, beside the chat, signed in to sites as their Lit profile, so you can do on the web what they can. Start with open, read the page with snapshot, and act with click, type and press, naming elements by the refs a snapshot gives. Your tabs become theirs once you answer, so in a later message open the page again. They can watch you, and stop you at any time.'
 
 // How harnesses name themselves in their clientInfo, and the names people
 // know them by.
@@ -123,10 +134,12 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
   }
 
   // An agent, connected on `socket`: what browser-tools needs of it (see
-  // there), kept to its own window and the tabs it opened there.
-  function connect(socket) {
+  // there), kept to its own window and the tabs it opened there. Come in
+  // by a door, it starts let in, as `door.profile` in the window
+  // `door.controls`.
+  function connect(socket, door = null) {
     // `gone` aborts as it ends, closing a question about it.
-    const agent = { id: ++count, name: nameOf(null), client: {}, profile: null, window: null, last: null, ended: false, refused: null, key: '', socket, gone: new AbortController() }
+    const agent = { id: ++count, name: nameOf(null), client: {}, profile: door?.profile ?? null, window: door?.controls ?? null, last: null, ended: false, refused: null, key: '', socket, gone: new AbortController() }
     const windowOpen = () => Boolean(agent.window) && isOpen(agent.window)
     agent.tabs = () => (windowOpen() ? agent.window.agentTabs(agent) : [])
     // The tab it picked or opened last, whichever tab the person looks at;
@@ -186,6 +199,14 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       agent.last = tab.id
       return tab
     }
+    // Come in by a door, it never opens a window of its own: the run ends
+    // with the window (see src/chat-panel.js).
+    if (door) agent.open = (url) => {
+      if (!windowOpen()) throw new Error('The Lit window you were working in was closed.')
+      const tab = agent.window.openAgentTab(agent, url)
+      agent.last = tab.id
+      return tab
+    }
     agent.navigate = (tab, url) => agent.window.loadAgentTab(tab, url)
     agent.resolve = (input) => toUrl(input, agent.profile.settings.searchEngine)
     agent.describeError = (tab) => (tab.error ? errors.describe(tab.error, tab.url).title : null)
@@ -196,7 +217,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     let queue = Promise.resolve()
     const session = createSession({
       serverInfo: { name: 'lit', title: 'Lit', version },
-      instructions: INSTRUCTIONS,
+      instructions: door ? DOOR_INSTRUCTIONS : INSTRUCTIONS,
       tools: TOOLS,
       send(message) {
         if (!socket.destroyed) socket.write(`${JSON.stringify(message)}\n`)
@@ -233,6 +254,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     socket.on('error', () => {})
     socket.on('close', () => end(agent))
     live.add(agent)
+    return agent
   }
 
   // Disconnects the agent; its tabs stay, as the profile's own. Stopped by
@@ -317,7 +339,40 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     }
   }
 
-  return { enable, stopIn, socketPath, listening: () => Boolean(server?.listening) }
+  // A door for one run of an agent the person started from the sidebar of
+  // the window `controls`, in `profile`: a socket in a new folder only
+  // Lit's user can open. Answers { socketPath, close() } once it listens;
+  // close() lets go of every agent come in by it and removes it.
+  async function openDoor({ profile, controls }) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-'))
+    const at = path.join(dir, `${crypto.randomBytes(4).toString('hex')}.sock`)
+    const inside = new Set()
+    const door = net.createServer((socket) => inside.add(connect(socket, { profile, controls })))
+    let closed = false
+    const close = () => {
+      if (closed) return
+      closed = true
+      door.close()
+      for (const agent of inside) end(agent)
+      try {
+        fs.rmSync(dir, { recursive: true, force: true })
+      } catch {}
+    }
+    try {
+      await new Promise((resolve, reject) => {
+        door.once('error', reject)
+        door.listen(at, resolve)
+      })
+      fs.chmodSync(at, 0o600)
+    } catch (error) {
+      close()
+      throw error
+    }
+    door.on('error', () => {})
+    return { socketPath: at, close }
+  }
+
+  return { enable, stopIn, openDoor, socketPath, listening: () => Boolean(server?.listening) }
 }
 
 module.exports = { createAgents, nameOf, SOCKET }

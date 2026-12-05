@@ -1,0 +1,273 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { EventEmitter } = require('node:events')
+const { PassThrough } = require('node:stream')
+const chat = require('../src/chat')
+
+const LIT = { command: '/Applications/Lit.app/Contents/MacOS/Lit', args: ['/Applications/Lit.app/Contents/Resources/agent-bridge.js'], env: { ELECTRON_RUN_AS_NODE: '1', LIT_AGENT_SOCKET: '/tmp/lit-x/a "b".sock' } }
+
+test('Claude Code runs printing JSON as it streams, resuming the session, with Lit’s tools allowed', () => {
+  assert.deepEqual(chat.argsFor('claude'), ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages'])
+  const args = chat.argsFor('claude', { session: 's1', lit: LIT })
+  assert.deepEqual(args.slice(5, 7), ['--resume', 's1'])
+  const config = JSON.parse(args[args.indexOf('--mcp-config') + 1])
+  assert.deepEqual(config, { mcpServers: { lit: LIT } })
+  assert.equal(args[args.indexOf('--allowedTools') + 1], 'mcp__lit')
+  // The message goes to stdin, never among the arguments.
+  assert.ok(!args.includes('-'))
+})
+
+test('Codex runs exec with JSON, outside Git too, reading the message from stdin', () => {
+  assert.deepEqual(chat.argsFor('codex'), ['exec', '--json', '--skip-git-repo-check', '-'])
+  const args = chat.argsFor('codex', { session: 't1', lit: LIT })
+  assert.deepEqual(args.slice(0, 3), ['exec', 'resume', 't1'])
+  assert.equal(args.at(-1), '-')
+  const config = args.filter((_, index) => args[index - 1] === '-c')
+  assert.deepEqual(config, [
+    'mcp_servers.lit.command="/Applications/Lit.app/Contents/MacOS/Lit"',
+    'mcp_servers.lit.args=["/Applications/Lit.app/Contents/Resources/agent-bridge.js"]',
+    'mcp_servers.lit.env={ELECTRON_RUN_AS_NODE="1", LIT_AGENT_SOCKET="/tmp/lit-x/a \\"b\\".sock"}',
+    // A run can't ask the person, so Lit's tools are approved up front.
+    'mcp_servers.lit.default_tools_approval_mode="approve"',
+  ])
+  assert.throws(() => chat.argsFor('gemini'))
+})
+
+test('tool calls read as what was done, Lit’s as browsing', () => {
+  assert.deepEqual(chat.toolLabel('Bash', { command: 'ls -la\necho hi', description: 'List' }), { label: 'Ran', detail: 'ls -la' })
+  assert.deepEqual(chat.toolLabel('Read', { file_path: '/a/b.txt' }), { label: 'Read', detail: '/a/b.txt' })
+  assert.deepEqual(chat.toolLabel('mcp__lit__open', { url: 'news' }), { label: 'Opened', detail: 'news' })
+  assert.deepEqual(chat.toolLabel('mcp__lit__snapshot', {}), { label: 'Read the page', detail: '' })
+  assert.deepEqual(chat.toolLabel('mcp__github__create_issue', { title: 'x' }), { label: 'github · create_issue', detail: '' })
+  assert.deepEqual(chat.toolLabel('Mystery', null), { label: 'Mystery', detail: '' })
+  assert.equal(chat.toolLabel('Bash', { command: 'x'.repeat(500) }).detail.length, 200)
+})
+
+test('Codex’s shell wrapper is left out of the commands it shows', () => {
+  assert.equal(chat.shellCommand('/bin/zsh -lc ls'), 'ls')
+  assert.equal(chat.shellCommand("/bin/zsh -lc 'git status && echo '\\''hi'\\'''"), "git status && echo 'hi'")
+  assert.equal(chat.shellCommand('/bin/bash -c "npm test"'), '"npm test"')
+  assert.equal(chat.shellCommand('ls'), 'ls')
+  assert.equal(chat.shellCommand(undefined), '')
+})
+
+// What `claude -p --output-format stream-json --verbose
+// --include-partial-messages` printed for "Say hi, then run ls", cut down.
+const CLAUDE_EVENTS = [
+  { type: 'system', subtype: 'init', session_id: 'cab4' },
+  { type: 'stream_event', event: { type: 'message_start', message: { id: 'm1' } } },
+  { type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } },
+  { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hello ' } } },
+  { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'there!' } } },
+  { type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'Hello there!' }] } },
+  { type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'ls' } }] } },
+  { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'a\nb', is_error: false }] } },
+  // Its own housekeeping is left out.
+  { type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 'ts', name: 'ToolSearch', input: { query: 'select:mcp__lit__open' } }] } },
+  { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'ts', content: [] }] } },
+  // A helper's own work stays inside its call.
+  { type: 'assistant', parent_tool_use_id: 'tu9', message: { id: 'h1', content: [{ type: 'text', text: 'helper says' }] } },
+  { type: 'stream_event', event: { type: 'message_start', message: { id: 'm2' } } },
+  { type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Two files.' } } },
+  { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '…' } } },
+  { type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'Two files.' }] } },
+  { type: 'rate_limit_event' },
+  { type: 'result', subtype: 'success', is_error: false, result: 'Two files.', session_id: 'cab4' },
+]
+
+test('Claude Code’s stream reads as the session, streaming text, tool calls and the end', () => {
+  const parse = chat.claudeParser()
+  assert.deepEqual(CLAUDE_EVENTS.flatMap(parse), [
+    { type: 'session', id: 'cab4' },
+    { type: 'delta', id: 'm1:0', text: 'Hello ' },
+    { type: 'delta', id: 'm1:0', text: 'there!' },
+    { type: 'tool', id: 'tu1', label: 'Ran', detail: 'ls', state: 'running' },
+    { type: 'tool', id: 'tu1', state: 'done' },
+    { type: 'delta', id: 'm2:1', text: 'Two files.' },
+    { type: 'done' },
+  ])
+})
+
+test('Claude Code’s text comes from its complete messages when it didn’t stream, and its failures say why', () => {
+  const parse = chat.claudeParser()
+  assert.deepEqual([
+    { type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'One.' }] } },
+    { type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'Two.' }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', is_error: true }] } },
+    { type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' },
+  ].flatMap(parse), [
+    { type: 'text', id: 'm1:copy1', text: 'One.' },
+    { type: 'text', id: 'm1:copy2', text: 'Two.' },
+    { type: 'tool', id: 'tu1', state: 'failed' },
+    { type: 'error', message: 'Not logged in · Please run /login' },
+    { type: 'done' },
+  ])
+  assert.deepEqual(chat.claudeParser()({ type: 'result', subtype: 'error_max_turns', is_error: false }), [{ type: 'error', message: 'Claude Code stopped (error_max_turns).' }, { type: 'done' }])
+})
+
+// What `codex exec --json` printed for the same, cut down.
+const CODEX_EVENTS = [
+  { type: 'thread.started', thread_id: '01a2' },
+  { type: 'item.completed', item: { id: 'item_0', type: 'error', message: '`[features].multi_agent` is deprecated.' } },
+  { type: 'turn.started' },
+  { type: 'item.completed', item: { id: 'item_5', type: 'agent_message', text: 'Hi there!\n' } },
+  { type: 'item.started', item: { id: 'item_6', type: 'command_execution', command: '/bin/zsh -lc ls', aggregated_output: '', exit_code: null, status: 'in_progress' } },
+  { type: 'item.completed', item: { id: 'item_6', type: 'command_execution', command: '/bin/zsh -lc ls', aggregated_output: 'a\n', exit_code: 0, status: 'completed' } },
+  { type: 'item.started', item: { id: 'item_7', type: 'mcp_tool_call', server: 'lit', tool: 'open', arguments: { url: 'news' }, status: 'in_progress' } },
+  { type: 'item.completed', item: { id: 'item_7', type: 'mcp_tool_call', server: 'lit', tool: 'open', arguments: { url: 'news' }, error: { message: 'MCP tool call requires approval' }, status: 'failed' } },
+  { type: 'item.completed', item: { id: 'item_8', type: 'file_change', changes: [{ path: 'a.txt', kind: 'add' }, { path: 'b.txt', kind: 'update' }], status: 'completed' } },
+  { type: 'item.completed', item: { id: 'item_9', type: 'reasoning', text: 'hmm' } },
+  { type: 'turn.completed', usage: {} },
+]
+
+test('Codex’s stream reads the same way, its warnings left out', () => {
+  const parse = chat.codexParser()
+  assert.deepEqual(CODEX_EVENTS.flatMap(parse), [
+    { type: 'session', id: '01a2' },
+    { type: 'text', id: 'item_5', text: 'Hi there!\n' },
+    { type: 'tool', id: 'item_6', label: 'Ran', detail: 'ls', state: 'running' },
+    { type: 'tool', id: 'item_6', label: 'Ran', detail: 'ls', state: 'done' },
+    { type: 'tool', id: 'item_7', label: 'Opened', detail: 'news', state: 'running' },
+    { type: 'tool', id: 'item_7', label: 'Opened', detail: 'news', state: 'failed' },
+    { type: 'tool', id: 'item_8', label: 'Edited', detail: 'a.txt, b.txt', state: 'done' },
+    { type: 'done' },
+  ])
+})
+
+test('a failed Codex turn says why, or the last error it gave', () => {
+  const parse = chat.codexParser()
+  assert.deepEqual([
+    { type: 'error', message: 'Reconnecting… 1/5' },
+    { type: 'error', message: '401 Unauthorized' },
+    { type: 'turn.failed', error: {} },
+  ].flatMap(parse), [{ type: 'error', message: '401 Unauthorized' }, { type: 'done' }])
+})
+
+// A stand-in for child_process.spawn: the child it made, and what it was given.
+function fakeSpawn() {
+  const made = []
+  const spawn = (file, args, options) => {
+    const child = new EventEmitter()
+    Object.assign(child, { file, args, options, stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), killed: [] })
+    child.stdin.setEncoding('utf8')
+    child.written = ''
+    child.stdin.on('data', (chunk) => { child.written += chunk })
+    child.kill = (signal) => { child.killed.push(signal); return true }
+    child.print = (event) => child.stdout.write(`${JSON.stringify(event)}\n`)
+    made.push(child)
+    return child
+  }
+  return { spawn, made }
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+test('a run gives its events as they come, in the folder and environment asked, the message on stdin', async () => {
+  const { spawn, made } = fakeSpawn()
+  const events = []
+  chat.run({ agent: 'claude', path: '/bin/claude', prompt: 'Hi', cwd: '/home', env: { PATH: '/x' }, session: 's0', onEvent: (event) => events.push(event), spawn })
+  const [child] = made
+  assert.equal(child.file, '/bin/claude')
+  assert.ok(child.args.includes('--resume'))
+  assert.equal(child.options.cwd, '/home')
+  assert.deepEqual(child.options.env, { PATH: '/x' })
+  await settle()
+  assert.equal(child.written, 'Hi')
+  // Split mid-line, and with noise that isn't JSON.
+  const line = JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1' })
+  child.stdout.write(`not json\n${line.slice(0, 10)}`)
+  child.stdout.write(`${line.slice(10)}\n`)
+  child.print({ type: 'result', subtype: 'success', is_error: false, result: 'ok' })
+  await settle()
+  child.emit('close', 0, null)
+  assert.deepEqual(events, [{ type: 'session', id: 's1' }, { type: 'done' }])
+})
+
+test('a run that ends without finishing says why, from its stderr', async () => {
+  const { spawn, made } = fakeSpawn()
+  const events = []
+  chat.run({ agent: 'codex', path: '/bin/codex', prompt: 'Hi', cwd: '/', env: {}, onEvent: (event) => events.push(event), spawn })
+  made[0].stderr.write('Reading prompt…\nError: not logged in\n')
+  await settle()
+  made[0].emit('close', 1, null)
+  assert.deepEqual(events, [{ type: 'error', message: 'Reading prompt…\nError: not logged in' }, { type: 'done' }])
+
+  const quiet = []
+  chat.run({ agent: 'codex', path: '/bin/codex', prompt: 'Hi', cwd: '/', env: {}, onEvent: (event) => quiet.push(event), spawn })
+  made[1].emit('close', null, 'SIGSEGV')
+  assert.deepEqual(quiet, [{ type: 'error', message: 'Codex stopped (SIGSEGV).' }, { type: 'done' }])
+
+  // One that can't start at all.
+  const missing = []
+  chat.run({ agent: 'codex', path: '/nowhere', prompt: 'Hi', cwd: '/', env: {}, onEvent: (event) => missing.push(event), spawn })
+  made[2].emit('error', new Error('spawn /nowhere ENOENT'))
+  made[2].emit('close', -2, null)
+  assert.deepEqual(missing, [{ type: 'error', message: 'spawn /nowhere ENOENT' }, { type: 'done' }])
+})
+
+test('a run stopped is killed, and ends stopped, without an error or what it said after', async () => {
+  const { spawn, made } = fakeSpawn()
+  const events = []
+  const handle = chat.run({ agent: 'claude', path: '/bin/claude', prompt: 'Hi', cwd: '/', env: {}, onEvent: (event) => events.push(event), spawn })
+  handle.stop()
+  handle.stop()
+  assert.deepEqual(made[0].killed, ['SIGTERM'])
+  made[0].print({ type: 'result', subtype: 'success', is_error: true, result: 'Interrupted' })
+  await settle()
+  made[0].emit('close', null, 'SIGTERM')
+  assert.deepEqual(events, [{ type: 'done', stopped: true }])
+})
+
+test('a conversation keeps each reply’s text and tool calls in order, as they stream', () => {
+  const conversation = chat.conversation('claude')
+  conversation.running = true
+  chat.addMessage(conversation, 'user', 'Hi')
+  chat.addMessage(conversation, 'agent')
+  for (const event of [
+    { type: 'session', id: 's1' },
+    { type: 'delta', id: 'a', text: 'Hel' },
+    { type: 'delta', id: 'a', text: 'lo' },
+    { type: 'tool', id: 't1', label: 'Ran', detail: 'ls', state: 'running' },
+    { type: 'tool', id: 't1', state: 'done' },
+    { type: 'tool', id: 't2', label: 'Opened', detail: 'x', state: 'running' },
+    { type: 'text', id: 'b', text: 'Done.' },
+    { type: 'done' },
+  ]) chat.apply(conversation, event)
+  const [user, reply] = conversation.messages
+  assert.equal(user.text, 'Hi')
+  assert.equal(conversation.session, 's1')
+  assert.equal(conversation.running, false)
+  assert.deepEqual(reply.parts, [
+    { kind: 'text', id: 'a', text: 'Hello' },
+    { kind: 'tool', id: 't1', label: 'Ran', detail: 'ls', state: 'done' },
+    // Still running when the reply ended, it finished with it.
+    { kind: 'tool', id: 't2', label: 'Opened', detail: 'x', state: 'done' },
+    { kind: 'text', id: 'b', text: 'Done.' },
+  ])
+  assert.equal(reply.error, null)
+  assert.equal(reply.stopped, false)
+})
+
+test('a reply stopped or failed says so', () => {
+  const conversation = chat.conversation('codex')
+  chat.addMessage(conversation, 'agent')
+  chat.apply(conversation, { type: 'tool', id: 't', label: 'Ran', detail: 'sleep 9', state: 'running' })
+  chat.apply(conversation, { type: 'done', stopped: true })
+  assert.equal(conversation.messages[0].stopped, true)
+  assert.equal(conversation.messages[0].parts[0].state, 'failed')
+  chat.addMessage(conversation, 'agent')
+  chat.apply(conversation, { type: 'error', message: 'Nope' })
+  assert.equal(conversation.messages[1].error, 'Nope')
+  // Nothing to add a reply's events to, nothing changes.
+  // Nor does a call's state, for a call never seen.
+  chat.apply(conversation, { type: 'tool', id: 'unseen', state: 'done' })
+  assert.equal(conversation.messages[1].parts.length, 0)
+  const empty = chat.conversation('codex')
+  chat.apply(empty, { type: 'text', id: 'a', text: 'x' })
+  assert.deepEqual(empty.messages, [])
+})
+
+test('the page the person is on goes with their message', () => {
+  assert.equal(chat.promptFor('Summarize this', null), 'Summarize this')
+  assert.equal(chat.promptFor('Summarize this', { title: 'News', url: 'https://example.com/a' }), 'Summarize this\n\n(In Lit, the person is looking at “News” <https://example.com/a>.)')
+  assert.equal(chat.promptFor('Hi', { title: '', url: 'https://example.com/' }), 'Hi\n\n(In Lit, the person is looking at <https://example.com/>.)')
+})
