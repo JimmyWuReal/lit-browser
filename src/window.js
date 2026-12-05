@@ -1117,7 +1117,7 @@ function createWindows({
       sync,
       show,
       reveal,
-      mayTakeFocus: () => win.isFocused() && !win.webContents.isFocused(),
+      mayTakeFocus: () => win.isFocused() && !win.webContents.isFocused() && !chatPanel.hasFocus(),
       focusToolbar(message) {
         win.webContents.focus()
         win.webContents.send(message)

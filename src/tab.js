@@ -22,7 +22,8 @@
 //   show(tab, focus) shows the active tab, its page or what stands in for it,
 //   and gives it focus unless `focus` is false; reveal() shows the pages on
 //   show, without moving focus; mayTakeFocus() says whether a page coming
-//   up may take focus (the window has it, and not its toolbar);
+//   up may take focus (the window has it, and not its toolbar or agent
+//   sidebar);
 //   focusToolbar(message) gives the toolbar focus, telling it where.
 //   The page's view: newView(webContents, tab) makes one, for `webContents`
 //   or a new page in the window's session; addView(view) puts it in the

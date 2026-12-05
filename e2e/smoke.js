@@ -1618,6 +1618,16 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await chat.executeJavaScript("window.lit.chatAsk('wait')")
   await waitFor(async () => runs().length === 3, 'the run to start')
   assert.equal((await chatState()).running, true)
+  // Browsing turned off, a run going on can't browse from then on.
+  const waiting = runs()[2]
+  const door = JSON.parse(waiting.args[waiting.args.indexOf('--mcp-config') + 1]).mcpServers.lit.env.LIT_AGENT_SOCKET
+  assert.equal(fs.existsSync(door), true)
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  await settings.executeJavaScript("window.lit.settings.set('chatBrowsing', false)")
+  await waitFor(() => !fs.existsSync(door), 'the run’s socket to close')
+  await settings.executeJavaScript("window.lit.settings.set('chatBrowsing', true)")
+  await lit(win, 'closePopup').catch(() => {})
   await chat.executeJavaScript('window.lit.chatStop()')
   shown = await reply()
   assert.equal(shown.messages.at(-1).stopped, true)
@@ -1632,7 +1642,10 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await chat.executeJavaScript("document.getElementById('set-up').click()")
   await waitFor(() => openedFiles.length === 1, 'Terminal to be opened')
   assert.equal(path.basename(openedFiles[0]), 'Set up Codex.command')
-  assert.match(fs.readFileSync(openedFiles[0], 'utf8'), /\nif ! codex login; then /)
+  // It signs in to the Codex Lit found, installing nothing.
+  const script = fs.readFileSync(openedFiles[0], 'utf8')
+  assert.ok(script.includes(`\nagent='${path.join(fakeBin, 'codex')}'\n`))
+  assert.match(script, /\nif ! "\$agent" login; then /)
   // New windows start with the agent chosen last.
   await waitFor(() => JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).chatAgent === 'codex', 'the choice to be saved')
   await chat.executeJavaScript("window.lit.chatChoose('claude')")

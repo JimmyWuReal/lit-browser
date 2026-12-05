@@ -31,14 +31,14 @@ const SETUP = {
   claude: {
     install: 'curl -fsSL https://claude.ai/install.sh | bash',
     installed: '$HOME/.local/bin',
-    signIn: 'claude auth login',
+    signIn: ['auth', 'login'],
     status: ['auth', 'status'],
   },
   codex: {
     // Without asking whether to start Codex, as signing in comes next.
     install: 'curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh',
     installed: '$HOME/.local/bin',
-    signIn: 'codex login',
+    signIn: ['login'],
     status: ['login', 'status'],
   },
 }
@@ -57,9 +57,13 @@ const MARK = '__LIT_ENV__'
 // What only the shell that printed its environment had.
 const SHELL_ONLY = new Set(['PWD', 'OLDPWD', 'SHLVL', '_'])
 
-// The script that sets up `id` in Terminal: installs it if it isn't on the
-// PATH, then signs in. It deletes itself as it starts.
-function setupScript(id) {
+// A word for the shell, as it is.
+const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`
+
+// The script that sets up `id` in Terminal: installs it unless Lit found it
+// at `file`, then signs in with that very one. It deletes itself as it
+// starts.
+function setupScript(id, file = null) {
   const { name, command } = AGENTS[id]
   const { install, installed, signIn } = SETUP[id]
   return [
@@ -71,14 +75,14 @@ function setupScript(id) {
     'clear',
     `echo "Setting up ${name} for Lit."`,
     'echo',
-    `if ! command -v ${command} >/dev/null 2>&1; then`,
-    `  echo "Installing ${name}…"`,
-    `  if ! ${install}; then echo; echo "${name} didn’t install. Scroll up to see why."; exit 1; fi`,
-    `  export PATH="${installed}:$PATH"`,
-    'fi',
-    'echo',
+    ...(file ? [`agent=${quoted(file)}`] : [
+      `echo "Installing ${name}…"`,
+      `if ! ${install}; then echo; echo "${name} didn’t install. Scroll up to see why."; exit 1; fi`,
+      `agent="${installed}/${command}"`,
+      'echo',
+    ]),
     `echo "Signing in to ${name}…"`,
-    `if ! ${signIn}; then echo; echo "${name} isn’t signed in. Click the button in Lit to try again."; exit 1; fi`,
+    `if ! "$agent" ${signIn.join(' ')}; then echo; echo "${name} isn’t signed in. Click the button in Lit to try again."; exit 1; fi`,
     'echo',
     `echo "All set. Go back to Lit to chat with ${name}. You can close this window."`,
     '',
@@ -163,10 +167,11 @@ function createAgentSetup({ folder, openPath, shell = process.env.SHELL || '/bin
   // couldn't, if so.
   async function setUp(id) {
     if (!SETUP[id]) return 'Unknown agent.'
+    const found = await locate(id, true)
     const file = path.join(folder(), `Set up ${AGENTS[id].name}.command`)
     try {
       fs.mkdirSync(folder(), { recursive: true })
-      fs.writeFileSync(file, setupScript(id), { mode: 0o700 })
+      fs.writeFileSync(file, setupScript(id, found), { mode: 0o700 })
       fs.chmodSync(file, 0o700)
     } catch {
       return `Lit couldn’t write ${file}.`

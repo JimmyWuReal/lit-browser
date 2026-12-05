@@ -80,32 +80,41 @@ test('a run gets the shell’s environment and the usual folders, and not the Cl
 })
 
 test('setting up opens Terminal on a script that installs the agent if need be, then signs in', async () => {
-  const { home, opened, setup } = setUp()
+  const { home, bin, opened, setup } = setUp({ installed: ['claude'] })
   assert.equal(await setup.setUp('codex'), null)
   const [file] = opened
   assert.equal(file, path.join(home, 'Lit', 'Set up Codex.command'))
   assert.equal(fs.statSync(file).mode & 0o777, 0o700)
   const script = fs.readFileSync(file, 'utf8')
   assert.match(script, /^#!\/bin\/zsh\n/)
-  assert.match(script, /if ! command -v codex >\/dev\/null 2>&1; then\n {2}echo "Installing Codex…"\n {2}if ! curl -fsSL https:\/\/chatgpt\.com\/codex\/install\.sh \| CODEX_NON_INTERACTIVE=1 sh; then /)
+  assert.match(script, /\necho "Installing Codex…"\nif ! curl -fsSL https:\/\/chatgpt\.com\/codex\/install\.sh \| CODEX_NON_INTERACTIVE=1 sh; then /)
   assert.match(script, /\nset -o pipefail\n/)
-  assert.match(script, /\nif ! codex login; then echo; echo "Codex isn’t signed in\. .*"; exit 1; fi\n/)
+  // Signing in to the one installed.
+  assert.match(script, /\nagent="\$HOME\/\.local\/bin\/codex"\n/)
+  assert.match(script, /\nif ! "\$agent" login; then echo; echo "Codex isn’t signed in\. .*"; exit 1; fi\n/)
+  // One Lit found is signed in to as it is, never installed again.
+  await setup.setUp('claude')
+  const found = fs.readFileSync(opened[1], 'utf8')
+  assert.doesNotMatch(found, /Installing/)
+  assert.ok(found.includes(`\nagent='${path.join(bin, 'claude')}'\n`))
+  assert.match(found, /\nif ! "\$agent" auth login; then /)
   assert.equal(await setup.setUp('gemini'), 'Unknown agent.')
   fs.rmSync(home, { recursive: true })
 })
 
-test('Claude Code’s setup uses its own installer and puts it on the PATH for signing in', () => {
+test('Claude Code’s setup uses its own installer and signs in to what it installed', () => {
   const script = setupScript('claude')
   assert.match(script, /curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash/)
-  assert.match(script, /export PATH="\$HOME\/\.local\/bin:\$PATH"/)
-  assert.match(script, /\nif ! claude auth login; then /)
+  assert.match(script, /\nagent="\$HOME\/\.local\/bin\/claude"\n/)
+  // A path Lit found is quoted for the shell.
+  assert.match(setupScript('claude', "/Users/o'neil/bin/claude"), /\nagent='\/Users\/o'\\''neil\/bin\/claude'\n/)
   // It deletes itself.
   assert.match(script, /\nrm -f -- "\$0"\n/)
 })
 
 test('a setup Terminal can’t open says why', async () => {
   const { home } = setUp()
-  const setup = createAgentSetup({ folder: () => path.join(home, 'Lit'), openPath: async () => 'No app', home, execFile: () => {} })
+  const setup = createAgentSetup({ folder: () => path.join(home, 'Lit'), openPath: async () => 'No app', home, execFile: (_file, _args, _options, callback) => callback(new Error('none')), systemFolders: [] })
   assert.equal(await setup.setUp('claude'), 'Lit couldn’t open Terminal: No app')
   fs.rmSync(home, { recursive: true })
 })

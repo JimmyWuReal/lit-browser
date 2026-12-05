@@ -200,6 +200,11 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       door?.close()
       return
     }
+    // Browsing turned off while it got ready.
+    if (door && !browsing()) {
+      door.close()
+      door = null
+    }
     entry.door = door
     // A session belongs to the folder it ran in; Claude Code can't resume
     // it from another.
@@ -280,8 +285,14 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     windowFocused() {
       if (shown && status && !ready(current)) check(true)
     },
-    // The tab on show, or a setting, changed.
-    changed: send,
+    // The tab on show, or a setting, changed. Browsing turned off, runs
+    // going on can't browse from then on.
+    changed() {
+      if (!browsing()) for (const entry of runs.values()) entry.door?.close()
+      send()
+    },
+    // Whether the person is in the sidebar, as when typing to an agent.
+    hasFocus: () => Boolean(view && !view.webContents.isDestroyed() && view.webContents.isFocused()),
     // The window closed: its runs stop, and its page closes.
     closeWindow() {
       closed = true
