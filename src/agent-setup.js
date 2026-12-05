@@ -76,7 +76,7 @@ function setupScript(id) {
     'fi',
     'echo',
     `echo "Signing in to ${name}…"`,
-    signIn,
+    `if ! ${signIn}; then echo; echo "${name} isn’t signed in. Click the button in Lit to try again."; exit 1; fi`,
     'echo',
     `echo "All set. Go back to Lit to chat with ${name}. You can close this window."`,
     '',

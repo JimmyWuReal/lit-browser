@@ -78,7 +78,7 @@ test('setting up opens Terminal on a script that installs the agent if need be, 
   const script = fs.readFileSync(file, 'utf8')
   assert.match(script, /^#!\/bin\/zsh\n/)
   assert.match(script, /if ! command -v codex >\/dev\/null 2>&1; then\n {2}echo "Installing Codex…"\n {2}if command -v brew/)
-  assert.match(script, /\ncodex login\n/)
+  assert.match(script, /\nif ! codex login; then echo; echo "Codex isn’t signed in\. .*"; exit 1; fi\n/)
   assert.equal(await setup.setUp('gemini'), 'Unknown agent.')
   fs.rmSync(home, { recursive: true })
 })
@@ -87,7 +87,7 @@ test('Claude Code’s setup uses its own installer and puts it on the PATH for s
   const script = setupScript('claude')
   assert.match(script, /curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash/)
   assert.match(script, /export PATH="\$HOME\/\.local\/bin:\$PATH"/)
-  assert.match(script, /\nclaude auth login\n/)
+  assert.match(script, /\nif ! claude auth login; then /)
   // It deletes itself.
   assert.match(script, /\nrm -f -- "\$0"\n/)
 })

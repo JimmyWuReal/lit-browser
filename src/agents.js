@@ -139,7 +139,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
   // `door.controls`.
   function connect(socket, door = null) {
     // `gone` aborts as it ends, closing a question about it.
-    const agent = { id: ++count, name: nameOf(null), client: {}, profile: door?.profile ?? null, window: door?.controls ?? null, last: null, ended: false, refused: null, key: '', socket, gone: new AbortController() }
+    const agent = { id: ++count, name: nameOf(null), client: {}, profile: door?.profile ?? null, window: door?.controls ?? null, door: Boolean(door), last: null, ended: false, refused: null, key: '', socket, gone: new AbortController() }
     const windowOpen = () => Boolean(agent.window) && isOpen(agent.window)
     agent.tabs = () => (windowOpen() ? agent.window.agentTabs(agent) : [])
     // The tab it picked or opened last, whichever tab the person looks at;
@@ -295,7 +295,8 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       // Only a socket it bound is its own to remove.
       const bound = closing.listening
       closing.close()
-      for (const agent of [...live]) end(agent)
+      // Those the sidebar started came in by doors of their own, which stay.
+      for (const agent of [...live]) if (!agent.door) end(agent)
       if (bound) {
         try {
           fs.rmSync(socketPath(), { force: true })

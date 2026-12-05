@@ -87,9 +87,9 @@
     .log { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 16px 16px; }
     .messages { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; list-style: none; }
     .message { min-width: 0; user-select: text; }
-    .message.is-user {
-      align-self: flex-end;
-      max-width: 88%;
+    .message.is-user { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; align-self: flex-end; max-width: 88%; }
+    .bubble {
+      max-width: 100%;
       padding: 7px 12px;
       border-radius: 16px 16px 4px 16px;
       color: var(--strong);
@@ -254,7 +254,33 @@
       color: var(--dim);
       font-size: 11.5px;
     }
-    .context-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* The page on show, to add to the next message: offered quietly, and
+       once added, its title and exact address, as they will be sent. */
+    .attach {
+      display: flex;
+      flex: 1;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      height: 22px;
+      padding: 0 8px 0 6px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: color 180ms ease-out, background-color 200ms ease;
+    }
+    .attach:hover { color: var(--strong); background: var(--hover); }
+    .attach svg { flex: 0 0 auto; }
+    .attach-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .attach[aria-pressed="true"] { color: var(--strong); background: var(--accent-soft); }
+    .attach .remove { display: none; }
+    .attach[aria-pressed="true"] .add { display: none; }
+    .attach[aria-pressed="true"] .remove { display: block; }
+    .spacer { flex: 1; }
+    .sent-page { max-width: 100%; padding: 0 4px; overflow: hidden; color: var(--dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
     .link-button {
       flex: 0 0 auto;
       padding: 0;
@@ -318,7 +344,14 @@
       </button>
     </div>
     <div class="context">
-      <span class="context-text" id="context"></span>
+      <button class="attach" id="attach" type="button" aria-pressed="false" hidden>
+        <svg class="add" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
+        <svg class="remove" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+        <span class="attach-text" id="attach-text"></span>
+      </button>
+      <span class="spacer"></span>
       <button class="link-button" id="settings" type="button">Settings</button>
     </div>
   </form>
@@ -338,7 +371,10 @@
     const setUpButton = document.getElementById('set-up')
     const input = document.getElementById('input')
     const sendButton = document.getElementById('send')
-    const context = document.getElementById('context')
+    const attach = document.getElementById('attach')
+    // The address of the page on show the next message goes with, if the
+    // person added it; never sent unless they did.
+    let attached = null
     let state = null
     // Messages drawn, by id: { root, drawn }, `drawn` being the JSON drawn.
     const drawnMessages = new Map()
@@ -462,7 +498,13 @@
     function drawMessage(message, last) {
       const root = el('li', `message is-${message.role}`)
       if (message.role === 'user') {
-        root.textContent = message.text
+        root.append(el('div', 'bubble', message.text))
+        // Under it, the page that went with it.
+        if (message.page) {
+          const sent = el('div', 'sent-page', `With “${message.page.title || message.page.url}”`)
+          sent.title = message.page.url
+          root.append(sent)
+        }
         return root
       }
       for (const part of message.parts) {
@@ -563,7 +605,8 @@
       holder.replaceChildren(...ideas.map((idea) => {
         const button = el('button', 'idea', idea)
         button.type = 'button'
-        button.addEventListener('click', () => api.chatAsk(idea))
+        // Those about the page take it with them.
+        button.addEventListener('click', () => api.chatAsk(idea, /this page/.test(idea) ? state.page?.url ?? null : null))
         return button
       }))
     }
@@ -600,9 +643,21 @@
       sendButton.setAttribute('aria-label', running ? 'Stop' : 'Send')
       sendButton.title = running ? 'Stop' : 'Send (↩)'
       sendButton.disabled = !running && (!input.value.trim() || input.disabled)
-      const parts = [state.page && `Sees ${state.page.host}`, state.browsing && 'Can browse here'].filter(Boolean)
-      context.textContent = parts.join(' · ')
-      context.title = state.page ? `Your messages tell ${agent.name} you’re on “${state.page.title}”` : ''
+      drawAttach()
+    }
+
+    function drawAttach() {
+      // Another page now: what was added isn't on show any more.
+      if (attached && attached !== state.page?.url) attached = null
+      attach.hidden = !state.page
+      if (!state.page) return
+      const on = attached === state.page.url
+      const name = state.page.title || state.page.url
+      attach.setAttribute('aria-pressed', String(on))
+      document.getElementById('attach-text').textContent = on ? `“${name}” · ${state.page.url.replace(/^https?:\/\//, '')}` : 'Add this page'
+      attach.title = on
+        ? `Your next message tells ${current().name} you’re on “${name}”, ${state.page.url}. Click to leave it out.`
+        : `Tell ${current().name} you’re on “${name}” with your next message`
     }
 
     function draw() {
@@ -638,10 +693,16 @@
       if (state.running) return api.chatStop()
       const text = input.value.trim()
       if (!text || input.disabled) return
-      api.chatAsk(text)
+      api.chatAsk(text, attached)
+      attached = null
       input.value = ''
       fit()
       drawComposer()
+    })
+    attach.addEventListener('click', () => {
+      attached = attached ? null : state.page?.url ?? null
+      drawAttach()
+      input.focus()
     })
     setUpButton.addEventListener('click', () => {
       settingUp.add(state.agent)

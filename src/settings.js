@@ -450,13 +450,6 @@ const SECTIONS = [
           default: true,
         },
         {
-          key: 'chatPageContext',
-          label: 'Tell agents which page you’re on',
-          description: 'Each message you send says the title and address of the tab on show, so you can ask about it.',
-          type: 'toggle',
-          default: true,
-        },
-        {
           key: 'chatFolder',
           label: 'Working folder',
           description: 'The folder agents work in: whose files they can read, and change if their own settings let them. ~ is your home folder.',

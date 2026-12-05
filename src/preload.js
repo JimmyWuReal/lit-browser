@@ -207,11 +207,13 @@ contextBridge.exposeInMainWorld('lit', {
   // agent, `installed` and `signedIn` null while not yet known (signedIn
   // also when it couldn't say); whether they are being looked for; why
   // setting one up failed, or null; whether agents may browse; the page
-  // they are told of, { title, host }, or null; and the conversation with
-  // the agent (see conversation in src/chat.js).
+  // on show that can go with a message, { title, url }, or null; and the
+  // conversation with the agent (see conversation in src/chat.js).
   onChatState: (callback) => on('chat-state', callback),
   onChatFocus: (callback) => ipcRenderer.on('chat-focus', () => callback()),
-  chatAsk: (text) => ipcRenderer.send('chat-ask', text),
+  // `withPage`: the address of the page shown as going with the message,
+  // or null.
+  chatAsk: (text, withPage = null) => ipcRenderer.send('chat-ask', text, withPage),
   chatStop: () => ipcRenderer.send('chat-stop'),
   chatReset: () => ipcRenderer.send('chat-reset'),
   chatChoose: (id) => ipcRenderer.send('chat-choose', id),

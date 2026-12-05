@@ -2,9 +2,9 @@
 // pages, where the person chats with Claude Code or Codex (src/chat.js).
 // It keeps the window's conversation with each agent, so switching agents
 // and back loses neither, and runs the agents: each message is one run,
-// in the Working folder setting's folder, told the page on show when Tell
-// agents which page you're on is on, and, while Let agents browse in this
-// window is on, with Lit's browser tools by a door of the run's own
+// in the Working folder setting's folder, told the page on show only when
+// the person adds it to that message, and, while Let agents browse for you
+// is on, with Lit's browser tools by a door of the run's own
 // (openDoor in src/agents.js), so its tabs open in this window. A window
 // closing stops its runs. Never in a private window, as the agents keep
 // their own history of each conversation.
@@ -39,7 +39,8 @@ function workingFolder(setting, home = os.homedir()) {
   return chosen.startsWith('~/') ? path.join(home, chosen.slice(2)) : path.resolve(home, chosen)
 }
 
-// The page to tell the agent about: a web page's title and address.
+// The page on show the person can add to a message: a web page's title
+// and address.
 const shareable = (tab) => (tab && /^https?:/i.test(tab.url) && !tab.error ? { title: tab.title, url: tab.url } : null)
 
 function createChatPanel({ win, profile, isPrivate, overlay, controls, active, addTab, layout, raise, focusPage, agentSetup, agents, bridge, changeSetting, openSettings }) {
@@ -59,11 +60,10 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
 
   const settings = () => profile.settings
   const browsing = () => settings().chatBrowsing
-  const page = () => (settings().chatPageContext ? shareable(active()) : null)
+  const page = () => shareable(active())
 
   // What the page draws (see onChatState in src/preload.js).
   function state() {
-    const sharing = page()
     return {
       agent: current,
       agents: Object.entries(chat.AGENTS).map(([id, { name }]) => ({
@@ -76,7 +76,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       checking,
       problem,
       browsing: browsing(),
-      page: sharing && { title: sharing.title, host: new URL(sharing.url).host },
+      page: page(),
       messages: conversations[current].messages,
       running: conversations[current].running,
     }
@@ -155,16 +155,20 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     return { ...area, width: left }
   }
 
-  async function ask(text) {
+  // Sends `text`, with the page on show when `withPage` is its address, as
+  // the sidebar showed it; a page since changed isn't added.
+  async function ask(text, withPage = null) {
     const id = current
+    const shown = page()
+    const attached = withPage && shown?.url === withPage ? shown : null
     const conversation = conversations[id]
     text = typeof text === 'string' ? text.trim() : ''
     if (!text || conversation.running || closed) return
     conversation.running = true
-    chat.addMessage(conversation, 'user', text)
+    chat.addMessage(conversation, 'user', text, attached)
     const reply = chat.addMessage(conversation, 'agent')
     // The run, once it has started; until then, stop() ends it here.
-    const entry = { handle: null }
+    const entry = { handle: null, door: null }
     runs.set(id, entry)
     const mine = () => runs.get(id) === entry
     send()
@@ -196,6 +200,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       door?.close()
       return
     }
+    entry.door = door
     // A session belongs to the folder it ran in; Claude Code can't resume
     // it from another.
     if (conversation.cwd !== cwd) conversation.session = null
@@ -204,7 +209,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     entry.handle = chat.run({
       agent: id,
       path: file,
-      prompt: chat.promptFor(text, page()),
+      prompt: chat.promptFor(text, attached),
       cwd,
       env,
       session: conversation.session,
@@ -222,10 +227,12 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     })
   }
 
-  // Stops `id`'s run, the current agent's by default.
+  // Stops `id`'s run, the current agent's by default. It can't browse from
+  // then on, however long it takes to end.
   function stop(id = current) {
     const entry = runs.get(id)
     if (!entry) return
+    entry.door?.close()
     if (entry.handle) return entry.handle.stop()
     runs.delete(id)
     chat.apply(conversations[id], { type: 'done', stopped: true })

@@ -213,8 +213,12 @@ test('a run stopped is killed, and ends stopped, without an error or what it sai
   assert.deepEqual(made[0].killed, ['SIGTERM'])
   made[0].print({ type: 'result', subtype: 'success', is_error: true, result: 'Interrupted' })
   await settle()
-  made[0].emit('close', null, 'SIGTERM')
+  // Done as it exits, though something it started may still hold its output.
+  made[0].emit('exit', null, 'SIGTERM')
   assert.deepEqual(events, [{ type: 'done', stopped: true }])
+  made[0].emit('close', null, 'SIGTERM')
+  assert.equal(events.length, 1)
+  assert.equal(made[0].options.detached, true)
 })
 
 test('a conversation keeps each reply’s text and tool calls in order, as they stream', () => {
@@ -266,7 +270,11 @@ test('a reply stopped or failed says so', () => {
   assert.deepEqual(empty.messages, [])
 })
 
-test('the page the person is on goes with their message', () => {
+test('the page the person added goes with their message, and is kept with it', () => {
+  const conversation = chat.conversation('codex')
+  const page = { title: 'News', url: 'https://example.com/a' }
+  assert.deepEqual(chat.addMessage(conversation, 'user', 'Summarize this', page).page, page)
+  assert.equal(chat.addMessage(conversation, 'user', 'Thanks').page, null)
   assert.equal(chat.promptFor('Summarize this', null), 'Summarize this')
   assert.equal(chat.promptFor('Summarize this', { title: 'News', url: 'https://example.com/a' }), 'Summarize this\n\n(In Lit, the person is looking at “News” <https://example.com/a>.)')
   assert.equal(chat.promptFor('Hi', { title: '', url: 'https://example.com/' }), 'Hi\n\n(In Lit, the person is looking at <https://example.com/>.)')

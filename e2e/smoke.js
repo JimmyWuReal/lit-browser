@@ -1552,7 +1552,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   let shown = await chatState()
   assert.equal(shown.agent, 'claude')
   assert.deepEqual(shown.agents.map(({ id, installed, signedIn }) => [id, installed, signedIn]), [['claude', true, true], ['codex', true, false]])
-  assert.deepEqual(shown.page, { title: 'Context', host: new URL(base).host })
+  assert.deepEqual(shown.page, { title: 'Context', url: `${base}/page/Context` })
   assert.equal(shown.browsing, true)
   assert.equal(await chat.executeJavaScript("document.getElementById('setup').hidden"), true)
 
@@ -1561,12 +1561,19 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
     const now = await chatState()
     return !now.running && now.messages.at(-1)?.role === 'agent' && now
   }, 'the reply')
-  // A message, with the page it was sent from; the reply streams in, drawn
-  // as Markdown.
-  await chat.executeJavaScript("window.lit.chatAsk('Hello there')")
+  // A message, typed and sent; with the page added, which goes with it
+  // (and only it). The reply streams in, drawn as Markdown.
+  await chat.executeJavaScript(`
+    document.getElementById('attach').click()
+    document.getElementById('input').value = 'Hello there'
+    document.getElementById('composer').requestSubmit()
+    document.getElementById('attach').getAttribute('aria-pressed')
+  `).then((pressed) => assert.equal(pressed, 'false', 'Sent with the message, then off'))
   shown = await reply()
+  assert.deepEqual(shown.messages.at(-2).page, { title: 'Context', url: `${base}/page/Context` })
   assert.deepEqual(shown.messages.at(-1).parts.map((part) => part.text), ['You said: **Hello there**'])
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-agent strong')?.textContent"), 'Hello there')
+  assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user .sent-page')?.textContent"), 'With “Context”')
   let [run] = runs()
   assert.equal(run.name, 'claude')
   assert.match(run.prompt, /^Hello there\n\n\(In Lit, the person is looking at “Context” <http:\/\/127\.0\.0\.1:\d+\/page\/Context>\.\)$/)
@@ -1588,6 +1595,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   assert.ok(tabs.every((tab) => tab.agent === null))
   // It went on with the same session.
   run = runs()[1]
+  assert.equal(run.prompt, `browse ${base}/page/Browsed`, 'No page unless added')
   assert.deepEqual(run.args.slice(run.args.indexOf('--resume'), run.args.indexOf('--resume') + 2), ['--resume', `session-${runs()[0].pid}`])
 
   // Stop ends a run that is still going.
@@ -1608,7 +1616,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await chat.executeJavaScript("document.getElementById('set-up').click()")
   await waitFor(() => openedFiles.length === 1, 'Terminal to be opened')
   assert.equal(path.basename(openedFiles[0]), 'Set up Codex.command')
-  assert.match(fs.readFileSync(openedFiles[0], 'utf8'), /\ncodex login\n/)
+  assert.match(fs.readFileSync(openedFiles[0], 'utf8'), /\nif ! codex login; then /)
   // New windows start with the agent chosen last.
   await waitFor(() => JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).chatAgent === 'codex', 'the choice to be saved')
   await chat.executeJavaScript("window.lit.chatChoose('claude')")

@@ -477,3 +477,18 @@ test('an agent let in by a door can’t open a window once its own is gone', asy
   door.close()
   fs.rmSync(folder, { recursive: true })
 })
+
+test('turning Allow agents off leaves an agent let in by a door working', async () => {
+  const { agents, windows, folder } = setUp()
+  const controls = windows.createWindow({ profile: PROFILES[0], url: 'https://mine.example/' })
+  const door = await agents.openDoor({ profile: PROFILES[0], controls })
+  const client = await connect(door.socketPath)
+  agents.enable(true)
+  await listening(agents)
+  agents.enable(false)
+  const opened = await client.call('open', { url: 'https://example.com/' })
+  assert.ok(!opened.isError, opened.content[0].text)
+  door.close()
+  await client.closed
+  fs.rmSync(folder, { recursive: true })
+})

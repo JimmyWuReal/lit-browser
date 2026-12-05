@@ -185,7 +185,9 @@ const PARSERS = { claude: claudeParser, codex: codexParser }
 // calling `onEvent` with each event (see the parsers) and ending with one
 // { type: 'done' } whatever happens, an error before it if the run failed.
 // `session` and `lit` are as for argsFor. Answers { stop() }; a stopped run
-// ends with { type: 'done', stopped: true } and no error.
+// ends with { type: 'done', stopped: true } and no error, once its process
+// has exited, whatever else still holds its output. It runs in a process
+// group of its own, so stopping it stops what it started too.
 function run({ agent, path, prompt, cwd, env, session = null, lit = null, onEvent, spawn = childProcess.spawn }) {
   const parse = PARSERS[agent]()
   let ended = false
@@ -206,7 +208,7 @@ function run({ agent, path, prompt, cwd, env, session = null, lit = null, onEven
 
   let child
   try {
-    child = spawn(path, argsFor(agent, { session, lit }), { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+    child = spawn(path, argsFor(agent, { session, lit }), { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
   } catch (error) {
     setImmediate(() => { emit({ type: 'error', message: error.message }); emit({ type: 'done' }) })
     return { stop() {} }
@@ -239,6 +241,7 @@ function run({ agent, path, prompt, cwd, env, session = null, lit = null, onEven
     emit({ type: 'done' })
   }
   child.on('error', (error) => finish(error.message))
+  child.on('exit', () => { if (stopped) finish() })
   child.on('close', (code, signal) => finish(code === 0 ? null : stderr.trim().split('\n').slice(-6).join('\n') || `${AGENTS[agent].name} stopped (${signal ?? `exit code ${code}`}).`))
   child.stdin.on('error', () => {})
   child.stdin.end(prompt)
@@ -247,15 +250,22 @@ function run({ agent, path, prompt, cwd, env, session = null, lit = null, onEven
     stop() {
       if (ended || stopped) return
       stopped = true
-      child.kill('SIGTERM')
-      killTimer = setTimeout(() => child.kill('SIGKILL'), STOP_TIME)
+      const kill = (signal) => {
+        try {
+          process.kill(-child.pid, signal)
+        } catch {
+          child.kill(signal)
+        }
+      }
+      kill('SIGTERM')
+      killTimer = setTimeout(() => kill('SIGKILL'), STOP_TIME)
     },
   }
 }
 
 // A window's conversation with one agent, as the sidebar draws it:
 // { agent, session, running, messages }, each message { id, role: 'user',
-// text } or { id, role: 'agent', parts, error, stopped }, `parts` being
+// text, page } (`page` the { title, url } that went with it, or null) or { id, role: 'agent', parts, error, stopped }, `parts` being
 // its blocks of text ({ kind: 'text', id, text }) and tool calls ({ kind:
 // 'tool', id, label, detail, state }) in order. `apply` adds one of a run's
 // events to the agent's message last added.
@@ -264,8 +274,8 @@ function conversation(agent) {
 }
 
 let nextMessage = 0
-function addMessage(chat, role, text = '') {
-  const message = role === 'user' ? { id: ++nextMessage, role, text } : { id: ++nextMessage, role, parts: [], error: null, stopped: false }
+function addMessage(chat, role, text = '', page = null) {
+  const message = role === 'user' ? { id: ++nextMessage, role, text, page } : { id: ++nextMessage, role, parts: [], error: null, stopped: false }
   chat.messages.push(message)
   return message
 }
