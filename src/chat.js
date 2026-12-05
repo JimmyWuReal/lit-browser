@@ -323,7 +323,7 @@ function promptFor(text, page) {
 }
 
 // The model picker under the sidebar's message field. `models` is what the
-// agent offers ([{ id, name }], see models in src/agent-setup.js) and
+// agent offers ([{ id, name, note? }], see models in src/agent-setup.js) and
 // `chosen` the model setting's value. modelName is what the picker shows;
 // modelMenu its menu's items: the agent's default, the one chosen if the
 // agent doesn't list it (a full name typed in Settings), each model
@@ -335,13 +335,13 @@ function modelName(models, chosen) {
 }
 
 function modelMenu(agent, models, chosen) {
-  const item = (label, value) => ({ label, command: 'model', arg: value, checked: value === chosen })
+  const item = (label, value, note) => ({ label, ...(note && { sublabel: note }), command: 'model', arg: value, checked: value === chosen })
   const listed = models.some((model) => model.id === chosen)
   return [
     item(`${AGENTS[agent].name}’s Default`, ''),
     { type: 'separator' },
     ...(chosen && !listed ? [item(chosen, chosen)] : []),
-    ...models.map((model) => item(model.name, model.id)),
+    ...models.map((model) => item(model.name, model.id, model.note)),
     { type: 'separator' },
     { label: 'Other…', command: 'settings' },
   ]

@@ -35,9 +35,11 @@ const SETUP = {
     signIn: ['auth', 'login'],
     status: ['auth', 'status'],
     // Its aliases, each for the latest model of its kind, so the list
-    // needn't change as new ones come out.
+    // needn't change as new ones come out. On some plans Fable bills to
+    // usage credits, which `claude -p` never asks before doing, so its
+    // `note` says so where it is picked.
     models: [
-      { id: 'fable', name: 'Fable' },
+      { id: 'fable', name: 'Fable', note: 'May bill to usage credits, without asking' },
       { id: 'opus', name: 'Opus' },
       { id: 'sonnet', name: 'Sonnet' },
       { id: 'haiku', name: 'Haiku' },
