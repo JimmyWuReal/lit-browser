@@ -68,6 +68,8 @@ contextBridge.exposeInMainWorld('lit', {
   onDropClear: (callback) => ipcRenderer.on('drop-clear', () => callback()),
   // The tab sidebar's width, as chosen; narrow windows show it narrower.
   onSidebarWidth: (callback) => on('sidebar-width', callback),
+  // The room the agent sidebar takes from the pages' right while it shows.
+  onChatRoom: (callback) => on('chat-room', callback),
   // Drags the tab sidebar's edge to x in the window, saving it on release
   // (`done`), or resets its width (null); or moves it with ← (-1) or → (1).
   resizeSidebar: (x, done = false) => ipcRenderer.send('sidebar-resize', x, done),

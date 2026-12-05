@@ -141,13 +141,19 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     return view
   }
 
+  // Opening adds its view, which stays once it has, hidden while closed,
+  // so closing can slide it out (see place).
+  let added = false
   function open() {
     if (isPrivate || closed) return
     const panel = viewOf()
-    if (!shown) {
-      shown = true
+    if (!added) {
+      added = true
       win.contentView.addChildView(panel)
       raise()
+    }
+    if (!shown) {
+      shown = true
       layout()
     }
     panel.webContents.focus()
@@ -160,21 +166,28 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   function close() {
     if (!shown) return
     shown = false
-    win.contentView.removeChildView(view)
     layout()
     focusPage()
   }
 
   // Where the panel goes, given the pages' room { x, y, width, height }:
-  // answers the room left for the pages. `framed` pages leave `gap` between.
-  function place(area, { framed, gap, radius, hidden }) {
-    if (!shown) return area
-    view.setVisible(!hidden)
-    if (hidden) return area
+  // answers the room left for the pages. It runs from `top`, the strip's
+  // bottom, beside the toolbar's rows under it, to the pages' bottom, as
+  // the tab sidebar does at the left. `framed` pages leave `gap` between.
+  // `shown` is how far in it is, 0 to 1, between the two while it slides in
+  // or out (see slideChat in src/window.js): it keeps its width and slides
+  // in from the right, the pages giving way as it comes.
+  let room = 0
+  function place(area, { top, framed, gap, radius, hidden, shown: fraction }) {
     const width = Math.min(PANEL_WIDTH, Math.round(area.width / 2))
     const between = framed ? gap : 0
-    const left = Math.max(area.width - width - between, 0)
-    view.setBounds({ x: area.x + left + between, y: area.y, width, height: area.height })
+    // The room it takes from the pages, all the way in, for the toolbar.
+    room = width + between
+    if (!view) return area
+    view.setVisible(!hidden && fraction > 0)
+    if (hidden || fraction === 0) return area
+    const left = Math.max(area.width - Math.round(room * fraction), 0)
+    view.setBounds({ x: area.x + left + between, y: top, width, height: Math.max(area.y + area.height - top, 0) })
     view.setBorderRadius(framed ? radius : 0)
     return { ...area, width: left }
   }
@@ -275,6 +288,8 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     close,
     toggle: () => (shown ? close() : open()),
     place,
+    // The room it takes from the pages' right while it shows, as last laid out.
+    room: () => room,
     ask,
     stop,
     // Stop, in the strip: every run here.

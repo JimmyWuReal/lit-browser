@@ -241,6 +241,13 @@ function createWindows({
     let besideSidebar = false
     let sidebarShown = 0
     let slideTimer = null
+    // The same for the agent sidebar at the pages' right: whether it shows,
+    // and how far in it is (see slideChat).
+    let besideChat = false
+    let chatShown = 0
+    let chatSlideTimer = null
+    // The room it takes, as the toolbar was last sent it.
+    let sentChatRoom = null
     let lastTabsAt = tabsPlace(profile.settings)
     // The sidebar's width while its edge is being dragged, before it is saved
     // as the setting, and the width the toolbar was last sent to draw it at.
@@ -296,7 +303,11 @@ function createWindows({
       if (beside !== besideSidebar || panes !== shownPanes) hideFillList()
       const moved = beside !== besideSidebar
       if (moved) slideSidebar(beside, slides)
-      if (top !== pageTop || frame !== framed || moved || panes !== shownPanes || chosenSidebar() !== sentSidebar) { pageTop = top; framed = frame; layout() }
+      // The agent sidebar always slides, as the toolbar's room for it does.
+      const chatBeside = chatPanel.isOpen()
+      const chatMoved = chatBeside !== besideChat
+      if (chatMoved) slideChat(chatBeside)
+      if (top !== pageTop || frame !== framed || moved || chatMoved || panes !== shownPanes || chosenSidebar() !== sentSidebar) { pageTop = top; framed = frame; layout() }
       else reveal()
       // Extensions' idea of the window's active tab follows Lit's.
       const page = !isPrivate && current?.page && !current.page.isDestroyed() ? current.page : null
@@ -376,7 +387,10 @@ function createWindows({
       area = { x: pageLeft + inset, y: pageTop, width: Math.max(width - pageLeft - 2 * inset, 0), height: Math.max(height - pageTop - inset, 0) }
       // The agent sidebar takes the pages' right, up to half of it, and an
       // extension's side panel goes left of it. Not beside a full screen page.
-      area = chatPanel.place(area, { framed, gap: SPLIT_GAP, radius: PAGE_RADIUS, hidden: active()?.fullScreen === 'on' })
+      const stripBottom = tabsPlace(profile.settings) === 'top' ? STRIP_HEIGHT : SIDE_BAR_HEIGHT
+      area = chatPanel.place(area, { top: stripBottom, framed, gap: SPLIT_GAP, radius: PAGE_RADIUS, hidden: active()?.fullScreen === 'on', shown: chatShown })
+      // The toolbar's rows under the strip leave it this much room.
+      if (chatPanel.room() !== sentChatRoom) { sentChatRoom = chatPanel.room(); win.webContents.send('chat-room', sentChatRoom) }
       // An extension's side panel takes the pages' right, up to half of it.
       if (sidePanel) {
         const panelWidth = Math.min(SIDE_PANEL_WIDTH, Math.round(area.width / 2))
@@ -444,18 +458,30 @@ function createWindows({
     function slideSidebar(beside, slides) {
       besideSidebar = beside
       clearInterval(slideTimer)
-      slideTimer = null
-      const from = sidebarShown
-      const to = beside ? 1 : 0
-      if (!slides || systemPreferences.getAnimationSettings?.().prefersReducedMotion) { sidebarShown = to; return }
+      slideTimer = slide(sidebarShown, beside ? 1 : 0, slides, (value) => { sidebarShown = value })
+    }
+    // The agent sidebar coming in at the pages' right (`beside`) or going,
+    // as the tab sidebar does at their left.
+    function slideChat(beside) {
+      besideChat = beside
+      clearInterval(chatSlideTimer)
+      chatSlideTimer = slide(chatShown, beside ? 1 : 0, true, (value) => { chatShown = value })
+    }
+    // Moves a value from `from` to `to` (each 0 to 1), set with `set`: with
+    // `slides` over SIDEBAR_SLIDE_MS, laying out each frame, and answering
+    // its timer; otherwise, or when the system asks for reduced motion, at
+    // once (the caller lays out).
+    function slide(from, to, slides, set) {
+      if (!slides || systemPreferences.getAnimationSettings?.().prefersReducedMotion) { set(to); return null }
       const start = Date.now()
-      slideTimer = setInterval(() => {
-        if (win.isDestroyed()) { clearInterval(slideTimer); return }
+      const timer = setInterval(() => {
+        if (win.isDestroyed()) { clearInterval(timer); return }
         const t = Math.min((Date.now() - start) / SIDEBAR_SLIDE_MS, 1)
-        sidebarShown = from + (to - from) * easeOut(t)
-        if (t === 1) { clearInterval(slideTimer); slideTimer = null }
+        set(from + (to - from) * easeOut(t))
+        if (t === 1) clearInterval(timer)
         layout()
       }, 1000 / 60)
+      return timer
     }
 
     // Shows the pages on show, and hides the rest: the active tab's, or all
@@ -1557,7 +1583,7 @@ function createWindows({
     })
     // The toolbar asks for the tabs once it has loaded (and again if reloaded).
     // What was sent before the toolbar loaded never reached it.
-    win.webContents.on('did-finish-load', () => { sentSidebar = null; sentBackground = undefined; layout(); sync(); sendShortcuts(); sendQuickSearch(); sendBackground(); sendBookmarks(); sendTiles(); sendDownloads(); sendProfile() })
+    win.webContents.on('did-finish-load', () => { sentSidebar = null; sentChatRoom = null; sentBackground = undefined; layout(); sync(); sendShortcuts(); sendQuickSearch(); sendBackground(); sendBookmarks(); sendTiles(); sendDownloads(); sendProfile() })
     win.on('closed', () => {
       openWindows.delete(controls)
       dropShare()

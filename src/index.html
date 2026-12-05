@@ -32,6 +32,7 @@
       display: flex;
       align-items: center;
       gap: 4px;
+      margin-right: calc(-1 * var(--chat));
       padding: 0 var(--edge) 0 80px;
       -webkit-app-region: drag;
     }
@@ -381,7 +382,16 @@
     body.vertical { --rail: min(var(--sidebar-width, 220px), 100vw - 480px); --side: var(--rail); padding-left: var(--side); }
     @media (max-width: 699px) { body.vertical { --rail: 48px; } }
     body.vertical.no-tabs { --side: 0px; }
-    body.sliding { transition: --side 260ms var(--settle); }
+    /* The agent sidebar down the window's right, under the strip, as the
+       tab sidebar is down its left (src/chat.html, a view main lays out
+       there): the rows under the strip move left of it, a blank tab's
+       search box and a failed one's error page with them. --chat is the
+       room it takes, --chat-room from main while it shows; showing and
+       hiding it slides it as the tab sidebar does. */
+    @property --chat { syntax: '<length>'; inherits: true; initial-value: 0px; }
+    body { --chat: 0px; padding-right: var(--chat); }
+    body.chat-open { --chat: var(--chat-room, 0px); }
+    body.sliding { transition: --side 260ms var(--settle), --chat 260ms var(--settle); }
     /* The address row moves up into the strip (see .bar-slot), which is a
        little taller so the row keeps a gap above the pages and off the
        window's top edge (SIDE_BAR_DROP in window.js, which moves the
@@ -814,7 +824,7 @@
        doesn't fit is listed by the button at its end. */
     .bookmarks { display: none; height: 34px; align-items: center; gap: 2px; padding: 0 var(--edge) 6px; }
     .bookmarks.is-open { display: flex; }
-    .home .bookmarks { position: absolute; top: var(--strip-height); left: var(--side); right: 0; z-index: 1; }
+    .home .bookmarks { position: absolute; top: var(--strip-height); left: var(--side); right: var(--chat); z-index: 1; }
     .bookmark-list { position: relative; flex: 1; min-width: 0; height: 28px; display: flex; gap: 2px; overflow: hidden; }
     .bookmark {
       position: relative;
@@ -1604,6 +1614,11 @@
       sidebarButton.setAttribute('aria-pressed', String(tabsAt === 'side'))
       sidebarButton.dataset.name = tabsAt === 'side' ? 'Hide Tab Sidebar' : 'Show Tab Sidebar'
       labelShortcut(sidebarButton)
+      // The agent sidebar slides in or out, as the tab sidebar does.
+      if (Boolean(next.chatOpen) !== document.body.classList.contains('chat-open')) {
+        slideSidebar()
+        document.body.classList.toggle('chat-open', Boolean(next.chatOpen))
+      }
       chatButton.setAttribute('aria-pressed', String(Boolean(next.chatOpen)))
       chatButton.dataset.name = next.chatOpen ? 'Hide Agent Sidebar' : 'Show Agent Sidebar'
       labelShortcut(chatButton)
@@ -2368,6 +2383,7 @@
     const sidebarAt = () => sidebarEdge.getBoundingClientRect().left + sidebarEdge.offsetWidth / 2
     let edgeGrab = 0
     let edgeAt = null
+    window.lit.onChatRoom((room) => document.body.style.setProperty('--chat-room', `${room}px`))
     window.lit.onSidebarWidth((width) => {
       document.body.style.setProperty('--sidebar-width', `${width}px`)
       sidebarEdge.setAttribute('aria-valuenow', String(width))
