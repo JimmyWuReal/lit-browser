@@ -1350,12 +1350,14 @@ function createWindows({
       },
       // An agent's tabs here (see src/agents.js): those it opened, and those
       // their pages opened, less any closing; whether a page is one of an
-      // agent's; whether any agent works here; how many tabs the window has; a new one, on `url`, made
+      // agent's; whether an agent works here in a window of its own (not one
+      // from the agent sidebar, which works in the person's window); how
+      // many tabs the window has; a new one, on `url`, made
       // active without taking focus; loading `url` in one; and, once the
       // agent is gone, its tabs left as plain ones.
       agentTabs: (agent) => tabs.filter((tab) => tab.agent === agent && !tab.closedByUser),
       isAgentPage: (contents) => Boolean(tabOf(contents)?.agent),
-      hasAgents: () => agentsHere.size > 0,
+      hasAgents: () => [...agentsHere].some((agent) => !agent.door),
       tabCount: () => tabs.length,
       openAgentTab(agent, url) {
         agentsHere.add(agent)

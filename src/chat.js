@@ -194,13 +194,11 @@ function run({ agent, path, prompt, cwd, env, session = null, lit = null, onEven
   let failed = false
   let stopped = false
   let stderr = ''
-  let killTimer = null
   const emit = (event) => {
     if (ended) return
     if (event.type === 'error') failed = true
     if (event.type === 'done') {
       ended = true
-      clearTimeout(killTimer)
       return onEvent(stopped ? { type: 'done', stopped: true } : event)
     }
     onEvent(event)
@@ -258,7 +256,9 @@ function run({ agent, path, prompt, cwd, env, session = null, lit = null, onEven
         }
       }
       kill('SIGTERM')
-      killTimer = setTimeout(() => kill('SIGKILL'), STOP_TIME)
+      // Whether or not the agent has gone by then, as what it started may
+      // linger in its group.
+      setTimeout(() => kill('SIGKILL'), STOP_TIME).unref()
     },
   }
 }

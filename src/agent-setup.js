@@ -22,23 +22,20 @@ const os = require('node:os')
 const path = require('node:path')
 const { AGENTS } = require('./chat')
 
-// How each agent is installed and signed in to, in Terminal, and how Lit
-// asks whether it is signed in (exiting 0 when it is).
+// How each agent is installed (by its own installer, which needs nothing
+// else, putting it in `installed`) and signed in to, in Terminal, and how
+// Lit asks whether it is signed in (exiting 0 when it is).
 const SETUP = {
   claude: {
     install: 'curl -fsSL https://claude.ai/install.sh | bash',
-    // Where that installer puts it.
     installed: '$HOME/.local/bin',
     signIn: 'claude auth login',
     status: ['auth', 'status'],
   },
   codex: {
-    install: [
-      'if command -v brew >/dev/null 2>&1; then brew install --cask codex',
-      'elif command -v npm >/dev/null 2>&1; then npm install -g @openai/codex',
-      'else echo "Codex installs with Homebrew (https://brew.sh) or npm (https://nodejs.org). Install one of them, then try again."; exit 1; fi',
-    ].join('\n'),
-    installed: '',
+    // Without asking whether to start Codex, as signing in comes next.
+    install: 'curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh',
+    installed: '$HOME/.local/bin',
     signIn: 'codex login',
     status: ['login', 'status'],
   },
@@ -65,14 +62,15 @@ function setupScript(id) {
     '#!/bin/zsh',
     `# Written by Lit to set up ${name} for its agent sidebar.`,
     'rm -f -- "$0"',
+    // A download that fails fails the install, not just the shell after it.
+    'set -o pipefail',
     'clear',
     `echo "Setting up ${name} for Lit."`,
     'echo',
     `if ! command -v ${command} >/dev/null 2>&1; then`,
     `  echo "Installing ${name}…"`,
-    install.split('\n').map((line) => `  ${line}`).join('\n'),
-    `  if [ $? -ne 0 ]; then echo; echo "${name} didn’t install. Scroll up to see why."; exit 1; fi`,
-    ...(installed ? [`  export PATH="${installed}:$PATH"`] : []),
+    `  if ! ${install}; then echo; echo "${name} didn’t install. Scroll up to see why."; exit 1; fi`,
+    `  export PATH="${installed}:$PATH"`,
     'fi',
     'echo',
     `echo "Signing in to ${name}…"`,

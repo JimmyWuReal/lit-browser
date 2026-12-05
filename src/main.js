@@ -144,8 +144,9 @@ function openProfile({ id, name, color }) {
 
 const windowsOf = (profile) => [...openWindows].filter((controls) => controls.profile === profile)
 // The profile's windows the person browses in, newest last, for what comes
-// to Lit from outside a window: not private ones, nor an agent's while it
-// works there (see src/agents.js).
+// to Lit from outside a window: not private ones, nor an agent's own while
+// it works there (see src/agents.js). One whose sidebar agent browses is
+// still theirs.
 const browsingWindowsOf = (profile) => windowsOf(profile).filter((controls) => !controls.isPrivate && !controls.hasAgents())
 // Settings every profile shares: Keyboard Shortcuts, and those marked
 // `shared` in src/settings.js.

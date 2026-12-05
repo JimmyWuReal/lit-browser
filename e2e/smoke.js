@@ -1561,6 +1561,16 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
     const now = await chatState()
     return !now.running && now.messages.at(-1)?.role === 'agent' && now
   }, 'the reply')
+  // A suggestion about the page fills in the message field and adds the
+  // page, sending nothing; the chip under the field takes it out again.
+  const pressed = () => chat.executeJavaScript("document.getElementById('attach').getAttribute('aria-pressed')")
+  await chat.executeJavaScript("[...document.querySelectorAll('.idea')].find((idea) => /this page/.test(idea.textContent)).click()")
+  assert.match(await chat.executeJavaScript("document.getElementById('input').value"), /this page/)
+  assert.equal(await pressed(), 'true')
+  await chat.executeJavaScript("document.getElementById('attach').click()")
+  assert.equal(await pressed(), 'false')
+  assert.equal(fs.existsSync(agentRuns), false, 'Nothing sent')
+
   // A message, typed and sent; with the page added, which goes with it
   // (and only it). The reply streams in, drawn as Markdown.
   await chat.executeJavaScript(`
@@ -1585,13 +1595,17 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   // while it works, and the person's once it has answered.
   await chat.executeJavaScript(`window.lit.chatAsk(${JSON.stringify(`browse ${base}/page/Browsed`)})`)
   await waitFor(async () => (await state(win)).tabs.some((tab) => tab.agent === 'Claude Code' && tab.url.endsWith('/page/Browsed')), 'the agent’s tab here')
+  // The window is still the person's: a link from another app opens in it.
+  const external = `${base}/page/Elsewhere`
+  app.emit('open-url', { preventDefault() {} }, external)
+  await waitFor(async () => (await state(win)).tabs.some((tab) => tab.url === external), 'the link in this window')
   shown = await reply()
   const parts = shown.messages.at(-1).parts
   assert.deepEqual(parts.map((part) => [part.kind, part.label ?? part.text, part.state ?? null]), [['tool', 'Opened', 'done'], ['text', 'Opened Browsed', null]])
   assert.equal(shown.messages.at(-1).error, null)
   await waitFor(async () => (await state(win)).agents.length === 0, 'the agent to go')
   const tabs = (await state(win)).tabs
-  assert.equal(tabs.length, 2)
+  assert.equal(tabs.length, 3)
   assert.ok(tabs.every((tab) => tab.agent === null))
   // It went on with the same session.
   run = runs()[1]

@@ -605,8 +605,15 @@
       holder.replaceChildren(...ideas.map((idea) => {
         const button = el('button', 'idea', idea)
         button.type = 'button'
-        // Those about the page take it with them.
-        button.addEventListener('click', () => api.chatAsk(idea, /this page/.test(idea) ? state.page?.url ?? null : null))
+        // Fills the message field, to send or change; one about the page
+        // adds it, as the chip under the field shows.
+        button.addEventListener('click', () => {
+          input.value = idea
+          if (/this page/.test(idea) && state.page) attached = state.page.url
+          fit()
+          drawComposer()
+          input.focus()
+        })
         return button
       }))
     }
