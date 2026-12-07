@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- img-src allows the tabs' favicons, which load from anywhere. -->
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src https: http: data:; script-src 'self' 'unsafe-inline'">
+  <title>Background tab</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
+  <link rel="stylesheet" href="theme.css">
+  <style>
+    :root {
+      font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+      --settle: cubic-bezier(.22, 1, .36, 1);
+    }
+    * { box-sizing: border-box; }
+    /* The view is exactly the note's size (TOAST_WIDTH and TOAST_HEIGHT in
+       src/tab-toast.js), transparent around its corners. */
+    html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; user-select: none; }
+
+    /* Stays mounted and eases in and out by class; keep the fade's time in
+       sync with TOAST_FADE in src/tab-toast.js. */
+    .toast {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 0 14px 0 12px;
+      border: 0;
+      border-radius: var(--round-popup);
+      background: var(--raised);
+      box-shadow: inset 0 0 0 1px var(--line);
+      color: var(--text);
+      font: inherit;
+      text-align: left;
+      cursor: default;
+      opacity: 0;
+      transform: translateY(6px) scale(.98);
+      transform-origin: bottom right;
+      transition: opacity 200ms ease-out, transform 280ms var(--settle), box-shadow 140ms ease-out;
+    }
+    .toast.is-open { opacity: 1; transform: none; }
+    .toast:hover { box-shadow: inset 0 0 0 1px var(--line-hover); }
+    .toast:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+
+    /* The tab's icon in a round well, as the strip shows it. */
+    .icon {
+      flex: 0 0 auto;
+      width: 32px;
+      height: 32px;
+      display: grid;
+      place-items: center;
+      border-radius: 999px;
+      background: var(--well);
+      color: var(--dim);
+    }
+    .icon img { width: 16px; height: 16px; }
+
+    .words { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .heading, .page { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .heading { color: var(--strong); font-size: 13px; font-weight: 500; letter-spacing: -.01em; }
+    .page { color: var(--dim); font-size: 12px; }
+
+    /* Says a click shows the tab. */
+    .go { flex: 0 0 auto; color: var(--dim); transition: color 140ms ease-out, transform 200ms var(--settle); }
+    .toast:hover .go { color: var(--accent); transform: translateX(2px); }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: .01ms !important;
+        animation-duration: .01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <button class="toast" id="toast" type="button" tabindex="-1" aria-live="polite">
+    <span class="icon" id="icon"></span>
+    <span class="words">
+      <span class="heading" id="heading"></span>
+      <span class="page" id="page"></span>
+    </span>
+    <svg class="go" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+  </button>
+
+  <script>
+    // A note that a tab opened in the background (see src/tab-toast.js):
+    // how many, and the last one's page. A click shows that tab. It goes by
+    // itself after SHOW_MS, the time starting again, shorter, once the
+    // pointer leaves it; main hides it sooner if its tab is shown or closed.
+    const SHOW_MS = 4000
+    const AFTER_HOVER_MS = 1500
+    const GLOBE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>'
+    const toast = document.getElementById('toast')
+    const icon = document.getElementById('icon')
+    let generation = -1
+    let timer = null
+    let hovered = false
+
+    function wait(ms) {
+      clearTimeout(timer)
+      if (!hovered) timer = setTimeout(() => window.lit.toast.expire(generation), ms)
+    }
+
+    // The address without its scheme, for a page with no title yet.
+    const bare = (url) => url.replace(/^[a-z]+:\/\//i, '').replace(/\/$/, '')
+
+    window.lit.toast.onShow(({ generation: next, count, title, url, favicon }) => {
+      document.getElementById('heading').textContent = count > 1 ? `${count} tabs opened in the background` : 'Opened in a background tab'
+      document.getElementById('page').textContent = title && title !== url ? title : bare(url) || 'Loading…'
+      toast.title = url
+      if (favicon) {
+        if (icon.querySelector('img')?.getAttribute('src') !== favicon) {
+          const img = document.createElement('img')
+          img.alt = ''
+          // One that fails to load falls back to the globe.
+          img.addEventListener('error', () => { icon.innerHTML = GLOBE })
+          img.src = favicon
+          icon.replaceChildren(img)
+        }
+      } else if (!icon.querySelector('svg')) icon.innerHTML = GLOBE
+      // A new note (not a tab's title or icon arriving) gets its full time.
+      if (next !== generation) {
+        generation = next
+        wait(SHOW_MS)
+      }
+      // Opens from its closed state, so it eases in each time it appears.
+      if (!toast.classList.contains('is-open')) requestAnimationFrame(() => toast.classList.add('is-open'))
+    })
+    window.lit.toast.onHide(() => {
+      clearTimeout(timer)
+      // A hidden view hears no mouseleave.
+      hovered = false
+      toast.classList.remove('is-open')
+    })
+
+    toast.addEventListener('mouseenter', () => { hovered = true; clearTimeout(timer) })
+    toast.addEventListener('mouseleave', () => { hovered = false; if (toast.classList.contains('is-open')) wait(AFTER_HOVER_MS) })
+    toast.addEventListener('click', (event) => { if (event.isTrusted) window.lit.toast.open(generation) })
+  </script>
+</body>
+</html>

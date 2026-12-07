@@ -196,7 +196,7 @@ function createBookmarkPopup({ win, ses, profile, isPrivate, tabs, popups, activ
   // New tabs next to the current one, in order, like ⌘-clicked links.
   function openInTabs(urls) {
     const index = active() ? tabs.indexOf(active()) + 1 : tabs.length
-    urls.forEach((url, i) => addTab({ url, index: index + i, background: i > 0 || !profile.settings.switchToNewTabs }))
+    urls.forEach((url, i) => addTab({ url, index: index + i, background: i > 0 || !profile.settings.switchToNewTabs, note: true }))
   }
 
   function showBookmarkMenu(id, at) {

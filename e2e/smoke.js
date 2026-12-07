@@ -1010,6 +1010,52 @@ test('a page opening a window opens a tab next to it', async (win) => {
   assert.deepEqual(tabs.map((tab) => tab.id), [opener.id, child.id, tabs[2].id])
 })
 
+test('a ⌘-clicked link opens in the background, which a note says, and clicking the note shows it', async (win) => {
+  const opener = await visit(win, 'Alpha')
+  const page = await pageAt(opener.url)
+  await page.executeJavaScript(`document.body.insertAdjacentHTML('beforeend', '<a id="go" href="/page/Beta">Beta</a>'), null`)
+  // ⌘ (Meta, 4) held through the click.
+  if (!page.debugger.isAttached()) page.debugger.attach()
+  const [x, y] = await middleOf(page, '#go')
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1, modifiers: 4 })
+  const beta = await waitFor(async () => (await state(win)).tabs.find(loaded('Beta')), 'Beta in the background')
+  assert.equal((await activeTab(win)).id, opener.id)
+  const note = await pageAt(new URL('../src/toast.html', `file://${__filename}`).href)
+  const textOf = () => note.executeJavaScript(`document.getElementById('toast').innerText.replace(/\\s+/g, ' ').trim()`)
+  assert.equal(await waitFor(async () => (await textOf()).includes('Beta') && textOf(), 'the note to name Beta'), 'Opened in a background tab Beta')
+  // It sits in the pages' bottom right corner.
+  const view = win.contentView.children.find((each) => each.webContents === note)
+  const pages = (await Promise.all(win.contentView.children.map(async (each) => each.webContents === page && each.getBounds())))
+    .find(Boolean)
+  const bounds = view.getBounds()
+  assert.ok(view.getVisible())
+  assert.equal(bounds.x + bounds.width, pages.x + pages.width - 12)
+  assert.equal(bounds.y + bounds.height, pages.y + pages.height - 12)
+  // A tab opened in front meanwhile leaves the note over it.
+  const before = (await state(win)).tabs.length
+  clickMenu('New Tab', win)
+  await waitFor(async () => (await state(win)).tabs.length === before + 1, 'a new tab')
+  assert.equal(win.contentView.children.at(-1), view)
+  await clickAt(note, 40, 20)
+  await waitForActive(win, (tab) => tab.id === beta.id, 'the note to show Beta')
+  await waitFor(() => !view.getVisible(), 'the note to go')
+
+  // A page ⌘-clicked in History leaves History open; the note's click
+  // closes it, so the tab shows.
+  clickMenu('Show All History', win)
+  const history = await pageAt(new URL('../src/history.html', `file://${__filename}`).href)
+  const historyView = win.contentView.children.find((each) => each.webContents === history)
+  await waitFor(() => historyView.getVisible(), 'History to open')
+  // Alpha, visited, again.
+  await history.executeJavaScript(`window.lit.history.open(${JSON.stringify(opener.url)}, true)`)
+  const again = await waitFor(async () => (await state(win)).tabs.find((tab) => loaded('Alpha')(tab) && tab.id !== opener.id), 'Alpha again in the background')
+  await waitFor(async () => view.getVisible() && (await textOf()).includes('Alpha'), 'the note to name Alpha')
+  assert.ok(historyView.getVisible())
+  await clickAt(note, 40, 20)
+  await waitForActive(win, (tab) => tab.id === again.id, 'the note to show Alpha again')
+  assert.ok(!historyView.getVisible())
+})
+
 test('Duplicate Tab copies the tab with its history', async (win) => {
   await visit(win, 'Alpha')
   const tab = await visit(win, 'Beta')
