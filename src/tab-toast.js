@@ -53,13 +53,19 @@ function createTabToast({ win, profile, overlay, area, tabs, activeId, activate 
     if (!view) {
       view = overlay('toast')
       view.setVisible(false)
-      // The first note waits for the page to load.
-      view.webContents.on('did-finish-load', () => { ready = true; sent = ''; send() })
+      view.webContents.on('did-finish-load', () => { ready = true; reveal() })
       view.webContents.loadFile(path.join(__dirname, 'toast.html'))
     }
     clearTimeout(fading)
     shown = { tab, count: (shown?.count ?? 0) + 1 }
     generation++
+    reveal()
+  }
+
+  // Shows the note, once its page has loaded: until then the view would be
+  // an empty one over the page, in the way of its clicks.
+  function reveal() {
+    if (!shown || !ready || win.isDestroyed()) return
     sent = ''
     view.setBounds(toastBounds(area()))
     // Re-adding a view moves it to the top, over the tab just added.

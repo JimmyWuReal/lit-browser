@@ -4,12 +4,14 @@ const { createTabToast, toastBounds, TOAST_WIDTH, TOAST_HEIGHT, TOAST_MARGIN } =
 
 // A window with the note's view, which records what it is sent and whether
 // it shows, and tabs that say what the toolbar would show of them.
-function toastOf(settings = {}) {
+// `loads`: whether its page loads at once, else when `load` is called.
+function toastOf(settings = {}, loads = true) {
   const sent = []
+  let loaded = null
   const view = {
     visible: false,
     bounds: null,
-    webContents: { send: (channel, value) => sent.push([channel, value]), on: (event, listener) => event === 'did-finish-load' && listener(), loadFile() {}, close() {} },
+    webContents: { send: (channel, value) => sent.push([channel, value]), on: (event, listener) => { if (event === 'did-finish-load') loaded = listener }, loadFile() { if (loads) loaded() }, close() {} },
     setVisible(visible) { this.visible = visible },
     setBounds(bounds) { this.bounds = bounds },
   }
@@ -33,7 +35,7 @@ function toastOf(settings = {}) {
     tabs.push(made)
     return made
   }
-  return { toast, view, sent, tabs, tab, activated, area, raised, setActive: (id) => { activeId = id } }
+  return { toast, view, sent, tabs, tab, activated, area, raised, setActive: (id) => { activeId = id }, load: () => loaded() }
 }
 const shows = (sent) => sent.filter(([channel]) => channel === 'toast-show').map(([, value]) => value)
 
@@ -120,6 +122,17 @@ test('the note goes back on top of a view added over it, only while it shows', (
   toast.changed()
   toast.raise()
   assert.equal(raised.length, 2)
+})
+
+test('the note shows once its page has loaded, with what opened meanwhile', () => {
+  const { toast, view, sent, tab, load } = toastOf({}, false)
+  toast.note(tab(1))
+  toast.note(tab(2, 'Beta'))
+  assert.equal(view.visible, false)
+  assert.deepEqual(sent, [])
+  load()
+  assert.equal(view.visible, true)
+  assert.deepEqual(shows(sent).map(({ count, title }) => [count, title]), [[2, 'Beta']])
 })
 
 test('the setting turns the note off', () => {
