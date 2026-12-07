@@ -1034,6 +1034,21 @@ test('a ⌘-clicked link opens in the background, which a note says, and clickin
   await clickAt(note, 40, 20)
   await waitForActive(win, (tab) => tab.id === beta.id, 'the note to show Beta')
   await waitFor(() => !view.getVisible(), 'the note to go')
+
+  // A page ⌘-clicked in History leaves History open; the note's click
+  // closes it, so the tab shows.
+  clickMenu('Show All History', win)
+  const history = await pageAt(new URL('../src/history.html', `file://${__filename}`).href)
+  const historyView = win.contentView.children.find((each) => each.webContents === history)
+  await waitFor(() => historyView.getVisible(), 'History to open')
+  // Alpha, visited, again.
+  await history.executeJavaScript(`window.lit.history.open(${JSON.stringify(opener.url)}, true)`)
+  const again = await waitFor(async () => (await state(win)).tabs.find((tab) => loaded('Alpha')(tab) && tab.id !== opener.id), 'Alpha again in the background')
+  await waitFor(async () => view.getVisible() && (await textOf()).includes('Alpha'), 'the note to name Alpha')
+  assert.ok(historyView.getVisible())
+  await clickAt(note, 40, 20)
+  await waitForActive(win, (tab) => tab.id === again.id, 'the note to show Alpha again')
+  assert.ok(!historyView.getVisible())
 })
 
 test('Duplicate Tab copies the tab with its history', async (win) => {

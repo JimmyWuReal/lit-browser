@@ -652,7 +652,9 @@ function createWindows({
 
     // The list under the field someone is in (src/fill-list.js).
     const { showFillList, hideFillList, hideFillListOf, fillListKey, pickFill, fieldLeft, fillSettingsChanged, fillPage, closeFillList } = createFillList({ win, profile, overlay, activeId: () => activeId, popupOpen: () => popupOpen, pageTop: () => pageTop, active, show, openPopup })
-    const tabToast = createTabToast({ win, profile, overlay, area: () => area, tabs, activeId: () => activeId, activate })
+    // Clicking the note shows its tab, closing History, which stays open
+    // while its pages are ⌘-clicked, so it doesn't cover the tab.
+    const tabToast = createTabToast({ win, profile, overlay, area: () => area, tabs, activeId: () => activeId, activate: (id) => { closePopup(false); activate(id) } })
 
     // Screen sharing, asked in the picker (src/share-picker.js).
     const { askShare, dropShare, shareTabsChanged, shareState, chooseShare, sharing, asksToShare, isSharing } = createSharePicker({ profile, ses, openWindows, popups, tabOf, activeId: () => activeId, popupOpen: () => popupOpen, openPopup, closePopup, grantShare })
