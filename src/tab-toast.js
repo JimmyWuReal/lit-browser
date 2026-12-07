@@ -108,10 +108,16 @@ function createTabToast({ win, profile, overlay, area, tabs, activeId, activate 
     if (shown) view.setBounds(toastBounds(area()))
   }
 
+  // A view was added over it: it goes back on top while it shows.
+  function raise() {
+    if (shown) win.contentView.addChildView(view)
+  }
+
   return {
     note,
     changed,
     place,
+    raise,
     // The page's own timer ran out.
     expire: (stale) => hide(stale),
     open,

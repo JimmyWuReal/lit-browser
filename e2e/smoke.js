@@ -1031,6 +1031,11 @@ test('a ⌘-clicked link opens in the background, which a note says, and clickin
   assert.ok(view.getVisible())
   assert.equal(bounds.x + bounds.width, pages.x + pages.width - 12)
   assert.equal(bounds.y + bounds.height, pages.y + pages.height - 12)
+  // A tab opened in front meanwhile leaves the note over it.
+  const before = (await state(win)).tabs.length
+  clickMenu('New Tab', win)
+  await waitFor(async () => (await state(win)).tabs.length === before + 1, 'a new tab')
+  assert.equal(win.contentView.children.at(-1), view)
   await clickAt(note, 40, 20)
   await waitForActive(win, (tab) => tab.id === beta.id, 'the note to show Beta')
   await waitFor(() => !view.getVisible(), 'the note to go')

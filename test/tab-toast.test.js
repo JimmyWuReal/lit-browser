@@ -13,7 +13,8 @@ function toastOf(settings = {}) {
     setVisible(visible) { this.visible = visible },
     setBounds(bounds) { this.bounds = bounds },
   }
-  const win = { isDestroyed: () => false, contentView: { addChildView() {} } }
+  const raised = []
+  const win = { isDestroyed: () => false, contentView: { addChildView: (added) => raised.push(added) } }
   const tabs = []
   let activeId = 0
   const activated = []
@@ -32,7 +33,7 @@ function toastOf(settings = {}) {
     tabs.push(made)
     return made
   }
-  return { toast, view, sent, tabs, tab, activated, area, setActive: (id) => { activeId = id } }
+  return { toast, view, sent, tabs, tab, activated, area, raised, setActive: (id) => { activeId = id } }
 }
 const shows = (sent) => sent.filter(([channel]) => channel === 'toast-show').map(([, value]) => value)
 
@@ -106,6 +107,19 @@ test('the note follows the pages as they move', () => {
   area.width = 500
   toast.place()
   assert.equal(view.bounds.x, 6 + 500 - TOAST_WIDTH - TOAST_MARGIN)
+})
+
+test('the note goes back on top of a view added over it, only while it shows', () => {
+  const { toast, view, tab, raised, setActive } = toastOf()
+  toast.raise()
+  assert.deepEqual(raised, [])
+  toast.note(tab(1))
+  toast.raise()
+  assert.deepEqual(raised, [view, view])
+  setActive(1)
+  toast.changed()
+  toast.raise()
+  assert.equal(raised.length, 2)
 })
 
 test('the setting turns the note off', () => {

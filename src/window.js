@@ -1155,8 +1155,10 @@ function createWindows({
       addView(view) {
         view.setVisible(false)
         win.contentView.addChildView(view)
-        // Re-adding a view moves it to the top, so popups stay over new tabs.
+        // Re-adding a view moves it to the top, so popups stay over new tabs,
+        // and the background tab note over them, as it was shown.
         for (const overlay of Object.values(popups)) win.contentView.addChildView(overlay)
+        tabToast.raise()
         layout()
       },
       removeView: (view) => win.contentView.removeChildView(view),
