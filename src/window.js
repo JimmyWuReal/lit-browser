@@ -49,6 +49,7 @@ const { createFillList } = require('./fill-list')
 const { createSuggestionList } = require('./suggestion-list')
 const { createSharePicker } = require('./share-picker')
 const { createBookmarkPopup } = require('./bookmark-popup')
+const { createTabToast } = require('./tab-toast')
 const { createChatPanel } = require('./chat-panel')
 const { print } = require('./app-menu')
 
@@ -322,6 +323,7 @@ function createWindows({
       for (const each of openWindows) each.shareTabsChanged()
       // The sidebar shows the page it would tell its agent about.
       chatPanel.changed()
+      tabToast.changed()
       // A private window is no part of the saved session.
       if (!isPrivate) sessionChanged()
     }
@@ -393,6 +395,7 @@ function createWindows({
       }
       for (const view of Object.values(popups)) view.setBounds({ x: 0, y: 0, width, height })
       if (dropView?.getVisible()) dropView.setBounds(below)
+      tabToast.place()
       reveal()
       win.webContents.send('panes', pair && { ids: splitIds(split), rects: placed.panes.map(({ id, ...rect }) => rect), dividers: placed.dividers, gap: SPLIT_GAP })
     }
@@ -530,12 +533,17 @@ function createWindows({
     // `newTabPage`: the tab opens on what new tabs open (see newTabUrl), until
     // something else is loaded in it on purpose (see hasPages).
     // `agent`: the agent the tab is for (see src/agents.js), or null.
-    function addTab({ url, webContents, history, referrer, background = false, focus = true, index = tabs.length, newTabPage = false, agent = null } = {}) {
+    // `note`: a tab someone opened in the background on purpose (a ⌘-clicked
+    // link) says so in a note at the pages' corner (src/tab-toast.js).
+    function addTab({ url, webContents, history, referrer, background = false, focus = true, index = tabs.length, newTabPage = false, agent = null, note = false } = {}) {
       const tab = new Tab(host, { started: Boolean(url || webContents || history), newTabPage, agent })
       tabs.splice(index, 0, tab)
       tab.open({ url, webContents, history, referrer })
-      if (background) sync()
-      else activate(tab.id, focus)
+      if (!background) activate(tab.id, focus)
+      else {
+        sync()
+        if (note) tabToast.note(tab)
+      }
       return tab
     }
 
@@ -644,6 +652,7 @@ function createWindows({
 
     // The list under the field someone is in (src/fill-list.js).
     const { showFillList, hideFillList, hideFillListOf, fillListKey, pickFill, fieldLeft, fillSettingsChanged, fillPage, closeFillList } = createFillList({ win, profile, overlay, activeId: () => activeId, popupOpen: () => popupOpen, pageTop: () => pageTop, active, show, openPopup })
+    const tabToast = createTabToast({ win, profile, overlay, area: () => area, tabs, activeId: () => activeId, activate })
 
     // Screen sharing, asked in the picker (src/share-picker.js).
     const { askShare, dropShare, shareTabsChanged, shareState, chooseShare, sharing, asksToShare, isSharing } = createSharePicker({ profile, ses, openWindows, popups, tabOf, activeId: () => activeId, popupOpen: () => popupOpen, openPopup, closePopup, grantShare })
@@ -719,6 +728,7 @@ function createWindows({
             referrer: { url: params.frameURL || params.pageURL, policy: params.referrerPolicy?.policy || 'default' },
             index,
             background: !profile.settings.switchToNewTabs,
+            note: true,
           })
           case 'search': return addTab({ url: searchUrl(arg, profile.settings.searchEngine), index })
           // Through will-download, so the Downloads setting applies.
@@ -1093,14 +1103,14 @@ function createWindows({
     function openFromHistory(url, background) {
       if (background) {
         const current = active()
-        return addTab({ url, background: true, index: current ? tabs.indexOf(current) + 1 : tabs.length })
+        return addTab({ url, background: true, note: true, index: current ? tabs.indexOf(current) + 1 : tabs.length })
       }
       closePopup()
       navigate(url)
     }
 
     // Every page the window has besides its toolbar, to wait for as they close.
-    const pages = () => [...tabs.map((tab) => tab.page), ...Object.values(popups).map((view) => view.webContents), suggestionsPage(), fillPage(), dropView?.webContents]
+    const pages = () => [...tabs.map((tab) => tab.page), ...Object.values(popups).map((view) => view.webContents), suggestionsPage(), fillPage(), tabToast.toastPage(), dropView?.webContents]
 
     // What each tab gets of its window (see src/tab.js).
     const host = {
@@ -1264,6 +1274,8 @@ function createWindows({
       savesAutofill,
       askPermission,
       pickFill,
+      // The background tab note, which its page answers (src/tab-toast.js).
+      toast: tabToast,
       // A message from src/page.js or src/forms.js in the tab whose top frame
       // sent it, now on `site`.
       pageMessage(contents, frame, site, message, value) {
@@ -1554,6 +1566,7 @@ function createWindows({
       for (const view of Object.values(popups)) view.webContents.close()
       closeSuggestions()
       closeFillList()
+      tabToast.close()
       dropView?.webContents.close()
       sidePanel?.view.webContents.close()
       chatPanel.closeWindow()

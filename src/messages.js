@@ -325,6 +325,8 @@ function registerMessages({
   ipcMain.on('autofill-field-left', fromPage('autofill-left', () => true))
   ipcMain.on('autofill-submitted', fromPage('autofill-submitted', autofill.readSent))
   ipcMain.on('fill-pick', fromPopup('fill', (c, id, generation) => c.pickFill(id, generation)))
+  ipcMain.on('toast-open', fromPopup('toast', (c, generation) => c.toast.open(generation)))
+  ipcMain.on('toast-expire', fromPopup('toast', (c, generation) => c.toast.expire(generation)))
   ipcMain.handle('default-browser-make', fromSettings((c) => settingsState(c.profile, makeDefaultBrowser())))
   // Import from other browsers: what there is, and importing it into the
   // window's profile.

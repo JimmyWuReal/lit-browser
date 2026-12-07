@@ -219,6 +219,13 @@ const SECTIONS = [
           type: 'toggle',
           default: false,
         },
+        {
+          key: 'noteBackgroundTabs',
+          label: 'Note tabs opened in the background',
+          description: 'A note at the bottom right says a ⌘-clicked link opened, and a click on it shows the tab.',
+          type: 'toggle',
+          default: true,
+        },
       ]),
       ...group('Layout', [
         {

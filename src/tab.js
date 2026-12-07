@@ -409,6 +409,7 @@ class Tab {
         const opened = host.addTab({
           webContents: options.webContents,
           background: toApp || (disposition === 'background-tab' && !host.profile.settings.switchToNewTabs),
+          note: !toApp,
           focus: !this.agent,
           index: host.indexOf(this) + 1,
           agent: this.agent,
@@ -536,7 +537,7 @@ class Tab {
     const list = this.page.navigationHistory
     if (!newTab) return delta < 0 ? list.goBack() : list.goForward()
     const history = { entries: list.getAllEntries(), index: list.getActiveIndex() + delta }
-    if (history.entries[history.index]) this.host.addTab({ history, index: this.host.indexOf(this) + 1, background: !this.host.profile.settings.switchToNewTabs })
+    if (history.entries[history.index]) this.host.addTab({ history, index: this.host.indexOf(this) + 1, background: !this.host.profile.settings.switchToNewTabs, note: true })
   }
 
   // The pages Back or Forward leads to, to pick one, at { x, y }.

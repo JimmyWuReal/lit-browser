@@ -1,5 +1,5 @@
 // The only bridge between Lit's own pages (the toolbar, the address bar's
-// suggestions, the command palette, the profile picker, the agent sidebar, and the Settings, History and Downloads popups) and the
+// suggestions, the background tab note, the command palette, the profile picker, the agent sidebar, and the Settings, History and Downloads popups) and the
 // main process. Web pages get src/page.js instead.
 const { contextBridge, ipcRenderer } = require('electron')
 
@@ -337,6 +337,16 @@ contextBridge.exposeInMainWorld('lit', {
     onShow: (callback) => on('fill-show', callback),
     onSelect: (callback) => on('fill-select', callback),
     onHide: (callback) => ipcRenderer.on('fill-hide', () => callback()),
+  },
+  // For the background tab note only (src/toast.html): it shows how many
+  // tabs opened and the last one's page (onShow, { generation, count, title,
+  // url, favicon }), shows that tab when clicked (open), and says when its
+  // time ran out (expire).
+  toast: {
+    open: (generation) => ipcRenderer.send('toast-open', generation),
+    expire: (generation) => ipcRenderer.send('toast-expire', generation),
+    onShow: (callback) => on('toast-show', callback),
+    onHide: (callback) => ipcRenderer.on('toast-hide', () => callback()),
   },
   // For the Downloads popup only. State is { downloads: [{ id, name, state,
   // progress, status }] }, newest first (see row in src/downloads.js).
