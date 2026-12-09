@@ -290,10 +290,11 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       send()
     }
     // Its text, read now, from the person's own tab: dropped if the tab
-    // went to another page, or loaded it again, meanwhile.
+    // went to another page, loaded it again, or changed its address itself
+    // (a single-page app's route), meanwhile.
     if (adding && !adding.selection) {
       const answer = await pageText.read(tab.page.isDestroyed() ? null : tab.page.mainFrame, runInFrame)
-      if (!tab.page.isDestroyed() && tab.pageId === pageId) adding.text = pageText.textOf(answer)
+      if (!tab.page.isDestroyed() && tab.pageId === pageId && tab.url === adding.url) adding.text = pageText.textOf(answer)
     }
     const file = status?.[id]?.path ?? (await agentSetup.locate(id))
     if (!file) {

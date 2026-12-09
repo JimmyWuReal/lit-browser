@@ -745,6 +745,9 @@ function createWindows({
         // Only a tab's page can be added to a message.
         agentName: isPage && tabOf(contents) ? chatPanel.agentName() : null,
       })
+      // The page the menu opened on, which Ask is about: never one the tab
+      // went to while the menu was open.
+      const menuPageId = tabOf(contents)?.pageId
       popup(items, (command, arg) => {
         if (contents.isDestroyed()) return
         // New tabs go right after the page's tab (or the active one).
@@ -782,7 +785,7 @@ function createWindows({
           // the active one, whose page the sidebar adds.
           case 'askAgent': {
             const tab = tabOf(contents)
-            if (!tab) return
+            if (!tab || tab.pageId !== menuPageId || contents.getURL() !== params.pageURL) return
             if (tab.id !== activeId) activate(tab.id, false)
             return chatPanel.askAbout(arg ? { frame: params.frame, fallback: params.isEditable ? '' : arg, only: true } : { whole: true })
           }

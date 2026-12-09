@@ -1822,6 +1822,17 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
     assert.equal((await state(win)).chatOpen, true)
     rightClick({}).click()
     await attached((it) => it && it.quote === null, 'the page to be added')
+    // The page moved on while its menu was open: Ask adds nothing.
+    await chat.executeJavaScript('window.lit.chatAttach(null)')
+    await attached((it) => it === null, 'it to be taken out')
+    const stale = rightClick({})
+    await page.executeJavaScript("history.pushState({}, '', '/read?moved'); null")
+    await waitFor(() => page.getURL().endsWith('?moved'), 'the page to move')
+    stale.click()
+    await sleep(500)
+    assert.equal((await chatState()).attached, null, 'Nothing from a page the menu wasn’t on')
+    await page.executeJavaScript("history.replaceState({}, '', '/read'); null")
+    await waitFor(async () => (await activeTab(win)).url === tab.url, 'the page back')
     // A card's number, selected, never goes, though Chromium's copy has
     // it, whether the site marks the field as a card's or only labels it
     // so; nor does the page in its place.
