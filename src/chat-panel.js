@@ -63,10 +63,12 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   let checking = false
   let problem = null
   let closed = false
-  // What the next message goes with, as the person added it: the page on
-  // show at `url`, and `selection`, the text they selected on it, or null
-  // for its whole text, read as the message goes. Only while that page is
-  // still on show. `attaching` while a selection is read.
+  // What the next message goes with, as the person added it: the page at
+  // `url` in the tab `tab`, and `selection`, the text they selected on it,
+  // or null for its whole text, read from that tab as the message goes.
+  // Only while that tab, on that page, is on show: another tab at the same
+  // address may hold other things typed. `attaching` while a selection is
+  // read.
   let attached = null
   let attaching = null
   let attachCount = 0
@@ -141,12 +143,13 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       }, () => {})
     }))
   }
-  const attachedNow = () => (attached && attached.url === page()?.url ? attached : null)
+  const attachedNow = () => (attached && attached.tab === active() && attached.url === page()?.url ? attached : null)
 
   // Adds the page on show to the next message: its whole text when
   // `whole`, else the text selected on it, if any, in `frame` or the
-  // frame with focus, `fallback` (Chromium's copy, which may be cut short)
-  // if that can't be read. Answers once it is added.
+  // frame with focus; `fallback` (Chromium's copy, which may be cut short)
+  // only if no frame answers, as one that does may leave out a selection on
+  // purpose (in a card's field, say). Answers once it is added.
   async function attach({ whole = false, frame = null, fallback = '' } = {}) {
     const tab = active()
     const shown = shareable(tab)
@@ -155,24 +158,28 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     let selection = null
     if (!whole) {
       attaching = selectionIn(tab.page, frame)
-      selection = (await attaching) || pageText.cut(pageText.tidy(fallback)) || null
+      const read = await attaching
+      selection = (read ?? pageText.cut(pageText.tidy(fallback))) || null
       if (count === attachCount) attaching = null
     }
-    // Added again or taken out since, or the page moved on.
-    if (count !== attachCount || closed || page()?.url !== shown.url) return
-    attached = { url: shown.url, selection }
+    // Added again or taken out since, or another tab or page on show.
+    if (count !== attachCount || closed || active() !== tab || page()?.url !== shown.url) return
+    attached = { tab, url: shown.url, selection }
     send()
   }
   // The text selected in `page`: in `frame`, else in the frame with focus
-  // or the page's own; '' for none.
+  // or the page's own; '' for none, or null if no frame answered.
   async function selectionIn(page, frame) {
-    if (page.isDestroyed()) return ''
+    if (page.isDestroyed()) return null
     const frames = frame ? [frame] : [...new Set([page.focusedFrame, page.mainFrame].filter(Boolean))]
+    let answered = false
     for (const each of frames) {
-      const selection = pageText.selectionOf(await pageText.read(each, runInFrame))
+      const answer = await pageText.read(each, runInFrame)
+      answered ||= answer !== null
+      const selection = pageText.selectionOf(answer)
       if (selection) return selection
     }
-    return ''
+    return answered ? '' : null
   }
   function detach() {
     attachCount++
@@ -255,7 +262,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     const conversation = conversations[id]
     text = typeof text === 'string' ? text.trim() : ''
     if (!text || conversation.running || closed) return
-    const tab = active()
+    const tab = attachedNow()?.tab
     const adding = attachedNow() && { ...page(), selection: attached.selection }
     if (attached) detach()
     conversation.running = true
@@ -416,8 +423,8 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     // The tab on show, or a setting, changed. Browsing turned off, runs
     // going on can't browse from then on.
     changed() {
-      // Another page on show: what was added isn't any more.
-      if (attached && attached.url !== page()?.url) detach()
+      // Another tab or page on show: what was added isn't any more.
+      if (attached && !attachedNow()) detach()
       if (!browsing()) for (const entry of runs.values()) entry.door?.close()
       send()
     },

@@ -29,11 +29,12 @@ const SCRIPT = `(() => {
   const kept = (field) => !SKIPPED.test(field.type) && !SECRET.test(field.autocomplete || field.getAttribute('autocomplete') || '')
   let focused = document.activeElement
   while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
+  // With a field focused, the selection is the field's own (Chromium's
+  // getSelection has it too), and none in a secret one.
   let selection = ''
-  if (focused && kept(focused) && typeof focused.selectionStart === 'number') {
-    try { selection = focused.value.slice(focused.selectionStart, focused.selectionEnd) } catch {}
-  }
-  if (!selection) selection = String(getSelection() ?? '')
+  if (focused?.tagName === 'INPUT' || focused?.tagName === 'TEXTAREA') {
+    if (kept(focused)) try { selection = focused.value.slice(focused.selectionStart ?? 0, focused.selectionEnd ?? 0) } catch {}
+  } else selection = String(getSelection() ?? '')
   // A label's own words, without the fields in it (a select's options).
   const words = (label) => {
     if (!label) return ''
@@ -44,7 +45,9 @@ const SCRIPT = `(() => {
   const labelOf = (field) => (flat(words(field.labels?.[0])) || flat(field.getAttribute('aria-label') || field.placeholder || field.name || field.id) || 'Field').slice(0, 80)
   const fields = []
   for (const field of document.querySelectorAll('input, textarea, select')) {
-    if (!kept(field) || (field.checkVisibility && !field.checkVisibility())) continue
+    // Only fields the person can see: not hidden by display, visibility or
+    // opacity, as a page can keep what it fills in for itself there.
+    if (!kept(field) || (field.checkVisibility && !field.checkVisibility({ visibilityProperty: true, opacityProperty: true }))) continue
     if (field.tagName === 'SELECT') {
       // What it starts on: the option marked so, else the first.
       const start = [...field.options].filter((option) => option.defaultSelected)

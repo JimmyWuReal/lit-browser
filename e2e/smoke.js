@@ -224,7 +224,8 @@ const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <script>window.clicks = 0</script>`
 // A page for the agent sidebar to read: words hidden and shown, a field to
 // type in, a select, and what must never be sent (a password, a card's
-// number, a one-time code), and a frame with words of its own.
+// number, a one-time code, fields the person can't see), and a frame with
+// words of its own.
 const READ_PAGE = `<!doctype html><title>Read me</title>
 <h1>Release notes</h1>
 <p id="pick">The old flag is gone.</p>
@@ -233,6 +234,8 @@ const READ_PAGE = `<!doctype html><title>Read me</title>
 <input type="password" aria-label="Secret" value="hunter2secret">
 <input aria-label="Card" autocomplete="cc-number" value="4111111111111111">
 <input aria-label="Code" autocomplete="one-time-code" value="987654">
+<input aria-label="Ghost" value="ghostvalue" style="visibility: hidden">
+<input aria-label="Faint" value="faintvalue" style="opacity: 0">
 <label>Size <select id="size"><option>S</option><option>L</option></select></label>
 <iframe srcdoc="<p id=inner>Inside the frame</p>"></iframe>`
 // A video drawn from a canvas, with a sound of its own: a 20 Hz hum 60 dB
@@ -1754,7 +1757,7 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   assert.equal(await chat.executeJavaScript("document.getElementById('page-title').textContent"), 'Read me')
   let run = await send('What is this?')
   assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Size\nS\nL\n\nIn its fields:\nComment: Typed by hand\nSize: L\n<\/page>$/)
-  for (const secret of ['hunter2secret', '4111111111111111', '987654', 'Hidden words']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
+  for (const secret of ['hunter2secret', '4111111111111111', '987654', 'Hidden words', 'ghostvalue', 'faintvalue']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user:nth-last-child(2) .sent-page').textContent"), 'With “Read me”')
 
   // Text selected: the paperclip adds that, shown as an excerpt.
@@ -1796,6 +1799,13 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
     assert.equal((await state(win)).chatOpen, true)
     rightClick({}).click()
     await attached((it) => it && it.quote === null, 'the page to be added')
+    // A card's number, selected, never goes, though Chromium's copy has
+    // it: the page instead.
+    await chat.executeJavaScript('window.lit.chatAttach(null)')
+    await attached((it) => it === null, 'it to be taken out')
+    await page.executeJavaScript("const card = document.querySelector('[aria-label=Card]'); card.focus(); card.select(); null")
+    rightClick({ selectionText: '4111111111111111' }).click()
+    await attached((it) => it && it.quote === null, 'the page, not the card’s number')
   } finally {
     Menu.buildFromTemplate = buildFromTemplate
   }
@@ -1803,7 +1813,19 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   await page.executeJavaScript("document.activeElement.blur(); getSelection().selectAllChildren(document.getElementById('pick')); null")
   clickMenu('Ask Agent About This Page', win)
   await attached((it) => it?.quote === 'The old flag is gone.', 'the selection from the View menu')
+  // Another tab on show, at the same address, it is no longer added: that
+  // tab may hold other things typed.
+  const first = (await state(win)).activeId
+  await lit(win, 'newTab')
+  await lit(win, 'navigate', `${base}/read`)
+  await waitForActive(win, (now) => now.id !== first && loaded('Read me')(now), 'the second tab')
+  await attached((it) => it === null, 'it to be dropped in another tab')
+  await lit(win, 'activateTab', first, false)
+  await waitFor(async () => (await state(win)).activeId === first, 'the first tab again')
   // Another page on show, it is no longer added.
+  await waitFor(() => chat.executeJavaScript(`state.page?.url === ${JSON.stringify(tab.url)}`), 'the sidebar to show the page')
+  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await attached((it) => it !== null, 'it to be added again')
   await visit(win, 'Elsewhere')
   await attached((it) => it === null, 'it to be dropped')
   run = await send('And now?')
