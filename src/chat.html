@@ -727,7 +727,7 @@
         // adds its whole text, as the chip over the field shows.
         button.addEventListener('click', () => {
           input.value = idea
-          if (/this page/.test(idea) && state.page) api.chatAttach('page')
+          if (/this page/.test(idea) && state.page) api.chatAttach('page', state.page.url)
           fit()
           drawComposer()
           input.focus()
@@ -995,7 +995,7 @@
     })
     attach.addEventListener('click', () => {
       if (!state?.page) return
-      api.chatAttach(state.attached ? null : 'selection')
+      api.chatAttach(state.attached ? null : 'selection', state.page.url)
       input.focus()
     })
     document.getElementById('unattach').addEventListener('click', () => {

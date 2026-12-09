@@ -1795,6 +1795,12 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   await page.executeJavaScript('closedCard.focus(); closedCard.select(); String(getSelection())').then((selected) => assert.equal(selected, '4000056655665556', 'Chromium’s selection has it'))
   await chat.executeJavaScript("document.getElementById('attach').click()")
   await attached((it) => it && it.quote === null, 'the page, not the closed field’s selection')
+  // In a field the person can't see, which the page selected itself: the page.
+  await chat.executeJavaScript("window.lit.chatAttach(null)")
+  await attached((it) => it === null, 'it to be taken out')
+  await page.executeJavaScript("{ const faint = document.querySelector('[aria-label=Faint]'); faint.focus(); faint.select() } null")
+  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await attached((it) => it && it.quote === null, 'the page, not the hidden field’s selection')
   await chat.executeJavaScript("window.lit.chatAttach(null)")
   await attached((it) => it === null, 'it to be taken out')
 

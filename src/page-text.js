@@ -43,16 +43,25 @@ const SCRIPT = `(() => {
     return { autocomplete: field.getAttribute('autocomplete') || '', type: field.type, tag: field.localName, text: [field.name, field.id, field.getAttribute('placeholder'), ...said, before.length < 60 ? before : ''].filter(Boolean).join(' ') }
   }
   // With a field focused, the selection is the field's own, none in a
-  // secret one: by its offsets, or where it has none (an email or number
+  // secret one or one the person can't see (a page can select in it): by its offsets, or where it has none (an email or number
   // field), by getSelection, which Chromium gives a field's selection too.
   // Elsewhere, getSelection's text only where the page's own text backs it:
   // it also gives what is selected in a field inside a closed shadow root,
   // which can't be told from a secret one.
+  // Only fields the person can see, as Lit's autofill takes them (visible
+  // in src/forms.js): shown, at a size that can be seen, and not moved off
+  // the page's left or top, where a page can keep what it fills in for
+  // itself. Those further down or right are a scroll away.
+  const visible = (field) => {
+    if (!field.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false
+    const { width, height, right, bottom } = field.getBoundingClientRect()
+    return width > 1 && height > 1 && right + scrollX > 0 && bottom + scrollY > 0
+  }
   const chosen = getSelection()
   let selection = ''
   let selectedIn = null
   if (focused?.tagName === 'INPUT' || focused?.tagName === 'TEXTAREA') {
-    if (kept(focused)) {
+    if (kept(focused) && visible(focused)) {
       let start = null
       let end = null
       try { ({ selectionStart: start, selectionEnd: end } = focused) } catch {}
@@ -80,15 +89,6 @@ const SCRIPT = `(() => {
     }
   }
   collect(document)
-  // Only fields the person can see, as Lit's autofill takes them (visible
-  // in src/forms.js): shown, at a size that can be seen, and not moved off
-  // the page's left or top, where a page can keep what it fills in for
-  // itself. Those further down or right are a scroll away.
-  const visible = (field) => {
-    if (!field.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false
-    const { width, height, right, bottom } = field.getBoundingClientRect()
-    return width > 1 && height > 1 && right + scrollX > 0 && bottom + scrollY > 0
-  }
   const fields = []
   for (const field of all) {
     if (!kept(field) || !visible(field)) continue

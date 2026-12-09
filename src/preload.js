@@ -222,8 +222,9 @@ contextBridge.exposeInMainWorld('lit', {
   chatAsk: (text) => ipcRenderer.send('chat-ask', text),
   // Adds the page on show to the next message: 'selection' with the text
   // selected on it, if any, else its whole text; 'page' its whole text;
-  // null takes it out.
-  chatAttach: (how) => ipcRenderer.send('chat-attach', how),
+  // null takes it out. `url` is the page's address as the sidebar shows
+  // it: another page on show by then isn't added.
+  chatAttach: (how, url = null) => ipcRenderer.send('chat-attach', how, url),
   chatStop: () => ipcRenderer.send('chat-stop'),
   chatReset: () => ipcRenderer.send('chat-reset'),
   chatChoose: (id) => ipcRenderer.send('chat-choose', id),

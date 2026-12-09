@@ -150,7 +150,7 @@ function registerMessages({
   // The agent sidebar (src/chat.html, src/chat-panel.js).
   const fromChat = (handler) => fromPopup('chat', handler)
   ipcMain.on('chat-ask', fromChat((c, text) => typeof text === 'string' && c.chat.ask(text)))
-  ipcMain.on('chat-attach', fromChat((c, how) => c.chat.attach(how === 'selection' || how === 'page' ? how : null)))
+  ipcMain.on('chat-attach', fromChat((c, how, url) => c.chat.attach(how === 'selection' || how === 'page' ? how : null, typeof url === 'string' ? url : null)))
   ipcMain.on('chat-stop', fromChat((c) => c.chat.stop()))
   ipcMain.on('chat-reset', fromChat((c) => c.chat.reset()))
   ipcMain.on('chat-choose', fromChat((c, id) => typeof id === 'string' && c.chat.choose(id)))

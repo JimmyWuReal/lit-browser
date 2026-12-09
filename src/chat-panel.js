@@ -374,9 +374,10 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     stop,
     // The paperclip: `how` 'selection' adds the page on show with the text
     // selected on it, if any; 'page' with its whole text; null takes it out.
-    attach(how) {
-      if (how === 'selection' || how === 'page') attach({ whole: how === 'page' })
-      else detach()
+    // Only while `url`, the address the sidebar showed, is still on show.
+    attach(how, url) {
+      if (how !== 'selection' && how !== 'page') detach()
+      else if (url === page()?.url) attach({ whole: how === 'page' })
     },
     // Ask in a page's right-click menu, or View › Ask Agent About This Page:
     // opens the sidebar with the page on show added, as attach does.
