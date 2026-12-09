@@ -36,22 +36,33 @@ const SCRIPT = `(() => {
   const kept = (field) => !SKIPPED.test(field.type) && !SECRET.test(field.autocomplete || field.getAttribute('autocomplete') || '')
   let focused = document.activeElement
   while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
-  // With a field focused, the selection is the field's own (Chromium's
-  // getSelection has it too), and none in a secret one.
   const about = (field) => {
     const labelled = (field.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => id && field.getRootNode().getElementById?.(id)?.textContent)
     const said = [field.getAttribute('aria-label'), ...labelled, ...[...(field.labels || [])].map((label) => label.textContent)].filter(Boolean)
     const before = said.length ? '' : field.previousElementSibling?.textContent || ''
     return { autocomplete: field.getAttribute('autocomplete') || '', type: field.type, tag: field.localName, text: [field.name, field.id, field.getAttribute('placeholder'), ...said, before.length < 60 ? before : ''].filter(Boolean).join(' ') }
   }
+  // With a field focused, the selection is the field's own, none in a
+  // secret one: by its offsets, or where it has none (an email or number
+  // field), by getSelection, which Chromium gives a field's selection too.
+  // Elsewhere, getSelection's text only where the page's own text backs it:
+  // it also gives what is selected in a field inside a closed shadow root,
+  // which can't be told from a secret one.
+  const chosen = getSelection()
   let selection = ''
   let selectedIn = null
   if (focused?.tagName === 'INPUT' || focused?.tagName === 'TEXTAREA') {
-    if (kept(focused)) try {
-      selection = focused.value.slice(focused.selectionStart ?? 0, focused.selectionEnd ?? 0)
+    if (kept(focused)) {
+      let start = null
+      let end = null
+      try { ({ selectionStart: start, selectionEnd: end } = focused) } catch {}
+      selection = typeof start === 'number' && typeof end === 'number' ? focused.value.slice(start, end) : String(chosen ?? '')
       selectedIn = about(focused)
-    } catch {}
-  } else selection = String(getSelection() ?? '')
+    }
+  } else if (chosen?.rangeCount) {
+    const own = Array.from({ length: chosen.rangeCount }, (_, at) => chosen.getRangeAt(at).toString()).join('')
+    if (own.trim()) selection = String(chosen)
+  }
   // A label's own words, without the fields in it (a select's options).
   const words = (label) => {
     if (!label) return ''

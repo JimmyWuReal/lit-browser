@@ -244,6 +244,9 @@ const READ_PAGE = `<!doctype html><title>Read me</title>
 <label>Size <select id="size"><option>S</option><option>L</option></select></label>
 <div id="host"></div>
 <script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow note" value="Shadow draft">'</script>
+<label>Email <input id="email" type="email" value="ada@example.com"></label>
+<div id="vault"></div>
+<script>{ const root = vault.attachShadow({ mode: 'closed' }); root.innerHTML = '<input autocomplete="cc-number" value="4000056655665556">'; window.closedCard = root.firstChild }</script>
 <iframe srcdoc="<p id=inner>Inside the frame</p>"></iframe>`
 // A video drawn from a canvas, with a sound of its own: a 20 Hz hum 60 dB
 // down, which no one hears but makes the tab count as playing sound. The
@@ -1763,7 +1766,7 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   await attached((it) => it && it.quote === null, 'the page to be added')
   assert.equal(await chat.executeJavaScript("document.getElementById('page-title').textContent"), 'Read me')
   let run = await send('What is this?')
-  assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Card number CVV Security code[^]*\n\nIn its fields:\nComment: Typed by hand\nSize: L\nShadow note: Shadow draft\n<\/page>$/)
+  assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Card number CVV Security code[^]*\n\nIn its fields:\nComment: Typed by hand\nSize: L\nShadow note: Shadow draft\nEmail: ada@example.com\n<\/page>$/)
   for (const secret of ['hunter2secret', '4111111111111111', '987654', 'Hidden words', 'ghostvalue', 'faintvalue', '5555444433331111', ': 321', '4321', 'awayvalue', 'tinyvalue']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user:nth-last-child(2) .sent-page').textContent"), 'With “Read me”')
 
@@ -1779,6 +1782,19 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   await page.executeJavaScript("const note = document.getElementById('note'); note.focus(); note.setSelectionRange(0, 5); null")
   await chat.executeJavaScript("document.getElementById('attach').click()")
   await attached((it) => it?.quote === 'Typed', 'the field’s selection to be added')
+  // In an email field, which has no selection offsets.
+  await chat.executeJavaScript("window.lit.chatAttach(null)")
+  await attached((it) => it === null, 'it to be taken out')
+  await page.executeJavaScript("{ const email = document.getElementById('email'); email.focus(); email.select() } null")
+  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await attached((it) => it?.quote === 'ada@example.com', 'the email field’s selection to be added')
+  // In a card's field inside a closed shadow root, which can't be checked:
+  // not that, but the page.
+  await chat.executeJavaScript("window.lit.chatAttach(null)")
+  await attached((it) => it === null, 'it to be taken out')
+  await page.executeJavaScript('closedCard.focus(); closedCard.select(); String(getSelection())').then((selected) => assert.equal(selected, '4000056655665556', 'Chromium’s selection has it'))
+  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await attached((it) => it && it.quote === null, 'the page, not the closed field’s selection')
   await chat.executeJavaScript("window.lit.chatAttach(null)")
   await attached((it) => it === null, 'it to be taken out')
 
