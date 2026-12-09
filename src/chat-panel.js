@@ -68,10 +68,9 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   // and `selection`, the text they selected on it, or null for its whole
   // text, read from that tab as the message goes. Only while that tab, on
   // that very page, is on show: another tab at the same address, or the
-  // page loaded again, may hold other things typed. `attaching` while a
-  // selection is read.
+  // page loaded again, may hold other things typed. `attachCount` counts
+  // what was added or taken out, so a selection read late is dropped.
   let attached = null
-  let attaching = null
   let attachCount = 0
 
   const settings = () => profile.settings
@@ -160,10 +159,8 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     const { pageId } = tab
     let selection = null
     if (!whole) {
-      attaching = selectionIn(tab.page, frame)
-      const read = await attaching
-      selection = (read ?? pageText.cut(pageText.tidy(fallback))) || null
-      if (count === attachCount) attaching = null
+      const read = await selectionIn(tab.page, frame)
+      selection = (read ?? pageText.sent(fallback)) || null
     }
     // Added again or taken out since, or another tab or page on show.
     if (count !== attachCount || closed || active() !== tab || tab.pageId !== pageId || page()?.url !== shown.url) return
@@ -186,7 +183,6 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   }
   function detach() {
     attachCount++
-    attaching = null
     attached = null
     send()
   }
@@ -256,17 +252,11 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     return { ...area, width: left }
   }
 
-  // Sends `text` to the agent chatted with as it is sent, with the page on
-  // show if the person added it (attach), which it then no longer is.
+  // Sends `text` to the agent chatted with, with the page on show if the
+  // person added it (attach), which it then no longer is. One still being
+  // added doesn't go, as its chip hasn't shown what it adds yet.
   async function ask(text) {
     const id = current
-    // Added just before, it goes with this message: what that adds, and
-    // nothing if it is added again or taken out meanwhile.
-    if (attaching) {
-      const count = attachCount
-      await attaching
-      if (count !== attachCount) detach()
-    }
     const conversation = conversations[id]
     text = typeof text === 'string' ? text.trim() : ''
     if (!text || conversation.running || closed) return

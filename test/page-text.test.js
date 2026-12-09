@@ -35,6 +35,15 @@ test('a card’s details and secrets never go, however the site names the field'
   assert.equal(pageText.selectionOf({ selection: 'Ship', selectedIn: field('Comment') }), 'Ship')
 })
 
+test('tidying takes as long as the text is long, however it is spaced', () => {
+  const started = performance.now()
+  const sent = pageText.textOf({ text: `${' '.repeat(200_000)}x\n${'a'.padEnd(200_000, ' ')}b`, fields: [] })
+  assert.ok(performance.now() - started < 500, 'quick')
+  // Past what is read at all, it still says it was cut.
+  assert.match(sent, /\[Lit cut the rest: it is longer than 30,000 characters\.\]$/)
+  assert.equal(pageText.sent(`a${'  '.repeat(10)}b   \n\n\n\nc`), 'a b\n\nc')
+})
+
 test('the selection is sent tidied, and shown as a one-line excerpt', () => {
   assert.equal(pageText.selectionOf({ selection: ' The old flag \n\n\n is gone. ' }), 'The old flag\n\n is gone.')
   assert.equal(pageText.selectionOf({ selection: '' }), '')

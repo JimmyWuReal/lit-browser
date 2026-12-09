@@ -107,15 +107,23 @@ const SCRIPT = `(() => {
 
 // Text as sent: runs of spaces inside a line as one (those starting it
 // kept, as code's), none at line ends, and no more than one empty line in
-// a row.
-const tidy = (text) => String(text ?? '').replace(/\r\n?/g, '\n').replace(/(\S)[ \t ]{2,}(?=\S)/g, '$1 ').replace(/[ \t ]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
+// a row. Line by line, so it takes as long as the text is long, however
+// it is spaced; and of RAW_MOST characters at most, as no more is sent.
+const RAW_MOST = MAX_TEXT * 4
+const tidy = (text) => String(text ?? '').slice(0, RAW_MOST).replace(/\r\n?/g, '\n').split('\n')
+  .map((line) => line.trimEnd().replace(/(\S)[ \t\u00a0]{2,}(?=\S)/g, '$1 '))
+  .join('\n').replace(/\n{3,}/g, '\n\n').trim()
 
-// `text` cut to MAX_TEXT, saying so where it was.
-function cut(text, most = MAX_TEXT) {
-  if (text.length <= most) return text
+// `text` cut to MAX_TEXT, saying so where it was; `cutBefore` when it
+// was cut already, by tidy.
+function cut(text, most = MAX_TEXT, cutBefore = false) {
+  const note = `[Lit cut the rest: it is longer than ${most.toLocaleString('en-US')} characters.]`
+  if (text.length <= most) return cutBefore ? `${text}\n${note}` : text
   const end = text.lastIndexOf('\n', most)
-  return `${text.slice(0, end > most / 2 ? end : most).trimEnd()}\n[Lit cut the rest: it is longer than ${most.toLocaleString('en-US')} characters.]`
+  return `${text.slice(0, end > most / 2 ? end : most).trimEnd()}\n${note}`
 }
+// `text` as sent, tidied and cut.
+const sent = (text) => cut(tidy(text), MAX_TEXT, String(text ?? '').length > RAW_MOST)
 
 // Words that say a field holds a secret, where kindOf finds nothing.
 const SECRET_WORDS = /\b(password|passcode|pin|otp|one time|2fa|mfa)\b/
@@ -130,12 +138,12 @@ function secret(about) {
 
 // The selection in an answer of SCRIPT, as sent, or '' when there is none,
 // or it is in a field that holds a secret.
-const selectionOf = (answer) => (secret(answer?.selectedIn) ? '' : cut(tidy(answer?.selection)))
+const selectionOf = (answer) => (secret(answer?.selectedIn) || !answer?.selection ? '' : sent(answer.selection))
 
 // The page's text in an answer of SCRIPT, as sent: its text, then what is
 // in its fields. '' when there is nothing.
 function textOf(answer) {
-  const text = tidy(answer?.text)
+  const text = sent(answer?.text)
   const fields = (Array.isArray(answer?.fields) ? answer.fields : [])
     .filter((field) => Array.isArray(field) && typeof field[0] === 'string' && typeof field[1] === 'string' && field[1].trim() && !secret(field[2]))
     .map(([label, value]) => `${label}: ${tidy(value)}`)
@@ -161,4 +169,4 @@ async function read(frame, run) {
   }
 }
 
-module.exports = { WORLD, MAX_TEXT, SCRIPT, tidy, cut, secret, selectionOf, textOf, excerpt, read }
+module.exports = { WORLD, MAX_TEXT, SCRIPT, tidy, cut, sent, secret, selectionOf, textOf, excerpt, read }

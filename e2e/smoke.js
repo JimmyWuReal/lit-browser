@@ -1647,10 +1647,11 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await waitFor(async () => (await pressed()) === 'false', 'the page to be left out')
   assert.equal(fs.existsSync(agentRuns), false, 'Nothing sent')
 
-  // A message, typed and sent right as the page is added, which goes with
-  // it (and only it), its text too. The reply streams in, drawn as Markdown.
+  // A message, typed and sent with the page added, which goes with it (and
+  // only it), its text too. The reply streams in, drawn as Markdown.
+  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await waitFor(async () => (await pressed()) === 'true', 'the page to be added')
   await chat.executeJavaScript(`
-    document.getElementById('attach').click()
     document.getElementById('input').value = 'Hello there'
     document.getElementById('composer').requestSubmit()
   `)
