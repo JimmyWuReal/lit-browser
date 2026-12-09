@@ -19,9 +19,10 @@ const READ_TIME = 3000
 
 // Runs in the frame. Answers { selection, text, fields }: the text selected
 // (in a text field too), the page's text as drawn (Chromium's innerText,
-// which leaves out what is hidden and what fields hold), and each field
-// with something in it as [label, value]; a select only once changed from
-// the option it starts on.
+// which leaves out what is hidden and what fields hold; nothing if the page
+// isn't drawn, where it would answer its scripts' source too), and each
+// field with something in it as [label, value], in open shadow roots too;
+// a select only once changed from the option it starts on.
 const SCRIPT = `(() => {
   const SKIPPED = /^(hidden|password|submit|button|reset|image|file|checkbox|radio|range|color)$/
   const SECRET = /cc-|one-time-code|password/i
@@ -43,8 +44,17 @@ const SCRIPT = `(() => {
     return copy.textContent
   }
   const labelOf = (field) => (flat(words(field.labels?.[0])) || flat(field.getAttribute('aria-label') || field.placeholder || field.name || field.id) || 'Field').slice(0, 80)
+  // Every field, in the document and the open shadow roots in it.
+  const all = []
+  const collect = (root) => {
+    for (const node of root.querySelectorAll('*')) {
+      if (node.matches('input, textarea, select')) all.push(node)
+      if (node.shadowRoot) collect(node.shadowRoot)
+    }
+  }
+  collect(document)
   const fields = []
-  for (const field of document.querySelectorAll('input, textarea, select')) {
+  for (const field of all) {
     // Only fields the person can see: not hidden by display, visibility or
     // opacity, as a page can keep what it fills in for itself there.
     if (!kept(field) || (field.checkVisibility && !field.checkVisibility({ visibilityProperty: true, opacityProperty: true }))) continue
@@ -56,7 +66,9 @@ const SCRIPT = `(() => {
       if (chosen.length !== start.length || chosen.some((option) => !start.includes(option))) fields.push([labelOf(field), chosen.map((option) => flat(option.text)).join(', ')])
     } else if (field.value.trim()) fields.push([labelOf(field), field.value])
   }
-  return { selection, text: document.body?.innerText ?? '', fields }
+  const body = document.body
+  const drawn = body && (!body.checkVisibility || body.checkVisibility())
+  return { selection, text: drawn ? body.innerText : '', fields }
 })()`
 
 // Text as sent: runs of spaces inside a line as one (those starting it

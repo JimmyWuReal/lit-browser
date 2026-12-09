@@ -64,11 +64,12 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   let problem = null
   let closed = false
   // What the next message goes with, as the person added it: the page at
-  // `url` in the tab `tab`, and `selection`, the text they selected on it,
-  // or null for its whole text, read from that tab as the message goes.
-  // Only while that tab, on that page, is on show: another tab at the same
-  // address may hold other things typed. `attaching` while a selection is
-  // read.
+  // `url` in the tab `tab`, the one it loaded as `pageId` (see src/tab.js),
+  // and `selection`, the text they selected on it, or null for its whole
+  // text, read from that tab as the message goes. Only while that tab, on
+  // that very page, is on show: another tab at the same address, or the
+  // page loaded again, may hold other things typed. `attaching` while a
+  // selection is read.
   let attached = null
   let attaching = null
   let attachCount = 0
@@ -143,7 +144,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       }, () => {})
     }))
   }
-  const attachedNow = () => (attached && attached.tab === active() && attached.url === page()?.url ? attached : null)
+  const attachedNow = () => (attached && attached.tab === active() && attached.tab.pageId === attached.pageId && attached.url === page()?.url ? attached : null)
 
   // Adds the page on show to the next message: its whole text when
   // `whole`, else the text selected on it, if any, in `frame` or the
@@ -155,6 +156,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     const shown = shareable(tab)
     const count = ++attachCount
     if (!shown || closed) return
+    const { pageId } = tab
     let selection = null
     if (!whole) {
       attaching = selectionIn(tab.page, frame)
@@ -163,8 +165,8 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       if (count === attachCount) attaching = null
     }
     // Added again or taken out since, or another tab or page on show.
-    if (count !== attachCount || closed || active() !== tab || page()?.url !== shown.url) return
-    attached = { tab, url: shown.url, selection }
+    if (count !== attachCount || closed || active() !== tab || tab.pageId !== pageId || page()?.url !== shown.url) return
+    attached = { tab, pageId, url: shown.url, selection }
     send()
   }
   // The text selected in `page`: in `frame`, else in the frame with focus
@@ -263,6 +265,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     text = typeof text === 'string' ? text.trim() : ''
     if (!text || conversation.running || closed) return
     const tab = attachedNow()?.tab
+    const pageId = tab?.pageId
     const adding = attachedNow() && { ...page(), selection: attached.selection }
     if (attached) detach()
     conversation.running = true
@@ -281,10 +284,10 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       send()
     }
     // Its text, read now, from the person's own tab: dropped if the tab
-    // went to another page meanwhile.
+    // went to another page, or loaded it again, meanwhile.
     if (adding && !adding.selection) {
       const answer = await pageText.read(tab.page.isDestroyed() ? null : tab.page.mainFrame, runInFrame)
-      if (!tab.page.isDestroyed() && tab.page.getURL() === adding.url) adding.text = pageText.textOf(answer)
+      if (!tab.page.isDestroyed() && tab.pageId === pageId) adding.text = pageText.textOf(answer)
     }
     const file = status?.[id]?.path ?? (await agentSetup.locate(id))
     if (!file) {

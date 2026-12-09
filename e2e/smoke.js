@@ -224,8 +224,8 @@ const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <script>window.clicks = 0</script>`
 // A page for the agent sidebar to read: words hidden and shown, a field to
 // type in, a select, and what must never be sent (a password, a card's
-// number, a one-time code, fields the person can't see), and a frame with
-// words of its own.
+// number, a one-time code, fields the person can't see), a field in a
+// shadow root, and a frame with words of its own.
 const READ_PAGE = `<!doctype html><title>Read me</title>
 <h1>Release notes</h1>
 <p id="pick">The old flag is gone.</p>
@@ -237,6 +237,8 @@ const READ_PAGE = `<!doctype html><title>Read me</title>
 <input aria-label="Ghost" value="ghostvalue" style="visibility: hidden">
 <input aria-label="Faint" value="faintvalue" style="opacity: 0">
 <label>Size <select id="size"><option>S</option><option>L</option></select></label>
+<div id="host"></div>
+<script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow note" value="Shadow draft">'</script>
 <iframe srcdoc="<p id=inner>Inside the frame</p>"></iframe>`
 // A video drawn from a canvas, with a sound of its own: a 20 Hz hum 60 dB
 // down, which no one hears but makes the tab count as playing sound. The
@@ -1756,7 +1758,7 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   await attached((it) => it && it.quote === null, 'the page to be added')
   assert.equal(await chat.executeJavaScript("document.getElementById('page-title').textContent"), 'Read me')
   let run = await send('What is this?')
-  assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Size\nS\nL\n\nIn its fields:\nComment: Typed by hand\nSize: L\n<\/page>$/)
+  assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Size\nS\nL\n\nIn its fields:\nComment: Typed by hand\nSize: L\nShadow note: Shadow draft\n<\/page>$/)
   for (const secret of ['hunter2secret', '4111111111111111', '987654', 'Hidden words', 'ghostvalue', 'faintvalue']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user:nth-last-child(2) .sent-page').textContent"), 'With “Read me”')
 
@@ -1826,6 +1828,13 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   await waitFor(() => chat.executeJavaScript(`state.page?.url === ${JSON.stringify(tab.url)}`), 'the sidebar to show the page')
   await chat.executeJavaScript("document.getElementById('attach').click()")
   await attached((it) => it !== null, 'it to be added again')
+  // Loaded again, the page may hold other things: it is no longer added.
+  page.reload()
+  await attached((it) => it === null, 'it to be dropped on reload')
+  await waitForActive(win, loaded('Read me'), 'the page to load again')
+  await waitFor(() => chat.executeJavaScript(`state.page?.url === ${JSON.stringify(tab.url)}`), 'the sidebar to show the page')
+  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await attached((it) => it !== null, 'it to be added once more')
   await visit(win, 'Elsewhere')
   await attached((it) => it === null, 'it to be dropped')
   run = await send('And now?')
