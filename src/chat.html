@@ -988,7 +988,8 @@
       if (state.running) return api.chatStop()
       const text = input.value.trim()
       if (!text || input.disabled) return
-      api.chatAsk(text)
+      // With what the chip showed, if anything.
+      api.chatAsk(text, state.attached?.id ?? null)
       input.value = ''
       fit()
       drawComposer()

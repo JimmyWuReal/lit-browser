@@ -213,13 +213,15 @@ contextBridge.exposeInMainWorld('lit', {
   // for; why setting one up failed, or null; whether agents may browse;
   // the model the agent answers with, { id, name }, id '' for its own
   // default; the page on show that can go with a message, { title, url },
-  // or null; whether it goes with the next one, { quote } (an excerpt of
-  // the text selected on it, or null for its whole text), or null; and the
-  // conversation with the agent (see conversation in src/chat.js).
+  // or null; whether it goes with the next one, { id, quote } (`quote` an
+  // excerpt of the text selected on it, or null for its whole text), or
+  // null; and the conversation with the agent (see conversation in
+  // src/chat.js).
   onChatState: (callback) => on('chat-state', callback),
   onChatFocus: (callback) => ipcRenderer.on('chat-focus', () => callback()),
-  // Sends `text`, with the page on show if it was added (chatAttach).
-  chatAsk: (text) => ipcRenderer.send('chat-ask', text),
+  // Sends `text`, with the page on show if it was added (chatAttach) and
+  // shown as `attached`, the state's attached.id, or null.
+  chatAsk: (text, attached = null) => ipcRenderer.send('chat-ask', text, attached),
   // Adds the page on show to the next message: 'selection' with the text
   // selected on it, if any, else its whole text; 'page' its whole text;
   // null takes it out. `url` is the page's address as the sidebar shows

@@ -1753,8 +1753,9 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   }
   const attached = (check, what) => waitFor(async () => { const now = await chatState(); return check(now.attached) && now }, what)
   let runs = 0
-  const send = async (text) => {
-    await chat.executeJavaScript(`input.value = ${JSON.stringify(text)}; document.getElementById('composer').requestSubmit()`)
+  // Sends `text` as the person does, or by `code` in the sidebar.
+  const send = async (text, code = `input.value = ${JSON.stringify(text)}; document.getElementById('composer').requestSubmit()`) => {
+    await chat.executeJavaScript(code)
     runs++
     const run = await waitFor(() => { const run = lastRun(); return run && fs.readFileSync(agentRuns, 'utf8').trim().split('\n').length === before + runs && run }, 'the run')
     await waitFor(async () => !(await chatState()).running, 'the reply')
@@ -1827,6 +1828,12 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
     item.click()
     await attached((it) => it?.quote === 'Inside the frame', 'the frame’s selection to be added')
     assert.equal((await state(win)).chatOpen, true)
+    // A selection the page changed from what the menu quoted: nothing.
+    await chat.executeJavaScript('window.lit.chatAttach(null)')
+    await attached((it) => it === null, 'it to be taken out')
+    rightClick({ selectionText: 'Something else', frame }).click()
+    await sleep(500)
+    assert.equal((await chatState()).attached, null, 'Nothing but what the menu quoted')
     rightClick({}).click()
     await attached((it) => it && it.quote === null, 'the page to be added')
     // The page moved on while its menu was open: Ask adds nothing.
@@ -1858,6 +1865,11 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   await page.executeJavaScript("document.activeElement.blur(); getSelection().selectAllChildren(document.getElementById('pick')); null")
   clickMenu('Ask Agent About This Page', win)
   await attached((it) => it?.quote === 'The old flag is gone.', 'the selection from the View menu')
+  // Sent before the sidebar showed it (no chip's id), it doesn't go, and
+  // stays added for the next message.
+  run = await send('Not shown yet', "window.lit.chatAsk('Not shown yet', null)")
+  assert.equal(run.prompt, 'Not shown yet')
+  assert.equal((await chatState()).attached?.quote, 'The old flag is gone.')
   // Another tab on show, at the same address, it is no longer added: that
   // tab may hold other things typed.
   const first = (await state(win)).activeId

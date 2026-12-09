@@ -101,7 +101,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       page: page(),
       // What the next message goes with: { quote }, an excerpt of the text
       // selected, or null for the whole page; null for nothing.
-      attached: attachedNow() && { quote: attached.selection ? pageText.excerpt(attached.selection) : null },
+      attached: attachedNow() && { id: attached.id, quote: attached.selection ? pageText.excerpt(attached.selection) : null },
       messages: conversations[current].messages,
       running: conversations[current].running,
     }
@@ -150,8 +150,10 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   // frame with focus; `fallback` (Chromium's copy, which may be cut short)
   // only if no frame answers, as one that does may leave out a selection on
   // purpose (in a card's field, say). With `only`, the selection or
-  // nothing: never the whole page in its place. Answers once it is added.
-  async function attach({ whole = false, frame = null, fallback = '', only = false } = {}) {
+  // nothing: never the whole page in its place; and with `quoted`, what
+  // the right-click menu quoted, only a selection that holds it, as the
+  // page may have changed it since. Answers once it is added.
+  async function attach({ whole = false, frame = null, fallback = '', only = false, quoted = '' } = {}) {
     const tab = active()
     const shown = shareable(tab)
     const count = ++attachCount
@@ -161,10 +163,12 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     if (!whole) {
       const read = await selectionIn(tab.page, frame)
       selection = (read ?? pageText.sent(fallback)) || null
+      const flat = (text) => text.replace(/\s+/g, ' ').trim()
+      if (selection && quoted && !flat(selection).includes(flat(quoted).slice(0, 200))) selection = null
     }
     // Added again or taken out since, or another tab or page on show.
     if (count !== attachCount || closed || active() !== tab || tab.pageId !== pageId || page()?.url !== shown.url) return
-    attached = only && !selection ? null : { tab, pageId, url: shown.url, selection }
+    attached = only && !selection ? null : { id: count, tab, pageId, url: shown.url, selection }
     send()
   }
   // The text selected in `page`: in `frame`, else in the frame with focus
@@ -253,17 +257,18 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   }
 
   // Sends `text` to the agent chatted with, with the page on show if the
-  // person added it (attach), which it then no longer is. One still being
-  // added doesn't go, as its chip hasn't shown what it adds yet.
-  async function ask(text) {
+  // person added it (attach), which it then no longer is: only that the
+  // sidebar showed as `shownId` (state's attached.id), as one whose chip
+  // hasn't shown yet doesn't go.
+  async function ask(text, shownId = null) {
     const id = current
     const conversation = conversations[id]
     text = typeof text === 'string' ? text.trim() : ''
     if (!text || conversation.running || closed) return
     const tab = attachedNow()?.tab
     const pageId = tab?.pageId
-    const adding = attachedNow() && { ...page(), selection: attached.selection }
-    if (attached) detach()
+    const adding = attachedNow()?.id === shownId && shownId !== null && { ...page(), selection: attached.selection }
+    if (adding) detach()
     conversation.running = true
     chat.addMessage(conversation, 'user', text, adding && { title: adding.title, url: adding.url, quote: adding.selection ? pageText.excerpt(adding.selection) : null })
     const reply = chat.addMessage(conversation, 'agent')
@@ -373,8 +378,10 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     // opens the sidebar with the page on show added, as attach does.
     askAbout(options) {
       if (isPrivate || closed) return
-      open()
+      // Asked first, before the sidebar takes focus from the page, which
+      // may then change its selection.
       attach(options)
+      open()
     },
     // The agent chatted with, by name, for the right-click menu.
     agentName: () => chat.AGENTS[current].name,

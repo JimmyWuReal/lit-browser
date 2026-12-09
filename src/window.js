@@ -787,7 +787,7 @@ function createWindows({
             const tab = tabOf(contents)
             if (!tab || tab.pageId !== menuPageId || contents.getURL() !== params.pageURL) return
             if (tab.id !== activeId) activate(tab.id, false)
-            return chatPanel.askAbout(arg ? { frame: params.frame, fallback: params.isEditable ? '' : arg, only: true } : { whole: true })
+            return chatPanel.askAbout(arg ? { frame: params.frame, fallback: params.isEditable ? '' : arg, only: true, quoted: arg } : { whole: true })
           }
           // undo, redo, cut, copy, paste, selectAll
           default: return contents[command]()
