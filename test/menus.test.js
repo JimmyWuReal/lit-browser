@@ -147,6 +147,23 @@ test('a tab opens in split view, or leaves or closes the split it is in', () => 
   assert.deepEqual(splitItems({ split: 3, active: true, keys: { splitView: 'S', leaveSplit: 'L' } }).map((item) => item.accelerator), ['L', 'S'])
 })
 
+test('a web page asks the agent about the selection, beside Search, or else the page', () => {
+  const context = { agentName: 'Claude Code', keys: { askAgent: 'Alt+Shift+CmdOrCtrl+A' } }
+  const selected = pageMenu({ pageURL: 'https://example.com/', selectionText: '  the new\n flag ' }, context)
+  assert.deepEqual(labels(selected), ['Copy', '—', 'Search Google for “the new flag”', 'Ask Claude Code About “the new flag”', '—', 'Inspect Element'])
+  assert.deepEqual([selected[3].command, selected[3].arg, selected[3].accelerator], ['askAgent', 'the new\n flag', 'Alt+Shift+CmdOrCtrl+A'])
+  // Without one, the page, after what fits the spot.
+  const page = pageMenu({ pageURL: 'https://example.com/' }, context)
+  assert.deepEqual(labels(page), ['Back', 'Forward', 'Reload', '—', 'Print…', '—', 'Ask Claude Code About This Page', '—', 'Inspect Element'])
+  assert.equal(page[6].arg, '')
+  assert.deepEqual(labels(pageMenu({ pageURL: 'https://example.com/', linkURL: 'https://example.com/b' }, context)).slice(-3), ['Ask Claude Code About This Page', '—', 'Inspect Element'])
+  // Not off the web, in a private window, without an agent, or in Lit's own fields.
+  assert.ok(!commands(pageMenu({ pageURL: 'file:///tmp/a.html' }, context)).includes('askAgent'))
+  assert.ok(!commands(pageMenu({ pageURL: 'https://example.com/' }, { ...context, isPrivate: true })).includes('askAgent'))
+  assert.ok(!commands(pageMenu({ pageURL: 'https://example.com/', selectionText: 'a' })).includes('askAgent'))
+  assert.ok(!commands(pageMenu({ pageURL: 'https://example.com/', selectionText: 'a', isEditable: true }, { ...context, isPage: false })).includes('askAgent'))
+})
+
 test('a private window offers no Add to Dictionary or Inspect Element', () => {
   const params = { isEditable: true, misspelledWord: 'teh', dictionarySuggestions: ['the'] }
   assert.ok(commands(pageMenu(params)).includes('addToDictionary'))

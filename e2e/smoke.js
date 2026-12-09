@@ -157,6 +157,10 @@ const server = http.createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(AGENT_PAGE)
   }
+  if (pathname === '/read') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end(READ_PAGE)
+  }
   // Nothing to show: a navigation here leaves the page where it was.
   if (pathname === '/nothing') {
     response.writeHead(204)
@@ -218,6 +222,19 @@ const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <div contenteditable></div>
 <script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow field">'</script>
 <script>window.clicks = 0</script>`
+// A page for the agent sidebar to read: words hidden and shown, a field to
+// type in, a select, and what must never be sent (a password, a card's
+// number, a one-time code), and a frame with words of its own.
+const READ_PAGE = `<!doctype html><title>Read me</title>
+<h1>Release notes</h1>
+<p id="pick">The old flag is gone.</p>
+<p hidden>Hidden words</p>
+<label>Comment <textarea id="note"></textarea></label>
+<input type="password" aria-label="Secret" value="hunter2secret">
+<input aria-label="Card" autocomplete="cc-number" value="4111111111111111">
+<input aria-label="Code" autocomplete="one-time-code" value="987654">
+<label>Size <select id="size"><option>S</option><option>L</option></select></label>
+<iframe srcdoc="<p id=inner>Inside the frame</p>"></iframe>`
 // A video drawn from a canvas, with a sound of its own: a 20 Hz hum 60 dB
 // down, which no one hears but makes the tab count as playing sound. The
 // page replaces requestPictureInPicture, as a site could to use the click
@@ -1612,21 +1629,21 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   const pressed = () => chat.executeJavaScript("document.getElementById('attach').getAttribute('aria-pressed')")
   await chat.executeJavaScript("[...document.querySelectorAll('.idea')].find((idea) => /this page/.test(idea.textContent)).click()")
   assert.match(await chat.executeJavaScript("document.getElementById('input').value"), /this page/)
-  assert.equal(await pressed(), 'true')
+  await waitFor(async () => (await pressed()) === 'true', 'the page to be added')
   await chat.executeJavaScript("document.getElementById('attach').click()")
-  assert.equal(await pressed(), 'false')
+  await waitFor(async () => (await pressed()) === 'false', 'the page to be left out')
   assert.equal(fs.existsSync(agentRuns), false, 'Nothing sent')
 
-  // A message, typed and sent; with the page added, which goes with it
-  // (and only it). The reply streams in, drawn as Markdown.
+  // A message, typed and sent right as the page is added, which goes with
+  // it (and only it), its text too. The reply streams in, drawn as Markdown.
   await chat.executeJavaScript(`
     document.getElementById('attach').click()
     document.getElementById('input').value = 'Hello there'
     document.getElementById('composer').requestSubmit()
-    document.getElementById('attach').getAttribute('aria-pressed')
-  `).then((pressed) => assert.equal(pressed, 'false', 'Sent with the message, then off'))
+  `)
   shown = await reply()
-  assert.deepEqual(shown.messages.at(-2).page, { title: 'Context', url: `${base}/page/Context` })
+  assert.equal(await pressed(), 'false', 'Sent with the message, then off')
+  assert.deepEqual(shown.messages.at(-2).page, { title: 'Context', url: `${base}/page/Context`, quote: null })
   assert.deepEqual(shown.messages.at(-1).parts.map((part) => part.text), ['You said: **Hello there**'])
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-agent strong')?.textContent"), 'Hello there')
   // Markdown as agents write it, indented headings too.
@@ -1634,7 +1651,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user .sent-page')?.textContent"), 'With “Context”')
   let [run] = runs()
   assert.equal(run.name, 'claude')
-  assert.match(run.prompt, /^Hello there\n\n\(In Lit, the person is looking at “Context” <http:\/\/127\.0\.0\.1:\d+\/page\/Context>\.\)$/)
+  assert.match(run.prompt, /^Hello there\n\nIn Lit, the person is looking at “Context” <http:\/\/127\.0\.0\.1:\d+\/page\/Context>\. Here is its text as they see it, .*\n\n<page>\nneedle, needle and needle\n<\/page>$/)
   assert.equal(run.cwd, fs.realpathSync(os.homedir()))
   assert.ok(!run.args.includes('--resume'))
   assert.ok(run.args.includes('--mcp-config'))
@@ -1701,6 +1718,96 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await chat.executeJavaScript('window.lit.chatClose()')
   await waitFor(async () => (await state(win)).chatOpen === false, 'the sidebar to close')
   await waitFor(async () => (await pageWidth()) === fullWidth, 'the page to take its room back')
+})
+
+test('the agent sidebar reads the page you’re on: its text and fields, or what you selected', async (win) => {
+  await lit(win, 'navigate', `${base}/read`)
+  const tab = await waitForActive(win, loaded('Read me'), 'the page to load')
+  const page = await pageAt(tab.url)
+  // Typed by hand, and a size picked.
+  await page.executeJavaScript("document.getElementById('note').focus()")
+  page.insertText('Typed by hand')
+  await page.executeJavaScript("document.getElementById('size').value = 'L'")
+  clickMenu('Show Agent Sidebar', win)
+  const chat = await pageAt(new URL('../src/chat.html', `file://${__filename}`).href)
+  const chatState = () => chat.executeJavaScript('state')
+  await waitFor(async () => (await chatState())?.agents.every((agent) => agent.installed !== null) && (await chatState()).page, 'the sidebar')
+  const before = fs.existsSync(agentRuns) ? fs.readFileSync(agentRuns, 'utf8').trim().split('\n').length : 0
+  const lastRun = () => {
+    const lines = fs.existsSync(agentRuns) ? fs.readFileSync(agentRuns, 'utf8').trim().split('\n') : []
+    return lines.length > before && JSON.parse(lines.at(-1))
+  }
+  const attached = (check, what) => waitFor(async () => { const now = await chatState(); return check(now.attached) && now }, what)
+  let runs = 0
+  const send = async (text) => {
+    await chat.executeJavaScript(`input.value = ${JSON.stringify(text)}; document.getElementById('composer').requestSubmit()`)
+    runs++
+    const run = await waitFor(() => { const run = lastRun(); return run && fs.readFileSync(agentRuns, 'utf8').trim().split('\n').length === before + runs && run }, 'the run')
+    await waitFor(async () => !(await chatState()).running, 'the reply')
+    return run
+  }
+
+  // Nothing selected: the paperclip adds the page's text, read as it goes,
+  // what is typed in its fields too; never what is hidden or secret.
+  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await attached((it) => it && it.quote === null, 'the page to be added')
+  assert.equal(await chat.executeJavaScript("document.getElementById('page-title').textContent"), 'Read me')
+  let run = await send('What is this?')
+  assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Size\nS\nL\n\nIn its fields:\nComment: Typed by hand\nSize: L\n<\/page>$/)
+  for (const secret of ['hunter2secret', '4111111111111111', '987654', 'Hidden words']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
+  assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user:nth-last-child(2) .sent-page').textContent"), 'With “Read me”')
+
+  // Text selected: the paperclip adds that, shown as an excerpt.
+  await page.executeJavaScript("document.activeElement.blur(); getSelection().selectAllChildren(document.getElementById('pick')); null")
+  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await attached((it) => it?.quote === 'The old flag is gone.', 'the selection to be added')
+  assert.equal(await chat.executeJavaScript("document.getElementById('page-title').textContent"), '“The old flag is gone.”')
+  run = await send('Explain')
+  assert.match(run.prompt, /^Explain\n\nIn Lit, the person is looking at “Read me” <[^>]+> and selected this text on it\. [^\n]+\n\n<selection>\nThe old flag is gone\.\n<\/selection>$/)
+  assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user:nth-last-child(2) .sent-page').textContent"), 'With text selected on “Read me”')
+  // Selected in a text field.
+  await page.executeJavaScript("const note = document.getElementById('note'); note.focus(); note.setSelectionRange(0, 5); null")
+  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await attached((it) => it?.quote === 'Typed', 'the field’s selection to be added')
+  await chat.executeJavaScript("window.lit.chatAttach(null)")
+  await attached((it) => it === null, 'it to be taken out')
+
+  // The page's right-click menu asks, opening the sidebar: about the
+  // selection, read again from the frame it is in, or else the page.
+  await chat.executeJavaScript('window.lit.chatClose()')
+  await waitFor(async () => (await state(win)).chatOpen === false, 'the sidebar to close')
+  const buildFromTemplate = Menu.buildFromTemplate
+  let template = null
+  Menu.buildFromTemplate = (items) => { template = items; return { popup() {} } }
+  const rightClick = (params) => {
+    template = null
+    page.emit('context-menu', { preventDefault() {} }, { pageURL: tab.url, x: 1, y: 1, editFlags: {}, mediaType: 'none', selectionText: '', frame: page.mainFrame, ...params })
+    return template.find((item) => item.label?.startsWith('Ask Claude Code'))
+  }
+  try {
+    const frame = page.mainFrame.frames[0]
+    await waitFor(() => frame.url === 'about:srcdoc', 'the frame')
+    await frame.executeJavaScript("getSelection().selectAllChildren(document.getElementById('inner')); null")
+    // Chromium's copy, cut short, gives way to the frame's own.
+    const item = rightClick({ selectionText: 'Inside', frame })
+    assert.equal(item.label, 'Ask Claude Code About “Inside”')
+    item.click()
+    await attached((it) => it?.quote === 'Inside the frame', 'the frame’s selection to be added')
+    assert.equal((await state(win)).chatOpen, true)
+    rightClick({}).click()
+    await attached((it) => it && it.quote === null, 'the page to be added')
+  } finally {
+    Menu.buildFromTemplate = buildFromTemplate
+  }
+  // So does View › Ask Agent About This Page, with what is selected.
+  await page.executeJavaScript("document.activeElement.blur(); getSelection().selectAllChildren(document.getElementById('pick')); null")
+  clickMenu('Ask Agent About This Page', win)
+  await attached((it) => it?.quote === 'The old flag is gone.', 'the selection from the View menu')
+  // Another page on show, it is no longer added.
+  await visit(win, 'Elsewhere')
+  await attached((it) => it === null, 'it to be dropped')
+  run = await send('And now?')
+  assert.equal(run.prompt, 'And now?')
 })
 
 test('the agent sidebar’s model picker sets the model each agent answers with', async (win) => {

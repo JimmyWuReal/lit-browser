@@ -238,7 +238,8 @@
     textarea::placeholder { color: var(--dim); }
     .tools { display: flex; align-items: center; gap: 2px; padding: 6px; }
     .attach[aria-pressed="true"] { color: var(--accent); }
-    /* The page added: its title and exact address, as they will be sent. */
+    /* The page added: its title and address, or the text selected on it,
+       as an excerpt, and its site. */
     .page-chip {
       display: flex;
       align-items: center;
@@ -255,7 +256,7 @@
       animation: chip-in 200ms var(--settle) both;
     }
     @keyframes chip-in { from { opacity: 0; transform: scale(.96); } }
-    .page-chip > svg { color: var(--accent); }
+    .page-chip > svg { flex: none; color: var(--accent); }
     .page-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #page-url { color: var(--muted); }
     .page-chip .icon-button { width: 20px; height: 20px; }
@@ -436,10 +437,12 @@
   <form class="composer" id="composer">
     <div class="field" id="field">
       <div class="page-chip" id="page-chip" hidden>
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        <svg id="page-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20"></path><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+        <svg id="quote-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M4 6h16"></path><path d="M4 12h16"></path><path d="M4 18h10"></path></svg>
         <span class="page-chip-text"><span id="page-title"></span> <span id="page-url"></span></span>
-        <button class="icon-button" id="unattach" type="button" aria-label="Leave the page out" title="Leave Out">
+        <button class="icon-button" id="unattach" type="button" aria-label="Leave it out" title="Leave Out">
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
         </button>
@@ -487,9 +490,6 @@
     const rail = document.getElementById('rail')
     const search = document.getElementById('search')
     const options = document.getElementById('options')
-    // The address of the page on show the next message goes with, if the
-    // person added it; never sent unless they did.
-    let attached = null
     let state = null
     // Messages drawn, by id: { root, drawn }, `drawn` being the JSON drawn.
     const drawnMessages = new Map()
@@ -630,10 +630,11 @@
       const root = el('li', `message is-${message.role}`)
       if (message.role === 'user') {
         root.append(el('div', 'bubble', message.text))
-        // Under it, the page that went with it.
+        // Under it, the page that went with it, or what was selected there.
         if (message.page) {
-          const sent = el('div', 'sent-page', `With “${message.page.title || message.page.url}”`)
-          sent.title = message.page.url
+          const name = message.page.title || message.page.url
+          const sent = el('div', 'sent-page', message.page.quote ? `With text selected on “${name}”` : `With “${name}”`)
+          sent.title = message.page.quote ? `“${message.page.quote}”\n${message.page.url}` : message.page.url
           root.append(sent)
         }
         return root
@@ -723,10 +724,10 @@
         const button = el('button', 'idea', idea)
         button.type = 'button'
         // Fills the message field, to send or change; one about the page
-        // adds it, as the chip under the field shows.
+        // adds its whole text, as the chip over the field shows.
         button.addEventListener('click', () => {
           input.value = idea
-          if (/this page/.test(idea) && state.page) attached = state.page.url
+          if (/this page/.test(idea) && state.page) api.chatAttach('page')
           fit()
           drawComposer()
           input.focus()
@@ -779,22 +780,29 @@
       drawAttach()
     }
 
+    // The paperclip, and the chip over the text for what it added (main
+    // keeps it, only while its page is on show).
     function drawAttach() {
-      // Another page now: what was added isn't on show any more.
-      if (attached && attached !== state.page?.url) attached = null
       attach.hidden = !state.page
-      const on = Boolean(state.page) && attached === state.page.url
+      const on = Boolean(state.page && state.attached)
       const chip = document.getElementById('page-chip')
       chip.hidden = !on
       if (!state.page) return
       const name = state.page.title || state.page.url
+      const quote = on ? state.attached.quote : null
+      const agent = current().name
       attach.setAttribute('aria-pressed', String(on))
-      document.getElementById('page-title').textContent = name
-      document.getElementById('page-url').textContent = state.page.url.replace(/^https?:\/\//, '')
-      chip.title = `${name}\n${state.page.url}`
-      attach.title = on
-        ? `Your next message tells ${current().name} you’re on “${name}”, ${state.page.url}. Click to leave it out.`
-        : `Tell ${current().name} you’re on “${name}” with your next message`
+      attach.setAttribute('aria-label', on ? 'Leave the page out' : 'Add the page')
+      document.getElementById('page-icon').toggleAttribute('hidden', Boolean(quote))
+      document.getElementById('quote-icon').toggleAttribute('hidden', !quote)
+      document.getElementById('page-title').textContent = quote ? `“${quote}”` : name
+      document.getElementById('page-url').textContent = quote ? new URL(state.page.url).host : state.page.url.replace(/^https?:\/\//, '')
+      chip.title = quote ? `Text you selected on “${name}”\n${state.page.url}` : `${name}\n${state.page.url}`
+      attach.title = !on
+        ? `Send ${agent} “${name}” with your next message: the text you selected on it, or else the whole page`
+        : quote
+          ? `Your next message sends ${agent} the text you selected on “${name}”. Click to leave it out.`
+          : `Your next message sends ${agent} the text of “${name}”. Click to leave it out.`
     }
 
     function draw() {
@@ -980,20 +988,18 @@
       if (state.running) return api.chatStop()
       const text = input.value.trim()
       if (!text || input.disabled) return
-      api.chatAsk(text, attached)
-      attached = null
+      api.chatAsk(text)
       input.value = ''
       fit()
       drawComposer()
     })
     attach.addEventListener('click', () => {
-      attached = attached ? null : state.page?.url ?? null
-      drawAttach()
+      if (!state?.page) return
+      api.chatAttach(state.attached ? null : 'selection')
       input.focus()
     })
     document.getElementById('unattach').addEventListener('click', () => {
-      attached = null
-      drawAttach()
+      api.chatAttach(null)
       input.focus()
     })
     setUpButton.addEventListener('click', () => {

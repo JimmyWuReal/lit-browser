@@ -3,7 +3,9 @@
 // It keeps the window's conversation with each agent, so switching agents
 // and back loses neither, and runs the agents: each message is one run,
 // in the Working folder setting's folder, told the page on show only when
-// the person adds it to that message, and, while Let agents browse for you
+// the person adds it to that message (the paperclip, or Ask in a page's
+// right-click menu): the text they selected on it, or else its text, read
+// from their tab (src/page-text.js). And, while Let agents browse for you
 // is on, with Lit's browser tools by a door of the run's own
 // (openDoor in src/agents.js), so its tabs open in this window. A window
 // closing stops its runs. Never in a private window, as the agents keep
@@ -24,6 +26,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const chat = require('./chat')
+const pageText = require('./page-text')
+const { runInFrame } = require('./frames')
 
 // How wide the panel is, at most half the pages' width.
 const PANEL_WIDTH = 380
@@ -59,6 +63,13 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   let checking = false
   let problem = null
   let closed = false
+  // What the next message goes with, as the person added it: the page on
+  // show at `url`, and `selection`, the text they selected on it, or null
+  // for its whole text, read as the message goes. Only while that page is
+  // still on show. `attaching` while a selection is read.
+  let attached = null
+  let attaching = null
+  let attachCount = 0
 
   const settings = () => profile.settings
   const browsing = () => settings().chatBrowsing
@@ -86,6 +97,9 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       browsing: browsing(),
       model: { id: modelOf(current), name: chat.modelName(modelsOf(current), modelOf(current)) },
       page: page(),
+      // What the next message goes with: { quote }, an excerpt of the text
+      // selected, or null for the whole page; null for nothing.
+      attached: attachedNow() && { quote: attached.selection ? pageText.excerpt(attached.selection) : null },
       messages: conversations[current].messages,
       running: conversations[current].running,
     }
@@ -127,6 +141,46 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       }, () => {})
     }))
   }
+  const attachedNow = () => (attached && attached.url === page()?.url ? attached : null)
+
+  // Adds the page on show to the next message: its whole text when
+  // `whole`, else the text selected on it, if any, in `frame` or the
+  // frame with focus, `fallback` (Chromium's copy, which may be cut short)
+  // if that can't be read. Answers once it is added.
+  async function attach({ whole = false, frame = null, fallback = '' } = {}) {
+    const tab = active()
+    const shown = shareable(tab)
+    const count = ++attachCount
+    if (!shown || closed) return
+    let selection = null
+    if (!whole) {
+      attaching = selectionIn(tab.page, frame)
+      selection = (await attaching) || pageText.cut(pageText.tidy(fallback)) || null
+      if (count === attachCount) attaching = null
+    }
+    // Added again or taken out since, or the page moved on.
+    if (count !== attachCount || closed || page()?.url !== shown.url) return
+    attached = { url: shown.url, selection }
+    send()
+  }
+  // The text selected in `page`: in `frame`, else in the frame with focus
+  // or the page's own; '' for none.
+  async function selectionIn(page, frame) {
+    if (page.isDestroyed()) return ''
+    const frames = frame ? [frame] : [...new Set([page.focusedFrame, page.mainFrame].filter(Boolean))]
+    for (const each of frames) {
+      const selection = pageText.selectionOf(await pageText.read(each, runInFrame))
+      if (selection) return selection
+    }
+    return ''
+  }
+  function detach() {
+    attachCount++
+    attaching = null
+    attached = null
+    send()
+  }
+
   const ready = (id) => Boolean(status?.[id]?.path) && status[id].signedIn !== false
 
   function viewOf() {
@@ -192,17 +246,20 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     return { ...area, width: left }
   }
 
-  // Sends `text`, with the page on show when `withPage` is its address, as
-  // the sidebar showed it; a page since changed isn't added.
-  async function ask(text, withPage = null) {
+  // Sends `text`, with the page on show if the person added it (attach),
+  // which it then no longer is.
+  async function ask(text) {
+    // Added just before, it goes with this message.
+    if (attaching) await attaching
     const id = current
-    const shown = page()
-    const attached = withPage && shown?.url === withPage ? shown : null
     const conversation = conversations[id]
     text = typeof text === 'string' ? text.trim() : ''
     if (!text || conversation.running || closed) return
+    const tab = active()
+    const adding = attachedNow() && { ...page(), selection: attached.selection }
+    if (attached) detach()
     conversation.running = true
-    chat.addMessage(conversation, 'user', text, attached)
+    chat.addMessage(conversation, 'user', text, adding && { title: adding.title, url: adding.url, quote: adding.selection ? pageText.excerpt(adding.selection) : null })
     const reply = chat.addMessage(conversation, 'agent')
     // The run, once it has started; until then, stop() ends it here.
     const entry = { handle: null, door: null }
@@ -215,6 +272,12 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       chat.apply(conversation, { type: 'error', message })
       chat.apply(conversation, { type: 'done' })
       send()
+    }
+    // Its text, read now, from the person's own tab: dropped if the tab
+    // went to another page meanwhile.
+    if (adding && !adding.selection) {
+      const answer = await pageText.read(tab.page.isDestroyed() ? null : tab.page.mainFrame, runInFrame)
+      if (!tab.page.isDestroyed() && tab.page.getURL() === adding.url) adding.text = pageText.textOf(answer)
     }
     const file = status?.[id]?.path ?? (await agentSetup.locate(id))
     if (!file) {
@@ -251,7 +314,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     entry.handle = chat.run({
       agent: id,
       path: file,
-      prompt: chat.promptFor(text, attached),
+      prompt: chat.promptFor(text, adding),
       cwd,
       env,
       session: conversation.session,
@@ -292,6 +355,21 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     room: () => room,
     ask,
     stop,
+    // The paperclip: `how` 'selection' adds the page on show with the text
+    // selected on it, if any; 'page' with its whole text; null takes it out.
+    attach(how) {
+      if (how === 'selection' || how === 'page') attach({ whole: how === 'page' })
+      else detach()
+    },
+    // Ask in a page's right-click menu, or View › Ask Agent About This Page:
+    // opens the sidebar with the page on show added, as attach does.
+    askAbout(options) {
+      if (isPrivate || closed) return
+      open()
+      attach(options)
+    },
+    // The agent chatted with, by name, for the right-click menu.
+    agentName: () => chat.AGENTS[current].name,
     // Stop, in the strip: every run here.
     stopAll() {
       for (const id of [...runs.keys()]) stop(id)
@@ -338,6 +416,8 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     // The tab on show, or a setting, changed. Browsing turned off, runs
     // going on can't browse from then on.
     changed() {
+      // Another page on show: what was added isn't any more.
+      if (attached && attached.url !== page()?.url) detach()
       if (!browsing()) for (const entry of runs.values()) entry.door?.close()
       send()
     },

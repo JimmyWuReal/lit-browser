@@ -42,17 +42,20 @@ const quote = (text) => cut(text, SEARCH_LABEL_LENGTH)
 //   canGoBack, canGoForward
 //   engineName     the search engine's name, for "Search Google for …"
 //   askWhereToSave whether downloads ask where to save (the Downloads setting)
-//   keys           { reload, back, forward, print, pictureInPicture }: the
-//                  current accelerators, shown
-//                  next to those items
+//   keys           { reload, back, forward, print, pictureInPicture,
+//                  askAgent }: the current accelerators, shown next to
+//                  those items
 //   inSubframe     whether the right-click was inside an iframe
 //   isPrivate      a private window: no Add to Dictionary, whose words
 //                  would outlast it, and no Inspect Element, as DevTools
 //                  saves its state to disk
 //   extensionItems the items extensions add for what was clicked, which go
 //                  above Inspect Element, as in Chrome
+//   agentName      the agent the window's sidebar chats with, to ask about
+//                  the selection or the page; null where there is none (a
+//                  private window), and never on a page that isn't on the web
 function pageMenu(params, context = {}) {
-  const { isPage = true, canGoBack = false, canGoForward = false, engineName = 'Google', askWhereToSave = true, keys = {}, inSubframe = false, isPrivate = false, extensionItems = [] } = context
+  const { isPage = true, canGoBack = false, canGoForward = false, engineName = 'Google', askWhereToSave = true, keys = {}, inSubframe = false, isPrivate = false, extensionItems = [], agentName = null } = context
   const flags = params.editFlags || {}
   const selection = (params.selectionText || '').trim()
   const groups = []
@@ -119,8 +122,14 @@ function pageMenu(params, context = {}) {
     groups.push([{ label: 'Copy', command: 'copy', accelerator: 'CmdOrCtrl+C' }])
   }
 
+  // Asking the agent adds the selection, or else the page, to the sidebar's
+  // next message (askAbout in src/chat-panel.js).
+  const ask = isPage && !isPrivate && agentName && isWeb(params.pageURL)
+    ? { label: selection ? `Ask ${agentName} About “${quote(selection)}”` : `Ask ${agentName} About This Page`, command: 'askAgent', arg: selection, accelerator: keys.askAgent }
+    : null
+
   if (isPage && selection) {
-    groups.push([{ label: `Search ${engineName} for “${quote(selection)}”`, command: 'search', arg: selection }])
+    groups.push([{ label: `Search ${engineName} for “${quote(selection)}”`, command: 'search', arg: selection }, ...(ask ? [ask] : [])])
   }
 
   // A right-click on nothing in particular acts on the page itself.
@@ -134,6 +143,7 @@ function pageMenu(params, context = {}) {
     ])
   }
 
+  if (ask && !selection) groups.push([ask])
   if (isPage) groups.push(extensionItems.map((menuItem) => ({ menuItem })))
   if (isPage && !isPrivate) groups.push([{ label: 'Inspect Element', command: 'inspect' }])
   return joinGroups(groups)

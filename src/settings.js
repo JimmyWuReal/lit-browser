@@ -572,6 +572,7 @@ const SECTIONS = [
         shortcut('previousTab', 'Show Previous Tab', 'Ctrl+Shift+Tab'),
         shortcut('tabSidebar', 'Show Tab Sidebar', 'CmdOrCtrl+B'),
         shortcut('agentSidebar', 'Show Agent Sidebar', 'Alt+CmdOrCtrl+A'),
+        shortcut('askAgent', 'Ask Agent About This Page', ''),
         shortcut('splitView', 'Split View', 'Alt+CmdOrCtrl+S'),
         shortcut('leaveSplit', 'Remove from Split View', ''),
       ]),

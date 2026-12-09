@@ -738,10 +738,12 @@ function createWindows({
         canGoForward: contents.navigationHistory.canGoForward(),
         engineName: engineOf(profile.settings.searchEngine).name,
         askWhereToSave: askWhereToSave(ses, profile),
-        keys: Object.fromEntries(['reload', 'back', 'forward', 'print', 'pictureInPicture'].map((command) => [command, profile.settings[`shortcuts.${command}`]])),
+        keys: Object.fromEntries(['reload', 'back', 'forward', 'print', 'pictureInPicture', 'askAgent'].map((command) => [command, profile.settings[`shortcuts.${command}`]])),
         inSubframe: Boolean(params.frame && params.frame !== contents.mainFrame),
         isPrivate,
         extensionItems: isPage && !isPrivate && tabOf(contents) ? profile.extensions.getContextMenuItems(contents, params) : [],
+        // Only a tab's page can be added to a message.
+        agentName: isPage && tabOf(contents) ? chatPanel.agentName() : null,
       })
       popup(items, (command, arg) => {
         if (contents.isDestroyed()) return
@@ -773,6 +775,15 @@ function createWindows({
           // The video right-clicked, in its frame.
           case 'pictureInPicture': return tabOf(contents)?.enterPictureInPicture({ frame: params.frame, at: { x: params.x, y: params.y } })
           case 'leavePictureInPicture': return tabOf(contents)?.leavePictureInPicture()
+          // The selection, read again from its frame, as Chromium's copy
+          // may be cut short; else the page. In split view, its tab is
+          // made the active one, whose page the sidebar adds.
+          case 'askAgent': {
+            const tab = tabOf(contents)
+            if (!tab) return
+            if (tab.id !== activeId) activate(tab.id, false)
+            return chatPanel.askAbout(arg ? { frame: params.frame, fallback: arg } : { whole: true })
+          }
           // undo, redo, cut, copy, paste, selectAll
           default: return contents[command]()
         }
@@ -1433,6 +1444,8 @@ function createWindows({
       sidePanelOpen: (id) => sidePanel?.id === id,
       // The agent sidebar, and what its page asks of it (src/messages.js).
       toggleChat: () => chatPanel.toggle(),
+      // View › Ask Agent About This Page: the selection, else the page.
+      askAgent: () => chatPanel.askAbout(),
       chat: chatPanel,
       refreshSidePanel,
       openForExtension({ url, active = true, index }) {

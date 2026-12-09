@@ -205,7 +205,7 @@ contextBridge.exposeInMainWorld('lit', {
   },
   // For the agent sidebar only (src/chat.html). State is { agent, agents:
   // [{ id, name, installed, signedIn, running, model, models }], checking,
-  // problem, browsing, model, page, messages, running }: the agent
+  // problem, browsing, model, page, attached, messages, running }: the agent
   // chatted with; each agent, `installed` and `signedIn` null while not
   // yet known (signedIn also when it couldn't say), its model setting
   // ('' for its own default) and the models it offers ([{ id, name,
@@ -213,13 +213,17 @@ contextBridge.exposeInMainWorld('lit', {
   // for; why setting one up failed, or null; whether agents may browse;
   // the model the agent answers with, { id, name }, id '' for its own
   // default; the page on show that can go with a message, { title, url },
-  // or null; and the conversation with the agent (see conversation in
-  // src/chat.js).
+  // or null; whether it goes with the next one, { quote } (an excerpt of
+  // the text selected on it, or null for its whole text), or null; and the
+  // conversation with the agent (see conversation in src/chat.js).
   onChatState: (callback) => on('chat-state', callback),
   onChatFocus: (callback) => ipcRenderer.on('chat-focus', () => callback()),
-  // `withPage`: the address of the page shown as going with the message,
-  // or null.
-  chatAsk: (text, withPage = null) => ipcRenderer.send('chat-ask', text, withPage),
+  // Sends `text`, with the page on show if it was added (chatAttach).
+  chatAsk: (text) => ipcRenderer.send('chat-ask', text),
+  // Adds the page on show to the next message: 'selection' with the text
+  // selected on it, if any, else its whole text; 'page' its whole text;
+  // null takes it out.
+  chatAttach: (how) => ipcRenderer.send('chat-attach', how),
   chatStop: () => ipcRenderer.send('chat-stop'),
   chatReset: () => ipcRenderer.send('chat-reset'),
   chatChoose: (id) => ipcRenderer.send('chat-choose', id),
