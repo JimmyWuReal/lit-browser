@@ -256,12 +256,17 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     return { ...area, width: left }
   }
 
-  // Sends `text`, with the page on show if the person added it (attach),
-  // which it then no longer is.
+  // Sends `text` to the agent chatted with as it is sent, with the page on
+  // show if the person added it (attach), which it then no longer is.
   async function ask(text) {
-    // Added just before, it goes with this message.
-    if (attaching) await attaching
     const id = current
+    // Added just before, it goes with this message: what that adds, and
+    // nothing if it is added again or taken out meanwhile.
+    if (attaching) {
+      const count = attachCount
+      await attaching
+      if (count !== attachCount) detach()
+    }
     const conversation = conversations[id]
     text = typeof text === 'string' ? text.trim() : ''
     if (!text || conversation.running || closed) return
