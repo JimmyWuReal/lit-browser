@@ -738,11 +738,16 @@ function createWindows({
         canGoForward: contents.navigationHistory.canGoForward(),
         engineName: engineOf(profile.settings.searchEngine).name,
         askWhereToSave: askWhereToSave(ses, profile),
-        keys: Object.fromEntries(['reload', 'back', 'forward', 'print', 'pictureInPicture'].map((command) => [command, profile.settings[`shortcuts.${command}`]])),
+        keys: Object.fromEntries(['reload', 'back', 'forward', 'print', 'pictureInPicture', 'askAgent'].map((command) => [command, profile.settings[`shortcuts.${command}`]])),
         inSubframe: Boolean(params.frame && params.frame !== contents.mainFrame),
         isPrivate,
         extensionItems: isPage && !isPrivate && tabOf(contents) ? profile.extensions.getContextMenuItems(contents, params) : [],
+        // Only a tab's page can be added to a message.
+        agentName: isPage && tabOf(contents) ? chatPanel.agentName() : null,
       })
+      // The page the menu opened on, which Ask is about: never one the tab
+      // went to while the menu was open.
+      const menuPageId = tabOf(contents)?.pageId
       popup(items, (command, arg) => {
         if (contents.isDestroyed()) return
         // New tabs go right after the page's tab (or the active one).
@@ -773,6 +778,17 @@ function createWindows({
           // The video right-clicked, in its frame.
           case 'pictureInPicture': return tabOf(contents)?.enterPictureInPicture({ frame: params.frame, at: { x: params.x, y: params.y } })
           case 'leavePictureInPicture': return tabOf(contents)?.leavePictureInPicture()
+          // The selection, read again from its frame, as Chromium's copy
+          // may be cut short, and only that; else the page. Chromium's copy
+          // stands in only where the frame can't answer (a PDF), never in a
+          // field, which may hold a secret. In split view, its tab is made
+          // the active one, whose page the sidebar adds.
+          case 'askAgent': {
+            const tab = tabOf(contents)
+            if (!tab || tab.pageId !== menuPageId || contents.getURL() !== params.pageURL) return
+            if (tab.id !== activeId) activate(tab.id, false)
+            return chatPanel.askAbout(arg ? { frame: params.frame, fallback: params.isEditable ? '' : arg, only: true, quoted: arg } : { whole: true })
+          }
           // undo, redo, cut, copy, paste, selectAll
           default: return contents[command]()
         }
@@ -1433,6 +1449,8 @@ function createWindows({
       sidePanelOpen: (id) => sidePanel?.id === id,
       // The agent sidebar, and what its page asks of it (src/messages.js).
       toggleChat: () => chatPanel.toggle(),
+      // View › Ask Agent About This Page: the selection, else the page.
+      askAgent: () => chatPanel.askAbout(),
       chat: chatPanel,
       refreshSidePanel,
       openForExtension({ url, active = true, index }) {

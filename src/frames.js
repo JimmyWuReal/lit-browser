@@ -2,13 +2,13 @@
 // preload (see 'run-isolated' in src/page.js), which a tab's host offers
 // as runInFrame. Each is answered by its id (answerFrame, for the
 // 'run-isolated-answer' message), only from the frame that was asked; a
-// frame that doesn't answer within FRAME_ANSWER_MS (gone, or not loaded
-// yet) answers null.
+// frame that doesn't answer within `timeout`, FRAME_ANSWER_MS unless given
+// (gone, or not loaded yet), answers null.
 const FRAME_ANSWER_MS = 1000
 const frameAsks = new Map()
 let nextFrameAsk = 1
 
-function runInFrame(frame, world, code, gesture = false) {
+function runInFrame(frame, world, code, gesture = false, timeout = FRAME_ANSWER_MS) {
   return new Promise((resolve) => {
     const id = nextFrameAsk++
     const done = (answer) => {
@@ -16,7 +16,7 @@ function runInFrame(frame, world, code, gesture = false) {
       frameAsks.delete(id)
       resolve(answer)
     }
-    const timer = setTimeout(() => done(null), FRAME_ANSWER_MS)
+    const timer = setTimeout(() => done(null), timeout)
     frameAsks.set(id, { frame, done })
     try {
       frame.send('run-isolated', id, world, code, gesture)

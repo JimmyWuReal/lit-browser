@@ -158,6 +158,9 @@ function createAppMenu({ appName, controlsOf, openWindows, profiles, currentProf
           // The agent sidebar (src/chat-panel.js), at the window's right; never
           // in a private window.
           { label: 'Show Agent Sidebar', accelerator: key('agentSidebar'), click: inFocused((c) => { c.closePopup(); c.toggleChat() }) },
+          // Opens it with the selection, or else the page, added to the
+          // next message, as Ask in a page's right-click menu does.
+          { label: 'Ask Agent About This Page', accelerator: key('askAgent'), click: inFocused((c) => { c.closePopup(); c.askAgent() }) },
           // The active tab beside a new one, or back to one tab at a time.
           { label: 'Split View', accelerator: key('splitView'), click: inFocused((c) => { c.closePopup(); c.toggleSplit() }) },
           // The active tab out of its split, the rest staying split.

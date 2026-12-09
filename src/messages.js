@@ -149,7 +149,8 @@ function registerMessages({
   ipcMain.handle('drop-preview', fromPopup('drop', (c, point) => c.dropPreview(point)))
   // The agent sidebar (src/chat.html, src/chat-panel.js).
   const fromChat = (handler) => fromPopup('chat', handler)
-  ipcMain.on('chat-ask', fromChat((c, text, withPage) => typeof text === 'string' && c.chat.ask(text, typeof withPage === 'string' ? withPage : null)))
+  ipcMain.on('chat-ask', fromChat((c, text, attached) => typeof text === 'string' && c.chat.ask(text, Number.isInteger(attached) ? attached : null)))
+  ipcMain.on('chat-attach', fromChat((c, how, url) => c.chat.attach(how === 'selection' || how === 'page' ? how : null, typeof url === 'string' ? url : null)))
   ipcMain.on('chat-stop', fromChat((c) => c.chat.stop()))
   ipcMain.on('chat-reset', fromChat((c) => c.chat.reset()))
   ipcMain.on('chat-choose', fromChat((c, id) => typeof id === 'string' && c.chat.choose(id)))
