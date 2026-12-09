@@ -39,7 +39,7 @@ const SCRIPT = `(() => {
   // With a field focused, the selection is the field's own (Chromium's
   // getSelection has it too), and none in a secret one.
   const about = (field) => {
-    const labelled = (field.getAttribute('aria-labelledby') || '').split(/\s+/).map((id) => id && field.getRootNode().getElementById?.(id)?.textContent)
+    const labelled = (field.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => id && field.getRootNode().getElementById?.(id)?.textContent)
     const said = [field.getAttribute('aria-label'), ...labelled, ...[...(field.labels || [])].map((label) => label.textContent)].filter(Boolean)
     const before = said.length ? '' : field.previousElementSibling?.textContent || ''
     return { autocomplete: field.getAttribute('autocomplete') || '', type: field.type, tag: field.localName, text: [field.name, field.id, field.getAttribute('placeholder'), ...said, before.length < 60 ? before : ''].filter(Boolean).join(' ') }
@@ -69,11 +69,18 @@ const SCRIPT = `(() => {
     }
   }
   collect(document)
+  // Only fields the person can see, as Lit's autofill takes them (visible
+  // in src/forms.js): shown, at a size that can be seen, and not moved off
+  // the page's left or top, where a page can keep what it fills in for
+  // itself. Those further down or right are a scroll away.
+  const visible = (field) => {
+    if (!field.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false
+    const { width, height, right, bottom } = field.getBoundingClientRect()
+    return width > 1 && height > 1 && right + scrollX > 0 && bottom + scrollY > 0
+  }
   const fields = []
   for (const field of all) {
-    // Only fields the person can see: not hidden by display, visibility or
-    // opacity, as a page can keep what it fills in for itself there.
-    if (!kept(field) || (field.checkVisibility && !field.checkVisibility({ visibilityProperty: true, opacityProperty: true }))) continue
+    if (!kept(field) || !visible(field)) continue
     if (field.tagName === 'SELECT') {
       // What it starts on: the option marked so, else the first.
       const start = [...field.options].filter((option) => option.defaultSelected)

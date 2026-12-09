@@ -238,6 +238,9 @@ const READ_PAGE = `<!doctype html><title>Read me</title>
 <input aria-label="Faint" value="faintvalue" style="opacity: 0">
 <label>Card number <input id="plain-card" value="5555444433331111"></label>
 <label>CVV <input value="321"></label>
+<span id="security-code">Security code</span> <input aria-labelledby="security-code" value="4321">
+<input aria-label="Away" value="awayvalue" style="position: absolute; left: -9999px">
+<input aria-label="Tiny" value="tinyvalue" style="width: 1px; height: 1px; padding: 0; border: 0">
 <label>Size <select id="size"><option>S</option><option>L</option></select></label>
 <div id="host"></div>
 <script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow note" value="Shadow draft">'</script>
@@ -1760,8 +1763,8 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   await attached((it) => it && it.quote === null, 'the page to be added')
   assert.equal(await chat.executeJavaScript("document.getElementById('page-title').textContent"), 'Read me')
   let run = await send('What is this?')
-  assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Card number CVV Size\nS\nL\n\nIn its fields:\nComment: Typed by hand\nSize: L\nShadow note: Shadow draft\n<\/page>$/)
-  for (const secret of ['hunter2secret', '4111111111111111', '987654', 'Hidden words', 'ghostvalue', 'faintvalue', '5555444433331111', ': 321']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
+  assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Card number CVV Security code[^]*\n\nIn its fields:\nComment: Typed by hand\nSize: L\nShadow note: Shadow draft\n<\/page>$/)
+  for (const secret of ['hunter2secret', '4111111111111111', '987654', 'Hidden words', 'ghostvalue', 'faintvalue', '5555444433331111', ': 321', '4321', 'awayvalue', 'tinyvalue']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user:nth-last-child(2) .sent-page').textContent"), 'With “Read me”')
 
   // Text selected: the paperclip adds that, shown as an excerpt.

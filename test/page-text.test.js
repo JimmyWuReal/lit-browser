@@ -57,4 +57,7 @@ test('a frame is read in Lit’s own world, and one that can’t answer is null'
 
 test('its script is valid JavaScript, an expression to run as it is', () => {
   assert.doesNotThrow(() => new Function(`return ${pageText.SCRIPT}`))
+  // Its patterns keep their backslashes through the template.
+  assert.ok(pageText.SCRIPT.includes(".split(/\\s+/)"))
+  assert.ok(pageText.SCRIPT.includes(".replace(/\\s+/g, ' ')"))
 })
