@@ -150,8 +150,9 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   // `whole`, else the text selected on it, if any, in `frame` or the
   // frame with focus; `fallback` (Chromium's copy, which may be cut short)
   // only if no frame answers, as one that does may leave out a selection on
-  // purpose (in a card's field, say). Answers once it is added.
-  async function attach({ whole = false, frame = null, fallback = '' } = {}) {
+  // purpose (in a card's field, say). With `only`, the selection or
+  // nothing: never the whole page in its place. Answers once it is added.
+  async function attach({ whole = false, frame = null, fallback = '', only = false } = {}) {
     const tab = active()
     const shown = shareable(tab)
     const count = ++attachCount
@@ -166,7 +167,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     }
     // Added again or taken out since, or another tab or page on show.
     if (count !== attachCount || closed || active() !== tab || tab.pageId !== pageId || page()?.url !== shown.url) return
-    attached = { tab, pageId, url: shown.url, selection }
+    attached = only && !selection ? null : { tab, pageId, url: shown.url, selection }
     send()
   }
   // The text selected in `page`: in `frame`, else in the frame with focus

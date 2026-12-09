@@ -236,6 +236,8 @@ const READ_PAGE = `<!doctype html><title>Read me</title>
 <input aria-label="Code" autocomplete="one-time-code" value="987654">
 <input aria-label="Ghost" value="ghostvalue" style="visibility: hidden">
 <input aria-label="Faint" value="faintvalue" style="opacity: 0">
+<label>Card number <input id="plain-card" value="5555444433331111"></label>
+<label>CVV <input value="321"></label>
 <label>Size <select id="size"><option>S</option><option>L</option></select></label>
 <div id="host"></div>
 <script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow note" value="Shadow draft">'</script>
@@ -1758,8 +1760,8 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   await attached((it) => it && it.quote === null, 'the page to be added')
   assert.equal(await chat.executeJavaScript("document.getElementById('page-title').textContent"), 'Read me')
   let run = await send('What is this?')
-  assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Size\nS\nL\n\nIn its fields:\nComment: Typed by hand\nSize: L\nShadow note: Shadow draft\n<\/page>$/)
-  for (const secret of ['hunter2secret', '4111111111111111', '987654', 'Hidden words', 'ghostvalue', 'faintvalue']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
+  assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Card number CVV Size\nS\nL\n\nIn its fields:\nComment: Typed by hand\nSize: L\nShadow note: Shadow draft\n<\/page>$/)
+  for (const secret of ['hunter2secret', '4111111111111111', '987654', 'Hidden words', 'ghostvalue', 'faintvalue', '5555444433331111', ': 321']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user:nth-last-child(2) .sent-page').textContent"), 'With “Read me”')
 
   // Text selected: the paperclip adds that, shown as an excerpt.
@@ -1802,12 +1804,16 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
     rightClick({}).click()
     await attached((it) => it && it.quote === null, 'the page to be added')
     // A card's number, selected, never goes, though Chromium's copy has
-    // it: the page instead.
-    await chat.executeJavaScript('window.lit.chatAttach(null)')
-    await attached((it) => it === null, 'it to be taken out')
-    await page.executeJavaScript("const card = document.querySelector('[aria-label=Card]'); card.focus(); card.select(); null")
-    rightClick({ selectionText: '4111111111111111' }).click()
-    await attached((it) => it && it.quote === null, 'the page, not the card’s number')
+    // it, whether the site marks the field as a card's or only labels it
+    // so; nor does the page in its place.
+    for (const field of ['[aria-label=Card]', '#plain-card']) {
+      await chat.executeJavaScript('window.lit.chatAttach(null)')
+      await attached((it) => it === null, 'it to be taken out')
+      await page.executeJavaScript(`{ const card = document.querySelector('${field}'); card.focus(); card.select() } null`)
+      rightClick({ selectionText: await page.executeJavaScript(`document.querySelector('${field}').value`), isEditable: true }).click()
+      await sleep(500)
+      assert.equal((await chatState()).attached, null, `Nothing from ${field}`)
+    }
   } finally {
     Menu.buildFromTemplate = buildFromTemplate
   }

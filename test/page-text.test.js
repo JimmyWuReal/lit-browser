@@ -21,6 +21,20 @@ test('a long text is cut, at a line end where it can be, saying so', () => {
   assert.equal(pageText.cut('abc', 4), 'abc')
 })
 
+test('a card’s details and secrets never go, however the site names the field', () => {
+  const field = (text, extra = {}) => ({ autocomplete: '', type: 'text', tag: 'input', text, ...extra })
+  for (const secret of [field('Card number'), field('cvv'), field('ccnum'), field('Name on card'), field('x', { autocomplete: 'cc-exp' }), field('Expiry month', { tag: 'select' }), field('Your PIN'), field('One-time password'), field('otp')]) {
+    assert.equal(pageText.secret(secret), true, secret.text)
+  }
+  for (const plain of [field('Comment', { tag: 'textarea' }), field('Email'), field('Size', { tag: 'select' }), field('Street address'), null, 'junk']) {
+    assert.equal(pageText.secret(plain), false, String(plain?.text ?? plain))
+  }
+  const answer = { text: 'Checkout', fields: [['Comment', 'Ship fast', field('Comment')], ['Card number', '4111111111111111', field('Card number')], ['CVV', '123', field('cvv')]] }
+  assert.equal(pageText.textOf(answer), 'Checkout\n\nIn its fields:\nComment: Ship fast')
+  assert.equal(pageText.selectionOf({ selection: '4111', selectedIn: field('card number') }), '')
+  assert.equal(pageText.selectionOf({ selection: 'Ship', selectedIn: field('Comment') }), 'Ship')
+})
+
 test('the selection is sent tidied, and shown as a one-line excerpt', () => {
   assert.equal(pageText.selectionOf({ selection: ' The old flag \n\n\n is gone. ' }), 'The old flag\n\n is gone.')
   assert.equal(pageText.selectionOf({ selection: '' }), '')

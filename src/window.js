@@ -776,13 +776,15 @@ function createWindows({
           case 'pictureInPicture': return tabOf(contents)?.enterPictureInPicture({ frame: params.frame, at: { x: params.x, y: params.y } })
           case 'leavePictureInPicture': return tabOf(contents)?.leavePictureInPicture()
           // The selection, read again from its frame, as Chromium's copy
-          // may be cut short; else the page. In split view, its tab is
-          // made the active one, whose page the sidebar adds.
+          // may be cut short, and only that; else the page. Chromium's copy
+          // stands in only where the frame can't answer (a PDF), never in a
+          // field, which may hold a secret. In split view, its tab is made
+          // the active one, whose page the sidebar adds.
           case 'askAgent': {
             const tab = tabOf(contents)
             if (!tab) return
             if (tab.id !== activeId) activate(tab.id, false)
-            return chatPanel.askAbout(arg ? { frame: params.frame, fallback: arg } : { whole: true })
+            return chatPanel.askAbout(arg ? { frame: params.frame, fallback: params.isEditable ? '' : arg, only: true } : { whole: true })
           }
           // undo, redo, cut, copy, paste, selectAll
           default: return contents[command]()

@@ -5,8 +5,11 @@
 // they are signed in to, what they typed. Read in an isolated world of its
 // own (see runInFrame in src/frames.js), where the page can't stand in for
 // what the script calls, and never a password, a card's details or a
-// one-time code.
+// one-time code: by the field's type and autocomplete name in the page, and
+// in main by its words too, as Lit's card filling tells a card's fields
+// (kindOf in src/forms.js).
 // Plain Node, but for SCRIPT, so it is tested in test/page-text.test.js.
+const { kindOf, words } = require('./forms')
 
 const WORLD = 1003
 // How much is sent at most, in characters: about 8,000 tokens.
@@ -17,12 +20,15 @@ const EXCERPT_LENGTH = 80
 // laying out, which a big page can take a while to.
 const READ_TIME = 3000
 
-// Runs in the frame. Answers { selection, text, fields }: the text selected
-// (in a text field too), the page's text as drawn (Chromium's innerText,
-// which leaves out what is hidden and what fields hold; nothing if the page
-// isn't drawn, where it would answer its scripts' source too), and each
-// field with something in it as [label, value], in open shadow roots too;
-// a select only once changed from the option it starts on.
+// Runs in the frame. Answers { selection, selectedIn, text, fields }: the
+// text selected (in a text field too, `selectedIn` then describing it), the
+// page's text as drawn (Chromium's innerText, which leaves out what is
+// hidden and what fields hold; nothing if the page isn't drawn, where it
+// would answer its scripts' source too), and each field with something in
+// it as [label, value, about], in open shadow roots too; a select only once
+// changed from the option it starts on. A field's `about` is what kindOf
+// in src/forms.js reads: { autocomplete, type, tag, text }, `text` its
+// name, id, placeholder and labels, as src/forms.js gathers them.
 const SCRIPT = `(() => {
   const SKIPPED = /^(hidden|password|submit|button|reset|image|file|checkbox|radio|range|color)$/
   const SECRET = /cc-|one-time-code|password/i
@@ -32,9 +38,19 @@ const SCRIPT = `(() => {
   while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
   // With a field focused, the selection is the field's own (Chromium's
   // getSelection has it too), and none in a secret one.
+  const about = (field) => {
+    const labelled = (field.getAttribute('aria-labelledby') || '').split(/\s+/).map((id) => id && field.getRootNode().getElementById?.(id)?.textContent)
+    const said = [field.getAttribute('aria-label'), ...labelled, ...[...(field.labels || [])].map((label) => label.textContent)].filter(Boolean)
+    const before = said.length ? '' : field.previousElementSibling?.textContent || ''
+    return { autocomplete: field.getAttribute('autocomplete') || '', type: field.type, tag: field.localName, text: [field.name, field.id, field.getAttribute('placeholder'), ...said, before.length < 60 ? before : ''].filter(Boolean).join(' ') }
+  }
   let selection = ''
+  let selectedIn = null
   if (focused?.tagName === 'INPUT' || focused?.tagName === 'TEXTAREA') {
-    if (kept(focused)) try { selection = focused.value.slice(focused.selectionStart ?? 0, focused.selectionEnd ?? 0) } catch {}
+    if (kept(focused)) try {
+      selection = focused.value.slice(focused.selectionStart ?? 0, focused.selectionEnd ?? 0)
+      selectedIn = about(focused)
+    } catch {}
   } else selection = String(getSelection() ?? '')
   // A label's own words, without the fields in it (a select's options).
   const words = (label) => {
@@ -63,12 +79,12 @@ const SCRIPT = `(() => {
       const start = [...field.options].filter((option) => option.defaultSelected)
       if (!start.length && !field.multiple && field.options.length) start.push(field.options[0])
       const chosen = [...field.selectedOptions]
-      if (chosen.length !== start.length || chosen.some((option) => !start.includes(option))) fields.push([labelOf(field), chosen.map((option) => flat(option.text)).join(', ')])
-    } else if (field.value.trim()) fields.push([labelOf(field), field.value])
+      if (chosen.length !== start.length || chosen.some((option) => !start.includes(option))) fields.push([labelOf(field), chosen.map((option) => flat(option.text)).join(', '), about(field)])
+    } else if (field.value.trim()) fields.push([labelOf(field), field.value, about(field)])
   }
   const body = document.body
   const drawn = body && (!body.checkVisibility || body.checkVisibility())
-  return { selection, text: drawn ? body.innerText : '', fields }
+  return { selection, selectedIn, text: drawn ? body.innerText : '', fields }
 })()`
 
 // Text as sent: runs of spaces inside a line as one (those starting it
@@ -83,15 +99,27 @@ function cut(text, most = MAX_TEXT) {
   return `${text.slice(0, end > most / 2 ? end : most).trimEnd()}\n[Lit cut the rest: it is longer than ${most.toLocaleString('en-US')} characters.]`
 }
 
-// The selection in an answer of SCRIPT, as sent, or '' when there is none.
-const selectionOf = (answer) => cut(tidy(answer?.selection))
+// Words that say a field holds a secret, where kindOf finds nothing.
+const SECRET_WORDS = /\b(password|passcode|pin|otp|one time|2fa|mfa)\b/
+// Whether a field, as SCRIPT describes it (`about`), holds a card's details
+// or a secret: what is never sent. One not described is taken as safe, as
+// SCRIPT only leaves out what it filtered already.
+function secret(about) {
+  if (!about || typeof about !== 'object') return false
+  const field = { autocomplete: String(about.autocomplete ?? ''), type: String(about.type ?? 'text'), tag: String(about.tag ?? 'input'), text: String(about.text ?? '') }
+  return Boolean(kindOf(field)?.kind.startsWith('cc-')) || SECRET_WORDS.test(words(field.text))
+}
+
+// The selection in an answer of SCRIPT, as sent, or '' when there is none,
+// or it is in a field that holds a secret.
+const selectionOf = (answer) => (secret(answer?.selectedIn) ? '' : cut(tidy(answer?.selection)))
 
 // The page's text in an answer of SCRIPT, as sent: its text, then what is
 // in its fields. '' when there is nothing.
 function textOf(answer) {
   const text = tidy(answer?.text)
   const fields = (Array.isArray(answer?.fields) ? answer.fields : [])
-    .filter((field) => Array.isArray(field) && typeof field[0] === 'string' && typeof field[1] === 'string' && field[1].trim())
+    .filter((field) => Array.isArray(field) && typeof field[0] === 'string' && typeof field[1] === 'string' && field[1].trim() && !secret(field[2]))
     .map(([label, value]) => `${label}: ${tidy(value)}`)
   return cut([text, ...(fields.length ? [`In its fields:\n${fields.join('\n')}`] : [])].filter(Boolean).join('\n\n'))
 }
@@ -115,4 +143,4 @@ async function read(frame, run) {
   }
 }
 
-module.exports = { WORLD, MAX_TEXT, SCRIPT, tidy, cut, selectionOf, textOf, excerpt, read }
+module.exports = { WORLD, MAX_TEXT, SCRIPT, tidy, cut, secret, selectionOf, textOf, excerpt, read }
