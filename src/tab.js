@@ -62,7 +62,8 @@
 // closes to sleep and `keepAwake` once one refused; `closedByUser`,
 // `closeFocus` and `closeSnapshot` while it closes (see close); `submitted`,
 // `loginName` and `offer` for saving a password; `fillOffer` for saving an
-// address or card; `adsOnce`, the site ad
+// address or card; `swiped`, a swipe on its page went back or forward and
+// its wheel events haven't paused since, and `lastWheel`, when the last came; `adsOnce`, the site ad
 // blocking is stopped on until the tab leaves it; `pageId`, which names each
 // page it loads, for the sharing picker; `newTabPage` while it is still on
 // the page a new tab opened on (see committed); and the page's own state: `touched`,
@@ -81,6 +82,7 @@ const signIn = require('./signin')
 const zoom = require('./zoom')
 const { addressParts } = require('./url')
 const { sleepy } = require('./tabs')
+const { SWIPE } = require('./page')
 const { navigationMenu } = require('./menus')
 
 // Runs preloads in the frames inside a page too, for passkeys.js. page.js and
@@ -218,6 +220,12 @@ class Tab {
     // A click, key press, touch or scroll on the page since its last page
     // committed, for `committed`: a page moving on with none is redirecting.
     page.on('input-event', (_event, input) => {
+      // A pause in wheel events ends a swipe's momentum (see swiped).
+      if (input.type === 'mouseWheel') {
+        const now = Date.now()
+        if (now - this.lastWheel > SWIPE.pause) this.swiped = false
+        this.lastWheel = now
+      }
       if (['mouseDown', 'rawKeyDown', 'keyDown', 'touchStart', 'mouseWheel', 'gestureScrollBegin'].includes(input.type)) this.touched = true
       // In split view, clicking another page makes it the active one.
       if (['mouseDown', 'touchStart'].includes(input.type)) host.pagePressed(this)

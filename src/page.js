@@ -247,17 +247,18 @@ const SWIPE = {
 }
 
 // The gesture's side, for the wheel events of one page: `wheel` takes each,
-// { dx, dy, target, cancelled }, `cancelled` if the page took it for itself;
-// `end` is the pause after the last. `canSwipe(direction, target)` says
-// whether a swipe back (direction -1, wheel moving left) or forward (1) can
-// start there, answering the page's zoom, or 0. `show(direction, progress)`
+// { dx, dy, scrolls, cancelled }, `scrolls` if something under it had room
+// to scroll its way before it did (scrollsSideways), `cancelled` if the page
+// took it for itself; `end` is the pause after the last. `canSwipe(direction)`
+// says whether a swipe back (direction -1, wheel moving left) or forward (1)
+// can start, answering the page's zoom, or 0. `show(direction, progress)`
 // draws the arrow, progress 1 being far enough, and null hiding it;
 // `go(direction)` goes there. Plain, so it is tested in test/page.test.js.
 function createSwiper({ canSwipe, show, go }) {
   let gesture = null
   return {
-    wheel({ dx, dy, target, cancelled }) {
-      gesture ??= { x: 0, y: 0, direction: 0, zoom: 1, distance: 0, over: false }
+    wheel({ dx, dy, scrolls, cancelled }) {
+      gesture ??= { x: 0, y: 0, direction: 0, zoom: 1, distance: 0, over: false, scrolled: false }
       const now = gesture
       if (now.over) return
       // A page with a use of its own for wheel events (a map, a carousel)
@@ -270,9 +271,11 @@ function createSwiper({ canSwipe, show, go }) {
       if (!now.direction) {
         now.x += dx
         now.y += dy
+        // A box that scrolled at the start, up to its end, keeps the rest.
+        now.scrolled ||= scrolls
         if (Math.hypot(now.x, now.y) < SWIPE.slop) return
         const direction = Math.sign(now.x)
-        now.zoom = Math.abs(now.x) > 2 * Math.abs(now.y) ? canSwipe(direction, target) : 0
+        now.zoom = !now.scrolled && Math.abs(now.x) > 2 * Math.abs(now.y) ? canSwipe(direction) : 0
         if (!now.zoom) {
           now.over = true
           return
@@ -465,15 +468,15 @@ if (typeof window !== 'undefined') {
     ipcRenderer.send('run-isolated-answer', id, answer ?? null)
   })
   // Two-finger swipes (createSwiper), in the top frame. Each wheel event is
-  // read once the page's own listeners have had it, to see if one kept it.
-  // A mouse's (in lines, or sideways with Shift) and a pinch's (Control) are
-  // not swipes.
+  // looked at before it scrolls anything, for room to (sideways ones only;
+  // the rest can't start a swipe), and read once the page's own listeners
+  // have had it, to see if one kept it. A mouse's (in lines, or sideways with
+  // Shift) and a pinch's (Control) are not swipes.
   if (window === window.top) {
     const arrow = createArrow()
     let look = null
     const swiper = createSwiper({
-      canSwipe(direction, target) {
-        if (scrollsSideways(target, direction)) return 0
+      canSwipe(direction) {
         look = ipcRenderer.sendSync('swipe-can', direction)
         return look?.zoom || 0
       },
@@ -486,9 +489,10 @@ if (typeof window !== 'undefined') {
     let pause = null
     addEventListener('wheel', (event) => {
       if (!event.isTrusted || event.ctrlKey || event.shiftKey || event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) return
-      const target = event.composedPath()[0]
+      const { deltaX: dx, deltaY: dy } = event
+      const scrolls = Math.abs(dx) > Math.abs(dy) && scrollsSideways(event.composedPath()[0], Math.sign(dx))
       setTimeout(() => {
-        swiper.wheel({ dx: event.deltaX, dy: event.deltaY, target, cancelled: event.defaultPrevented })
+        swiper.wheel({ dx, dy, scrolls, cancelled: event.defaultPrevented })
         clearTimeout(pause)
         pause = setTimeout(swiper.end, SWIPE.pause)
       })

@@ -829,6 +829,13 @@ test('a two-finger swipe at the page\'s edge goes back and forward, unless the p
   await waitForActive(win, loaded('Alpha'), 'a swipe back to Alpha')
   await swipeOn(page, 250)
   await waitForActive(win, loaded('Beta'), 'a swipe forward to Beta')
+  // A quick flick goes at once, and its momentum, still coming as the page
+  // goes, takes it no further.
+  await visit(win, 'Gamma')
+  await swipeOn(page, -2400, 60)
+  await waitForActive(win, loaded('Beta'), 'a flick back to Beta')
+  await sleep(500)
+  assert.equal((await activeTab(win)).title, 'Beta')
   // A box that can scroll that way scrolls.
   await lit(win, 'navigate', `${base}/wide`)
   await waitForActive(win, loaded('Wide'), 'the wide page')

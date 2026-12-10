@@ -51,11 +51,11 @@ function swiper({ can = [-1, 1], zoom = 1 } = {}) {
   const did = []
   const asked = []
   const it = createSwiper({
-    canSwipe: (direction, target) => { asked.push([direction, target]); return can.includes(direction) ? zoom : 0 },
+    canSwipe: (direction) => { asked.push(direction); return can.includes(direction) ? zoom : 0 },
     show: (direction, progress) => did.push(['show', direction, progress]),
     go: (direction) => did.push(['go', direction]),
   })
-  const wheel = (dx, dy = 0, more = {}) => it.wheel({ dx, dy, target: 'page', ...more })
+  const wheel = (dx, dy = 0, more = {}) => it.wheel({ dx, dy, scrolls: false, cancelled: false, ...more })
   return { did, asked, wheel, end: it.end, last: () => did.at(-1) }
 }
 
@@ -64,7 +64,7 @@ test('a sideways swipe at the edge shows the arrow, and goes once far enough whe
   swipe.wheel(-5)
   assert.deepEqual(swipe.did, [], 'not yet told from a scroll')
   swipe.wheel(-15)
-  assert.deepEqual(swipe.asked, [[-1, 'page']])
+  assert.deepEqual(swipe.asked, [-1])
   assert.deepEqual(swipe.last(), ['show', -1, 20 / SWIPE.far])
   swipe.wheel(-(SWIPE.far - 20))
   assert.deepEqual(swipe.last(), ['show', -1, 1])
@@ -107,7 +107,12 @@ test('a gesture that starts up or down, or where the page scrolls, or keeps it, 
   assert.deepEqual(swipe.asked, [], 'mostly up or down')
   swipe.wheel(-SWIPE.sure)
   swipe.end()
-  assert.deepEqual(swipe.asked, [[-1, 'page']])
+  assert.deepEqual(swipe.asked, [-1])
+  // A box with room for its first move, which then reaches its end.
+  swipe.wheel(4, 0, { scrolls: true })
+  swipe.wheel(SWIPE.sure)
+  swipe.end()
+  assert.deepEqual(swipe.asked, [-1])
   swipe.wheel(SWIPE.slop, 0, { cancelled: true })
   swipe.wheel(SWIPE.sure)
   swipe.end()
