@@ -21,6 +21,7 @@
 //   makeDefaultBrowser (src/default-browser.js); importSources, importFrom,
 //   openDiskAccess (src/browser-import.js); stopAgents(controls), which
 //   lets go of the agents working in a window (src/agents.js).
+// - pageAccent: the accent in plain colors, for web pages (src/theme.js).
 const { clipboard, shell } = require('electron')
 const { SPLIT_MOST } = require('./tabs')
 const historyStore = require('./history')
@@ -48,6 +49,7 @@ function registerMessages({
   makeDefaultBrowser,
   importSources, importFrom, openDiskAccess,
   stopAgents,
+  pageAccent,
 }) {
   // Toolbar messages, each checked against the window that sent it.
   const fromToolbar = (handler) => (event, ...args) => {
@@ -311,6 +313,19 @@ function registerMessages({
   ipcMain.on('login-done', fromPage('done', () => true))
   ipcMain.on('login-field', fromPage('field', (value) => (value && ['request', 'x', 'top', 'y', 'width'].every((key) => Number.isFinite(value[key])) ? value : null)))
   ipcMain.on('page-edited', (event) => { for (const controls of openWindows) controls.pageEdited(event.sender) })
+  // A two-finger swipe at the page's edge (createSwiper in src/page.js), from
+  // its top frame. 'swipe-can' answers whether its tab can go back (-1) or
+  // forward (1) while swipes are on, with what the arrow needs, { zoom,
+  // accent, onAccent }, else null; always, as the page waits for it.
+  // 'swipe' goes.
+  const fromTop = (event) => event.senderFrame && !event.senderFrame.isDestroyed() && event.senderFrame === event.sender.mainFrame
+  ipcMain.on('swipe-can', (event, direction) => {
+    const can = fromTop(event) && isStep(direction) && [...openWindows].some((controls) => controls.canSwipe(event.sender, direction))
+    event.returnValue = can ? { zoom: event.sender.getZoomFactor(), ...pageAccent() } : null
+  })
+  ipcMain.on('swipe', (event, direction) => {
+    if (fromTop(event) && isStep(direction)) for (const controls of openWindows) controls.swipe(event.sender, direction)
+  })
   // Only from the frame that was asked (see runInFrame).
   ipcMain.on('run-isolated-answer', (event, id, answer) => answerFrame(event.senderFrame, id, answer))
   ipcMain.on('login-field-left', fromPage('left', () => true))

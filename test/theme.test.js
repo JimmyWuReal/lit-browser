@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { ACCENTS, DEFAULT_ACCENT, isAccent, accentStyle, windowColor, textOn } = require('../src/theme')
+const { ACCENTS, DEFAULT_ACCENT, isAccent, accentStyle, solidAccent, windowColor, textOn } = require('../src/theme')
 
 test('accents are presets or any #rrggbb', () => {
   for (const { value } of ACCENTS) assert.ok(isAccent(value), value)
@@ -41,4 +41,10 @@ test('every one of Lit’s pages uses the theme', () => {
   for (const name of fs.readdirSync(folder).filter((file) => file.endsWith('.html'))) {
     assert.match(fs.readFileSync(path.join(folder, name), 'utf8'), /<link rel="stylesheet" href="theme.css">/, name)
   }
+})
+
+test('solidAccent gives web pages Graphite as plain black or white', () => {
+  assert.deepEqual(solidAccent('graphite', true), { accent: '#fff', onAccent: '#000' })
+  assert.deepEqual(solidAccent('graphite', false), { accent: '#000', onAccent: '#fff' })
+  assert.deepEqual(solidAccent('orange', true), accentStyle('orange'))
 })

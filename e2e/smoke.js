@@ -157,6 +157,11 @@ const server = http.createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(AGENT_PAGE)
   }
+  // A page filled by a box that scrolls sideways.
+  if (pathname === '/wide') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end('<!doctype html><title>Wide</title><body style="margin: 0"><div id="scroller" style="overflow-x: auto; height: 100vh"><div style="width: 300vw; height: 10px"></div></div>')
+  }
   if (pathname === '/read') {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(READ_PAGE)
@@ -376,6 +381,18 @@ async function clickAt(contents, x, y) {
   // A press with no move before it goes nowhere.
   for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
 }
+// Swipes sideways with two fingers on `contents`, `dx` in all (left
+// negative), as a trackpad's wheel events, and waits for the pause that
+// ends it.
+async function swipeOn(contents, dx, steps = 10) {
+  if (!contents.debugger.isAttached()) contents.debugger.attach()
+  await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 200, y: 200 })
+  for (let step = 0; step < steps; step++) {
+    await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 200, y: 200, deltaX: dx / steps, deltaY: 0 })
+    await sleep(16)
+  }
+}
+const arrowShows = (contents) => contents.executeJavaScript("document.querySelector('lit-swipe-arrow')?.matches(':popover-open') ?? false")
 // Where to click what `selector` finds in `contents`: just in from its left.
 const middleOf = (contents, selector) => contents.executeJavaScript(`(({ left, top, height }) => [Math.round(left + 5), Math.round(top + height / 2)])(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`)
 // The list under a page's field (src/fill.html), made the first time it
@@ -796,6 +813,63 @@ test('Back and Forward move along the tab\'s pages', async (win) => {
   assert.equal(back.canGoForward, true)
   await lit(win, 'step', tab.id, 1)
   await waitForActive(win, loaded('Beta'), 'Forward to Beta')
+})
+
+test('a two-finger swipe at the page\'s edge goes back and forward, unless the page scrolls that way', async (win) => {
+  await visit(win, 'Alpha')
+  const tab = await visit(win, 'Beta')
+  const page = await pageAt(tab.url)
+  // Not far enough: the arrow shows, then goes, and the page stays.
+  await swipeOn(page, -80)
+  assert.equal(await arrowShows(page), true)
+  await waitFor(async () => !(await arrowShows(page)), 'the arrow to go')
+  await sleep(300)
+  assert.equal((await activeTab(win)).title, 'Beta')
+  await swipeOn(page, -250)
+  await waitForActive(win, loaded('Alpha'), 'a swipe back to Alpha')
+  await swipeOn(page, 250)
+  await waitForActive(win, loaded('Beta'), 'a swipe forward to Beta')
+  // A quick flick goes at once, and its momentum, still coming as the page
+  // goes, takes it no further.
+  await visit(win, 'Gamma')
+  await swipeOn(page, -2400, 60)
+  await waitForActive(win, loaded('Beta'), 'a flick back to Beta')
+  await sleep(500)
+  assert.equal((await activeTab(win)).title, 'Beta')
+  // A box that can scroll that way scrolls.
+  await lit(win, 'navigate', `${base}/wide`)
+  await waitForActive(win, loaded('Wide'), 'the wide page')
+  await page.executeJavaScript('scroller.scrollLeft = 400')
+  await swipeOn(page, -250)
+  await sleep(500)
+  assert.equal((await activeTab(win)).title, 'Wide')
+  assert.ok(await page.executeJavaScript('scroller.scrollLeft') < 400, 'the box scrolled')
+  // The same box drawn in a shadow root, around what is slotted into it.
+  await page.executeJavaScript(`{
+    const host = document.createElement('div')
+    host.attachShadow({ mode: 'open' }).innerHTML = '<div id="box" style="overflow-x: auto; height: 100vh"><slot></slot></div>'
+    host.innerHTML = '<div style="width: 300vw; height: 100vh"></div>'
+    document.body.replaceChildren(host)
+    window.box = host.shadowRoot.getElementById('box')
+    box.scrollLeft = 400
+  }`)
+  await swipeOn(page, -250)
+  await sleep(500)
+  assert.equal((await activeTab(win)).title, 'Wide')
+  assert.ok(await page.executeJavaScript('box.scrollLeft') < 400, 'the shadow root\'s box scrolled')
+  // Not with swipes turned off.
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  await settings.executeJavaScript("window.lit.settings.set('swipeNavigation', false)")
+  try {
+    await page.executeJavaScript('box.scrollLeft = 0')
+    await swipeOn(page, -250)
+    await sleep(500)
+    assert.equal(await arrowShows(page), false)
+    assert.equal((await activeTab(win)).title, 'Wide')
+  } finally {
+    await settings.executeJavaScript("window.lit.settings.set('swipeNavigation', true)")
+  }
 })
 
 test('a closed tab reopens in its place, with its history', async (win) => {
