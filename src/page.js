@@ -301,10 +301,11 @@ function createSwiper({ canSwipe, show, go }) {
   }
 }
 
-// Whether a wheel moving `direction` (-1 left, 1 right) over `target`
-// scrolls something, or is kept from going past the page by
-// overscroll-behavior-x, rather than swiping.
-function scrollsSideways(target, direction) {
+// Whether a wheel moving `direction` (-1 left, 1 right) along `path`, its
+// event's composedPath (which goes through slots and open shadow roots as
+// the page is drawn), scrolls something, or is kept from going past the page
+// by overscroll-behavior-x, rather than swiping.
+function scrollsSideways(path, direction) {
   const root = document.documentElement
   const page = document.scrollingElement || root
   const most = (element) => element.scrollWidth - element.clientWidth
@@ -315,7 +316,8 @@ function scrollsSideways(target, direction) {
     const toward = style.direction === 'rtl' ? -direction : direction
     return toward < 0 ? left > 1 : left < most(element) - 1
   }
-  for (let node = target; node && node !== root && node !== page; node = node.parentNode || node.host) {
+  for (const node of path) {
+    if (node === root || node === page) break
     if (!(node instanceof Element)) continue
     const style = getComputedStyle(node)
     const field = node instanceof HTMLTextAreaElement || node instanceof HTMLInputElement
@@ -490,7 +492,7 @@ if (typeof window !== 'undefined') {
     addEventListener('wheel', (event) => {
       if (!event.isTrusted || event.ctrlKey || event.shiftKey || event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) return
       const { deltaX: dx, deltaY: dy } = event
-      const scrolls = Math.abs(dx) > Math.abs(dy) && scrollsSideways(event.composedPath()[0], Math.sign(dx))
+      const scrolls = Math.abs(dx) > Math.abs(dy) && scrollsSideways(event.composedPath(), Math.sign(dx))
       setTimeout(() => {
         swiper.wheel({ dx, dy, scrolls, cancelled: event.defaultPrevented })
         clearTimeout(pause)

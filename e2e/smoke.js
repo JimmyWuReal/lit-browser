@@ -844,12 +844,25 @@ test('a two-finger swipe at the page\'s edge goes back and forward, unless the p
   await sleep(500)
   assert.equal((await activeTab(win)).title, 'Wide')
   assert.ok(await page.executeJavaScript('scroller.scrollLeft') < 400, 'the box scrolled')
+  // The same box drawn in a shadow root, around what is slotted into it.
+  await page.executeJavaScript(`{
+    const host = document.createElement('div')
+    host.attachShadow({ mode: 'open' }).innerHTML = '<div id="box" style="overflow-x: auto; height: 100vh"><slot></slot></div>'
+    host.innerHTML = '<div style="width: 300vw; height: 100vh"></div>'
+    document.body.replaceChildren(host)
+    window.box = host.shadowRoot.getElementById('box')
+    box.scrollLeft = 400
+  }`)
+  await swipeOn(page, -250)
+  await sleep(500)
+  assert.equal((await activeTab(win)).title, 'Wide')
+  assert.ok(await page.executeJavaScript('box.scrollLeft') < 400, 'the shadow root\'s box scrolled')
   // Not with swipes turned off.
   await lit(win, 'openSettings')
   const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
   await settings.executeJavaScript("window.lit.settings.set('swipeNavigation', false)")
   try {
-    await page.executeJavaScript('scroller.scrollLeft = 0')
+    await page.executeJavaScript('box.scrollLeft = 0')
     await swipeOn(page, -250)
     await sleep(500)
     assert.equal(await arrowShows(page), false)
