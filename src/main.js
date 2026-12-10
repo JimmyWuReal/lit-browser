@@ -167,6 +167,8 @@ function applyTheme() {
   }
 }
 ipcMain.on('accent', (event) => { event.returnValue = accentStyle() })
+// For web pages, in plain colors (see solidAccent).
+const pageAccent = () => theme.solidAccent(profiles[0]?.settings.accentColor, nativeTheme.shouldUseDarkColors)
 
 // A window's color shows before its page draws, and while it resizes.
 const windowColor = (isPrivate) => theme.windowColor(nativeTheme.shouldUseDarkColors, isPrivate)
@@ -779,6 +781,7 @@ registerMessages({
   makeDefaultBrowser,
   importSources, importFrom, openDiskAccess,
   stopAgents: (controls) => agents.stopIn(controls),
+  pageAccent,
 })
 
 // Other apps opening links, and HTML and PDF files. Registered before Lit is ready,

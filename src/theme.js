@@ -53,7 +53,16 @@ function accentStyle(value) {
   return { accent: color, onAccent: textOn(color) }
 }
 
+// The same in plain colors, for a web page, which has no theme.css (the
+// swipe arrow, src/page.js): Graphite is white in the dark theme, black in
+// the light one.
+function solidAccent(value, dark) {
+  const style = accentStyle(value)
+  if (!style.accent.startsWith('var(')) return style
+  return dark ? { accent: '#fff', onAccent: '#000' } : { accent: '#000', onAccent: '#fff' }
+}
+
 // A window's color before its page draws, matching --bg in src/theme.css.
 const windowColor = (dark, isPrivate = false) => (isPrivate ? (dark ? '#0c0a12' : '#ebe7f5') : dark ? '#000000' : '#ececee')
 
-module.exports = { MODES, ACCENTS, DEFAULT_ACCENT, isAccent, accentStyle, windowColor, textOn }
+module.exports = { MODES, ACCENTS, DEFAULT_ACCENT, isAccent, accentStyle, solidAccent, windowColor, textOn }

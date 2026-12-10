@@ -227,6 +227,15 @@ const SECTIONS = [
           default: true,
         },
       ]),
+      ...group('Back and forward', [
+        {
+          key: 'swipeNavigation',
+          label: 'Swipe between pages',
+          description: 'Swipe left or right with two fingers on a trackpad to go back or forward, where the page can’t scroll any further that way.',
+          type: 'toggle',
+          default: true,
+        },
+      ]),
       ...group('Layout', [
         {
           key: 'verticalTabs',

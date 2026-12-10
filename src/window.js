@@ -193,6 +193,12 @@ function createWindows({
     const ids = () => tabs.map((tab) => tab.id)
     // The tab showing the page in `contents`, if one of this window's does.
     const tabOf = (contents) => tabs.find((tab) => tab.page === contents)
+    // Whether a swipe on `tab`'s page can take it back (-1) or forward (1).
+    const canSwipe = (tab, delta) => {
+      if (!tab?.started || !profile.settings.swipeNavigation || tab.page.isDestroyed()) return false
+      const list = tab.page.navigationHistory
+      return delta < 0 ? list.canGoBack() : list.canGoForward()
+    }
     // Each page's tab, from the moment the page is made (see newView).
     const pageTabs = new WeakMap()
     // Split view: two to SPLIT_MOST tabs laid out as a tree of rows and
@@ -1346,6 +1352,13 @@ function createWindows({
       isSharing,
       // Not sleeping ones, whose page is closed: a tab is shared as it shows.
       shareableTabs: () => tabs.filter((tab) => tab.started && !tab.error && tab.url && !tab.page.isDestroyed()),
+      // A swipe on a tab's page (src/page.js): whether it can go back (`delta`
+      // -1) or forward (1) while swipes are on, and going there.
+      canSwipe: (contents, delta) => canSwipe(tabOf(contents), delta),
+      swipe(contents, delta) {
+        const tab = tabOf(contents)
+        if (canSwipe(tab, delta)) tab.stepPage(delta, false)
+      },
       // A page in the tab, or a frame in it, was edited by hand.
       pageEdited(contents) {
         const tab = tabOf(contents)

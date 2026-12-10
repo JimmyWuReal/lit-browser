@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { passwordOf, oldOf, signsIn, nameOf } = require('../src/page')
+const { passwordOf, oldOf, signsIn, nameOf, createSwiper, SWIPE } = require('../src/page')
 
 const field = (name, value = name, rest = {}) => ({ name, value, type: 'text', autocomplete: '', ...rest })
 const secret = (value, autocomplete = '') => field('p', value, { type: 'password', autocomplete })
@@ -43,4 +43,84 @@ test('nameOf prefers the marked field, then the last one before the password', (
   // Hidden, only a marked one counts.
   assert.equal(nameOf([email, password], password, () => false), null)
   assert.equal(nameOf([marked, password], password, () => false), marked)
+})
+
+// A swiper whose page can swipe the ways in `can` (at zoom `zoom`), and what
+// it did: ['show', direction, progress] and ['go', direction].
+function swiper({ can = [-1, 1], zoom = 1 } = {}) {
+  const did = []
+  const asked = []
+  const it = createSwiper({
+    canSwipe: (direction, target) => { asked.push([direction, target]); return can.includes(direction) ? zoom : 0 },
+    show: (direction, progress) => did.push(['show', direction, progress]),
+    go: (direction) => did.push(['go', direction]),
+  })
+  const wheel = (dx, dy = 0, more = {}) => it.wheel({ dx, dy, target: 'page', ...more })
+  return { did, asked, wheel, end: it.end, last: () => did.at(-1) }
+}
+
+test('a sideways swipe at the edge shows the arrow, and goes once far enough when it ends', () => {
+  const swipe = swiper()
+  swipe.wheel(-5)
+  assert.deepEqual(swipe.did, [], 'not yet told from a scroll')
+  swipe.wheel(-15)
+  assert.deepEqual(swipe.asked, [[-1, 'page']])
+  assert.deepEqual(swipe.last(), ['show', -1, 20 / SWIPE.far])
+  swipe.wheel(-(SWIPE.far - 20))
+  assert.deepEqual(swipe.last(), ['show', -1, 1])
+  swipe.end()
+  assert.deepEqual(swipe.last(), ['go', -1])
+  // Forward, the other way, in a gesture of its own.
+  swipe.wheel(SWIPE.far)
+  swipe.end()
+  assert.deepEqual(swipe.last(), ['go', 1])
+})
+
+test('a swipe not far enough, or taken back, goes nowhere', () => {
+  const swipe = swiper()
+  swipe.wheel(-SWIPE.far / 2)
+  swipe.end()
+  assert.deepEqual(swipe.last(), ['show', -1, null])
+  swipe.wheel(-SWIPE.far)
+  swipe.wheel(SWIPE.far * 2)
+  assert.deepEqual(swipe.last(), ['show', -1, 0], 'back toward where it started, no further')
+  swipe.end()
+  assert.deepEqual(swipe.last(), ['show', -1, null])
+  assert.ok(!swipe.did.some(([kind]) => kind === 'go'))
+})
+
+test('a quick swipe goes at once, and the rest of its momentum does nothing', () => {
+  const swipe = swiper()
+  swipe.wheel(-SWIPE.sure)
+  assert.deepEqual(swipe.last(), ['go', -1])
+  const count = swipe.did.length
+  swipe.wheel(-50)
+  swipe.end()
+  assert.equal(swipe.did.length, count)
+})
+
+test('a gesture that starts up or down, or where the page scrolls, or keeps it, never swipes', () => {
+  const swipe = swiper({ can: [1] })
+  swipe.wheel(-4, -20)
+  swipe.wheel(-SWIPE.sure)
+  swipe.end()
+  assert.deepEqual(swipe.asked, [], 'mostly up or down')
+  swipe.wheel(-SWIPE.sure)
+  swipe.end()
+  assert.deepEqual(swipe.asked, [[-1, 'page']])
+  swipe.wheel(SWIPE.slop, 0, { cancelled: true })
+  swipe.wheel(SWIPE.sure)
+  swipe.end()
+  assert.deepEqual(swipe.did, [], 'scrolled the page, or kept by it')
+  // Kept by the page midway takes the arrow away.
+  swipe.wheel(SWIPE.far)
+  swipe.wheel(5, 0, { cancelled: true })
+  swipe.end()
+  assert.deepEqual(swipe.did, [['show', 1, 1], ['show', 1, null]])
+})
+
+test('a swipe counts in the screen\'s points, at any zoom', () => {
+  const swipe = swiper({ zoom: 2 })
+  swipe.wheel(-SWIPE.far / 2)
+  assert.deepEqual(swipe.last(), ['show', -1, 1])
 })
