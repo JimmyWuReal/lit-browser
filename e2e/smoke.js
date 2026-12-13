@@ -461,6 +461,42 @@ test('a new window opens on a blank tab', async (win) => {
   assert.equal(tabs[0].started, false)
 })
 
+test('the new tab landscape follows Settings and yields to a custom image', async (win) => {
+  const landscape = () => inToolbar(win, "getComputedStyle(document.querySelector('.bar')).backgroundImage.includes('ridges.svg')")
+  assert.ok(await landscape())
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find(each => each.getURL().endsWith('/settings.html')), 'Settings')
+  try {
+    await settings.executeJavaScript("window.lit.settings.set('newTabLandscape', false)")
+    await waitFor(async () => !(await landscape()), 'plain new tab')
+  } finally {
+    await settings.executeJavaScript("window.lit.settings.set('newTabLandscape', true)")
+  }
+  await waitFor(landscape, 'restored landscape')
+  win.webContents.send('background', { type: 'image/png', bytes: fs.readFileSync(path.join(extensionFolder, 'icon.png')) })
+  await waitFor(async () => !(await landscape()), 'custom background')
+  assert.equal(await inToolbar(win, "document.querySelector('.wordmark').offsetWidth"), 0)
+  win.webContents.send('background', null)
+  await waitFor(landscape, 'landscape after clearing the image')
+})
+
+test('Settings keeps the last section reachable across sidebar and compact layouts', async (win) => {
+  win.setSize(1060, 660)
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find(each => each.getURL().endsWith('/settings.html')), 'Settings')
+  await waitFor(() => settings.executeJavaScript("!!document.querySelector('.nav button')"), 'section list')
+  await settings.executeJavaScript("document.querySelector('.nav button:last-child').click()")
+  const visible = () => settings.executeJavaScript(`(() => {
+    const section = document.querySelector('.nav button:last-child').getBoundingClientRect()
+    const list = document.querySelector('.nav').getBoundingClientRect()
+    return list.bottom <= innerHeight && section.bottom <= list.bottom + 1 && section.right <= list.right + 1
+  })()`)
+  await waitFor(visible, 'last sidebar section')
+  win.setSize(480, 640)
+  await waitFor(() => settings.executeJavaScript('innerWidth === 480'), 'narrow Settings')
+  await waitFor(visible, 'last compact section')
+})
+
 test('the New Tab button follows the last sidebar tab', async (win) => {
   // The sidebar preference is shared across windows. Restore it after the test.
   const position = () => inToolbar(win, `(() => {

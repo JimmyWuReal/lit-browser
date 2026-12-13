@@ -1,0 +1,22 @@
+<!-- Layered silhouettes at the foot of the new tab page. The sky and sun
+     live in CSS so the sun stays circular as the window changes shape. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 300" preserveAspectRatio="none">
+  <style>
+    svg { color: #47617e }
+    @media (prefers-color-scheme: dark) { svg { color: #04091a } }
+  </style>
+  <defs>
+    <linearGradient id="mist" x2="0" y2="1">
+      <stop stop-color="currentColor"/>
+      <stop offset="1" stop-color="currentColor" stop-opacity=".22"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#mist)">
+    <path opacity=".23" d="M0 63 91 95 190 83 296 128 394 92 428 98 500 76 566 103 595 100 702 138 755 128 824 107 862 110 915 89 987 113 1073 91 1135 108 1235 72 1440 82V300H0Z"/>
+    <path opacity=".35" d="M0 34 73 59 112 61 206 107 242 100 311 123 348 126 434 155 502 142 558 151 624 139 692 163 744 155 821 164 885 152 967 120 1011 125 1098 101 1152 113 1266 61 1332 58 1440 18V300H0Z"/>
+    <path opacity=".48" d="M0 78 56 98 100 105 153 132 208 141 241 156 331 173 413 163 472 167 547 184 667 191 770 179 862 181 953 154 1012 161 1097 140 1135 146 1214 104 1275 115 1358 87 1440 73V300H0Z"/>
+    <path opacity=".62" d="M1440 108 1371 121 1303 153 1240 159 1181 177 1112 175 985 207 897 203 790 215 690 210 593 231 473 209 330 202 257 180 194 174 77 132 0 123V300H1440Z"/>
+  </g>
+  <path fill="currentColor" opacity=".58" d="M0 167 91 198 170 205 230 223 300 222 386 242 507 251 618 270 807 244 931 246 1086 214 1192 207 1287 181 1363 176 1440 145V300H0Z"/>
+  <path fill="currentColor" opacity=".8" d="M0 218 83 239 125 237 213 258 288 260 351 278 500 300H0ZM870 300 973 273 1062 270 1163 249 1223 250 1340 214 1440 201V300Z"/>
+</svg>

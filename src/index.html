@@ -5,7 +5,7 @@
   <!-- img-src allows the pages' favicons, which load from anywhere, the
        new tab background's blob: URL, and extensions' crx: icons. -->
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src https: http: data: blob: crx:; script-src 'self' 'unsafe-inline'">
+    content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: http: data: blob: crx:; script-src 'self' 'unsafe-inline'">
   <title>Lit</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400&family=Inter:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="theme.css">
@@ -60,9 +60,9 @@
       bottom: 0;
       left: 0;
       width: var(--thumb-width, 0);
-      border-radius: 999px;
+      border-radius: 9px;
       background: var(--thumb);
-      box-shadow: var(--thumb-shadow);
+      box-shadow: inset 0 0 0 1px var(--rule), inset 0 -2px var(--accent);
       transform: translateX(var(--thumb-x, 0));
       pointer-events: none;
     }
@@ -90,9 +90,9 @@
       gap: 8px;
       padding: 0 10px;
       border: 0;
-      border-radius: 999px;
+      border-radius: 9px;
       background: transparent;
-      color: var(--muted);
+      color: var(--faint);
       font-size: 12.5px;
       font-weight: 500;
       letter-spacing: -.01em;
@@ -420,6 +420,7 @@
       -webkit-app-region: no-drag;
     }
     .vertical .tab-thumb {
+      box-shadow: inset 0 0 0 1px var(--rule), inset 3px 0 var(--accent);
       bottom: auto;
       height: var(--thumb-height, 0);
       transform: translate(var(--thumb-x, 0), var(--thumb-y, 0));
@@ -509,8 +510,7 @@
       height: 32px;
       padding: 0 14px 0 36px;
       border: 0;
-      /* Fully round, like the tabs and the home search box. */
-      border-radius: 999px;
+      border-radius: 10px;
       outline: 0;
       color: var(--text);
       background: transparent;
@@ -530,7 +530,7 @@
       .address input:hover { background: var(--hover-strong); box-shadow: none; }
       .address input:focus { background: var(--card); box-shadow: inset 0 0 0 1px var(--accent); }
     }
-    .address svg {
+    .address > svg {
       position: absolute;
       top: 50%;
       left: 13px;
@@ -540,7 +540,7 @@
       transition: color 200ms ease;
     }
     /* :has(:focus), not :focus-within, which stays lit while the window is in the background. */
-    .address:has(:focus) svg { color: var(--accent); }
+    .address:has(:focus) > svg { color: var(--accent); }
     /* Room for the star, and for the zoom button while it shows. */
     .address.has-star { --end: 42px; }
     .address.is-zoomed { --end: 96px; }
@@ -667,9 +667,60 @@
     .home.has-background .address > svg,
     .home.has-background .chip { z-index: 1; }
     .home.has-background .private-note { color: var(--violet); text-shadow: var(--text-shade); }
+    /* The illustration stays below the shortcuts. Custom images and the
+       plain layout keep the entire canvas free of the wordmark. */
+    .home.landscape:not(.has-background) .bar {
+      --sky: #dce9f6;
+      --haze: #fff9f3;
+      --horizon: #ffc499;
+      --sun: #fffcef;
+      background-image: url("ridges.svg"),
+        radial-gradient(circle at 77% 76%, var(--sun) 0 min(3vw, 4vh), transparent calc(min(3vw, 4vh) + 1px)),
+        radial-gradient(ellipse 47% 34% at 77% 82%, var(--horizon), transparent),
+        linear-gradient(var(--sky), var(--haze) 58%, var(--horizon));
+      background-size: 100% 30%, cover, cover, cover;
+      background-position: bottom;
+      background-repeat: no-repeat;
+    }
+    @media (prefers-color-scheme: dark) {
+      .home.landscape:not(.has-background) .bar {
+        --sky: #0c1224;
+        --haze: #282743;
+        --horizon: #ac6064;
+        --sun: #ffe4bb;
+      }
+    }
+    .wordmark { display: none; }
+    @media (min-height: 460px) {
+      .home.landscape:not(.has-background) .wordmark {
+        display: flex;
+        position: absolute;
+        bottom: calc(100% + 26px);
+        left: 50%;
+        transform: translateX(-50%);
+        align-items: center;
+        gap: 10px;
+        font: 650 44px/1 system-ui, sans-serif;
+        letter-spacing: -.06em;
+        color: var(--strong);
+        pointer-events: none;
+      }
+    }
     .home .address { flex: 0 1 600px; }
-    .home .address input { height: 52px; padding: 0 18px 0 46px; border-radius: 999px; font-size: 15px; }
-    .home .address svg { left: 18px; width: 16px; height: 16px; }
+    .home .address input {
+      height: 52px;
+      padding: 0 18px 0 46px;
+      border-radius: 17px;
+      font-size: 15px;
+      background: var(--card);
+      box-shadow: 0 0 0 1px var(--line), 0 8px 28px var(--rule);
+    }
+    .home .address input:focus {
+      box-shadow: 0 0 0 1px var(--accent), 0 0 0 5px var(--accent-soft), 0 10px 32px var(--rule);
+    }
+    .home .address input::placeholder { color: var(--faint); }
+
+    .home .address > svg { left: 18px; width: 16px; height: 16px; }
     .home .chip { left: 42px; height: 28px; gap: 7px; padding: 0 10px 0 8px; border-radius: 999px; font-size: 13px; }
     .home .chip img { width: 16px; height: 16px; }
     .home .address.has-chip input { padding-left: calc(50px + var(--chip-width, 0px)); }
@@ -682,7 +733,7 @@
     .tiles {
       display: none;
       position: absolute;
-      top: calc(50% - 10vh + 26px + 36px);
+      top: calc(50% - 10vh + 26px + 22px);
       bottom: 12px;
       left: 0;
       right: 0;
@@ -725,16 +776,20 @@
       display: grid;
       place-items: center;
       flex: 0 0 auto;
-      border-radius: 50%;
-      background: var(--well);
+      border-radius: 15px;
+      background: var(--card);
+      box-shadow: inset 0 0 0 1px var(--rule), 0 3px 10px var(--rule);
+      transition: transform 180ms var(--settle);
       color: var(--soft);
       font-size: 18px;
       font-weight: 500;
     }
+    .tile-open:hover .tile-icon { transform: translateY(-2px); }
+    .tile-add .tile-icon { color: var(--text); border: 1px dashed var(--line-hover); box-shadow: none; }
     .tile-icon img { width: 24px; height: 24px; border-radius: 4px; }
-    /* A dark icon on a clear ground would vanish on the dark theme's circle
+    /* A dark icon on a clear ground would vanish on the dark theme's tile
        (see tileIcon): a gray one turns white, a colored one gets a light
-       circle. The light theme's circle is light already. */
+       tile. The light theme's tile is light already. */
     @media (prefers-color-scheme: dark) {
       .tile-icon.is-gray img { filter: invert(1); }
       .tile-icon.is-dark { background: #d6d6d6; }
@@ -747,9 +802,22 @@
       font-size: 12.5px;
       letter-spacing: -.01em;
     }
-    /* Each shortcut's menu, also on right-click; it shows on hover or focus. */
+    /* Expanded rows and short windows can put labels over the ridges. */
+    .landscape:not(.has-background) .tiles:has([aria-expanded="true"]) .tile-label {
+      background: var(--frost);
+      border-radius: 6px;
+      box-shadow: 0 0 0 3px var(--frost);
+    }
+    @media (max-height: 520px) {
+      .home.landscape:not(.has-background) .bar {
+        background-size: 100% 12%, 0 0, cover, cover;
+        --horizon: var(--haze);
+      }
+    }
+    .landscape:not(.has-background) .private-note { color: var(--text); }
     .tile-expand svg { transition: transform 320ms var(--settle); }
     .tile-expand[aria-expanded="true"] svg { transform: rotate(180deg); }
+    /* Each shortcut's menu, also on right-click; it shows on hover or focus. */
     .tile-more {
       position: absolute;
       top: 4px;
@@ -1318,6 +1386,15 @@
         <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2.5 2.9 6.1 6.6.9-4.8 4.6 1.2 6.6-5.9-3.2-5.9 3.2 1.2-6.6L2.5 9.5l6.6-.9z"></path></svg>
       </button>
+      <span class="wordmark" aria-hidden="true">
+        <svg width="30" height="46" viewBox="30 18 40 62">
+          <linearGradient id="flame" x2="0" y2="1">
+            <stop stop-color="#ff4220"/><stop offset=".6" stop-color="#ff8627"/><stop offset="1" stop-color="#ffd06c"/>
+          </linearGradient>
+          <path fill="url(#flame)" d="M50 20 C52 34 68 44 68 60 C68 70 60 78 50 78 C40 78 32 70 32 60 C32 44 48 34 50 20Z"/>
+          <path fill="#fff6d9" d="M50 49 C51 56 59 61 59 68 A9 9 0 1 1 41 68 C41 61 49 56 50 49Z"/>
+        </svg>Lit
+      </span>
       <p class="private-note">Private window. Lit forgets its pages, cookies and site data when you close it.</p>
     </form>
     <div class="tiles" id="tiles" role="group" aria-label="Shortcuts"></div>
@@ -1677,6 +1754,7 @@
       drawPanes()
       // Framed pages are a card in the window; the error page draws as one too.
       document.body.classList.toggle('framed', Boolean(state.framed))
+      document.body.classList.toggle('landscape', Boolean(state.landscape))
       // Switching tabs shows the new tab's address. Otherwise the field
       // follows the page's address when it changes, unless the user is
       // typing; so a sent address stays until the new page commits.
@@ -2673,7 +2751,7 @@
     }
 
     // Whether an icon is dark marks on a clear ground (GitHub's black cat),
-    // which the circle would hide: ['is-gray'] or ['is-dark'] for colored,
+    // which the tile would hide: ['is-gray'] or ['is-dark'] for colored,
     // else []. An icon with a ground of its own (X's black square) is fine.
     function darkness(img) {
       const size = 16
@@ -2737,6 +2815,7 @@
     }
 
     const addTileButton = tileButton('Add shortcut', fromTemplate('tile-add-template'))
+    addTileButton.classList.add('tile-add')
     addTileButton.addEventListener('click', () => window.lit.addTile(tileFormAt()))
     const addTileRoot = tileRoot(addTileButton)
     const expandButton = tileButton('Show more', fromTemplate('tile-expand-template'))

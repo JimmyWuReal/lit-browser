@@ -114,6 +114,13 @@ const SECTIONS = [
         default: '',
       },
       {
+        key: 'newTabLandscape',
+        label: 'Show landscape',
+        description: 'A sunrise in light mode and dusk in dark mode. A custom background takes its place.',
+        type: 'toggle',
+        default: true,
+      },
+      {
         key: 'newTabBackground',
         label: 'New tab background',
         description: 'An image behind the search box on new tabs. Lit keeps a copy, so the original can move.',

@@ -328,6 +328,7 @@ function createWindows({
         activeId,
         navigationButtons: profile.settings.navigationButtons,
         framed,
+        landscape: profile.settings.newTabLandscape,
         tabsAt,
         // The split view's tabs, shown or not, so the strip can mark them.
         split: split ? splitIds(split) : null,

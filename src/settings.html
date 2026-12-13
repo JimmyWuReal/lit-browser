@@ -5,7 +5,7 @@
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; script-src 'self' 'unsafe-inline'">
   <title>Settings</title>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400&family=Inter:wght@400;500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400&family=Inter:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="theme.css">
   <style>
     :root {
@@ -63,17 +63,17 @@
     @keyframes popup-in { from { opacity: 0; transform: scale(.96); } }
 
     /* Sections. One thumb slides to the open section, like the tab strip.
-       Rows are pills, so the icon sits clear of the rounded end. */
-    .sidebar { display: flex; flex-direction: column; gap: 14px; padding: 10px 12px 14px; background: color-mix(in srgb, var(--panel) 70%, var(--bg)); box-shadow: inset -1px 0 0 var(--rule); }
-    .nav { position: relative; display: flex; flex-direction: column; gap: 2px; }
+       The section list scrolls independently when it outgrows the panel. */
+    .sidebar { min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 10px 12px 14px; background: color-mix(in srgb, var(--panel) 70%, var(--bg)); box-shadow: inset -1px 0 0 var(--rule); }
+    .nav { min-height: 0; overflow: hidden auto; position: relative; display: flex; flex-direction: column; gap: 2px; }
     .nav-thumb {
       position: absolute;
       top: 0;
       left: 0;
       width: var(--thumb-width);
       height: var(--thumb-height);
-      border-radius: 999px;
-      background: var(--hover-strong);
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--accent) 13%, transparent);
       transform: translate(var(--thumb-x), var(--thumb-y));
       pointer-events: none;
     }
@@ -90,9 +90,9 @@
       flex: none;
       padding: 0 14px;
       border: 0;
-      border-radius: 999px;
+      border-radius: 10px;
       background: transparent;
-      color: var(--muted);
+      color: var(--faint);
       font-size: 13.5px;
       font-weight: 500;
       letter-spacing: -.01em;
@@ -101,12 +101,11 @@
       cursor: pointer;
       transition: color 260ms ease;
     }
-    /* The section's icon takes the label's color. */
     .nav button svg { flex: 0 0 auto; }
     /* Results come from every section, so none is the open one. */
     .nav.is-searching .nav-thumb { opacity: 0; }
-    .nav button:not(.is-active):hover { color: var(--text); }
-    .nav button.is-active { color: var(--strong); }
+    .nav button:not(.is-active):hover { color: var(--text); background: var(--hover); }
+    .nav button.is-active { color: var(--strong); font-weight: 600; }
     .nav button.is-active svg { color: var(--accent); }
     /* Which kind the sections after it are: Profile, this profile's own
        (named once there is more than one), or General, every profile's. */
@@ -114,8 +113,10 @@
       overflow: hidden;
       flex: none;
       padding: 14px 14px 6px;
-      font-size: 12px;
-      color: var(--dim);
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: .035em;
+      color: var(--faint);
       white-space: nowrap;
       text-overflow: ellipsis;
     }
@@ -132,7 +133,7 @@
       height: 36px;
       padding: 0 36px 0 39px;
       border: 0;
-      border-radius: 999px;
+      border-radius: 10px;
       outline: 0;
       color: var(--text);
       background: var(--hover);
@@ -183,10 +184,10 @@
       align-items: center;
       height: 56px;
       margin: 0;
-      padding: 0 60px 0 24px;
-      font-size: 13.5px;
-      font-weight: 500;
-      letter-spacing: -.01em;
+      padding: 0 60px 0 32px;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -.035em;
       color: var(--strong);
       box-shadow: inset 0 -1px 0 var(--rule);
     }
@@ -196,12 +197,12 @@
       overflow: auto;
       display: flex;
       flex-direction: column;
-      gap: 36px;
-      padding: 36px 40px 48px;
+      gap: 28px;
+      padding: 26px 32px 40px;
     }
     .rows > * { flex: none; width: 100%; max-width: 760px; align-self: center; }
     @keyframes panel-enter { from { opacity: 0; transform: translateY(4px); } }
-    .rows h3 { margin: 0 0 12px; font-size: 14.5px; font-weight: 500; letter-spacing: -.01em; color: var(--strong); }
+    .rows h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; letter-spacing: -.01em; color: var(--strong); }
     .card {
       border-radius: var(--round-card);
       background: var(--card);
@@ -346,7 +347,7 @@
       cursor: pointer;
       transition: color 260ms ease;
     }
-    .segmented button:not(.is-active):hover { color: var(--text); }
+    .segmented button:not(.is-active):hover { color: var(--text); background: var(--hover); }
     .segmented button.is-active { color: var(--on-accent); }
 
     /* The toggle. */
@@ -773,16 +774,9 @@
     .segmented.is-small .segmented-thumb { top: 3px; bottom: 3px; border-radius: 999px; }
     .segmented.is-small button { height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; }
 
-    /* Short windows scroll the sections. */
-    @media (max-height: 570px) {
-      .sidebar { min-height: 0; }
-      .nav { min-height: 0; overflow: hidden auto; scrollbar-width: none; }
-      .nav button { flex: none; }
-    }
-
     /* Narrow windows put the sections in a row above the settings. */
-    @media (max-width: 600px) {
-      .panel { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    @media (max-width: 760px) {
+      .panel { width: 100%; height: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
       .sidebar { padding: 14px 12px 8px; gap: 10px; box-shadow: inset 0 -1px 0 var(--rule); }
       /* Clear of the close button. */
       .search-field { margin-right: 36px; }
@@ -2649,7 +2643,11 @@
         return button
       })
       arrowKeys(nav, buttons, () => ids.indexOf(sectionId), (next) => showSection(ids[next]))
-      new ResizeObserver(() => placeThumb(nav, navThumb, navButtons.get(sectionId), true)).observe(nav)
+      new ResizeObserver(() => {
+        const active = navButtons.get(sectionId)
+        placeThumb(nav, navThumb, active, true)
+        active?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }).observe(nav)
       showSection(id || ids[0])
     }
 

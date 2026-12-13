@@ -34,7 +34,7 @@ contextBridge.exposeInMainWorld('lit', {
   nudgeTab: (id, direction) => ipcRenderer.send('nudge-tab', id, direction),
   // Focus to the active tab's page, or what stands in for it.
   focusActive: () => ipcRenderer.send('focus-active'),
-  // { activeId, navigationButtons, framed, tabsAt, split, actionTab, agents, tabs: [{ id, title, url, address, favicon, loading,
+  // { activeId, navigationButtons, framed, landscape, tabsAt, split, actionTab, agents, tabs: [{ id, title, url, address, favicon, loading,
   // started, asleep, agent, canGoBack, canGoForward, audio, find, zoom, signIn, prompt, error }] },
   // `agents` being the names of the agents working in the window, and a
   // tab's `agent` the name of the one working in it, or null,
