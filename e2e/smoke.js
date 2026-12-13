@@ -135,6 +135,10 @@ const served = []
 const server = http.createServer((request, response) => {
   const { pathname } = new URL(request.url, 'http://localhost')
   served.push(pathname)
+  if (pathname === '/broken-icon') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end('<!doctype html><title>Notes</title><link rel="icon" href="data:image/png,broken">')
+  }
   if (pathname.startsWith('/script/')) {
     response.writeHead(200, { 'Content-Type': 'text/javascript' })
     return response.end('0')
@@ -459,6 +463,17 @@ test('a new window opens on a blank tab', async (win) => {
   assert.equal(tabs.length, 1)
   assert.equal(tabs[0].id, activeId)
   assert.equal(tabs[0].started, false)
+})
+
+test('a ticking title leaves another tab’s failed favicon alone', async (win) => {
+  await lit(win, 'navigate', base + '/broken-icon')
+  await waitForActive(win, tab => loaded('Notes')(tab) && tab.favicon, 'the broken favicon URL')
+  await lit(win, 'newTab')
+  const timer = await pageAt((await visit(win, 'Grindy')).url)
+  await waitFor(() => inToolbar(win, "!!(window.oldGlobe = document.querySelector('.tab:first-child .tab-icon svg'))"), 'the fallback globe')
+  await timer.executeJavaScript("document.title = 'Grindy 24:59'")
+  await waitForActive(win, loaded('Grindy 24:59'), 'the timer tick')
+  assert.ok(await inToolbar(win, 'oldGlobe.isConnected'))
 })
 
 test('the New Tab button follows the last sidebar tab', async (win) => {
