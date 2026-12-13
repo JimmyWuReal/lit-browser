@@ -1558,8 +1558,10 @@
         img.alt = ''
         img.draggable = false
         img.src = tab.favicon
-        // A favicon that fails to load falls back to the globe.
-        img.onerror = () => { elements.iconKey = 'globe'; elements.icon.replaceChildren(globeTemplate.content.cloneNode(true)) }
+        // Keep the failed URL as the key so unrelated updates don't retry it.
+        img.onerror = () => {
+          if (img.parentNode === elements.icon) elements.icon.replaceChildren(globeTemplate.content.cloneNode(true))
+        }
         elements.icon.replaceChildren(img)
       } else {
         elements.icon.replaceChildren(globeTemplate.content.cloneNode(true))
