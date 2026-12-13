@@ -57,6 +57,9 @@
     "re2-wasm": "1.0.2",
     "tldts-experimental": "^7.6.3"
   },
+  "overrides": {
+    "adm-zip": "^0.6.1"
+  },
   "devDependencies": {
     "electron": "^45.4.1",
     "electron-builder": "^26.18.0"
