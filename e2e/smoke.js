@@ -1745,6 +1745,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
     document.getElementById('composer').requestSubmit()
   `)
   shown = await reply()
+  assert.equal(await chat.executeJavaScript('input.value'), '', 'An accepted message clears the draft')
   assert.equal(await pressed(), 'false', 'Sent with the message, then off')
   assert.deepEqual(shown.messages.at(-2).page, { title: 'Context', url: `${base}/page/Context`, quote: null })
   assert.deepEqual(shown.messages.at(-1).parts.map((part) => part.text), ['You said: **Hello there**'])
@@ -1761,7 +1762,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
 
   // Asked to, it browses: its tab opens in this window, marked as its own
   // while it works, and the person's once it has answered.
-  await chat.executeJavaScript(`window.lit.chatAsk(${JSON.stringify(`browse ${base}/page/Browsed`)})`)
+  await chat.executeJavaScript(`window.lit.chatAsk(${JSON.stringify(`browse ${base}/page/Browsed`)}, state.agent, state.model.id)`)
   await waitFor(async () => (await state(win)).tabs.some((tab) => tab.agent === 'Claude Code' && tab.url.endsWith('/page/Browsed')), 'the agent’s tab here')
   // The window is still the person's: a link from another app opens in it.
   const external = `${base}/page/Elsewhere`
@@ -1781,9 +1782,17 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   assert.deepEqual(run.args.slice(run.args.indexOf('--resume'), run.args.indexOf('--resume') + 2), ['--resume', `session-${runs()[0].pid}`])
 
   // Stop ends a run that is still going.
-  await chat.executeJavaScript("window.lit.chatAsk('wait')")
+  // Send again before the running state reaches the sidebar. Main refuses
+  // the follow-up, leaving it in the field for after the reply.
+  await chat.executeJavaScript(`
+    input.value = 'wait'
+    document.getElementById('composer').requestSubmit()
+    input.value = 'Follow up'
+    document.getElementById('composer').requestSubmit()
+  `)
   await waitFor(async () => runs().length === 3, 'the run to start')
   assert.equal((await chatState()).running, true)
+  assert.equal(await chat.executeJavaScript('input.value'), 'Follow up')
   // Browsing turned off, a run going on can't browse from then on.
   const waiting = runs()[2]
   const door = JSON.parse(waiting.args[waiting.args.indexOf('--mcp-config') + 1]).mcpServers.lit.env.LIT_AGENT_SOCKET
@@ -1801,9 +1810,15 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await waitFor(() => { try { process.kill(runs()[2].pid, 0); return false } catch { return true } }, 'the stopped run to end')
 
   // Codex isn't signed in: the sidebar offers to, in Terminal.
-  await chat.executeJavaScript("window.lit.chatChoose('codex')")
+  // Selecting another agent and hitting Enter in the same frame must
+  // never send a draft meant for Claude to Codex.
+  await chat.executeJavaScript(`
+    window.lit.chatChoose('codex')
+    document.getElementById('composer').requestSubmit()
+  `)
   await waitFor(async () => (await chatState()).agent === 'codex' && !(await chatState()).checking, 'Codex to be chosen')
   assert.equal(await chat.executeJavaScript("document.getElementById('setup-title').textContent"), 'Sign in to Codex')
+  assert.equal(await chat.executeJavaScript('input.value'), 'Follow up')
   assert.equal((await chatState()).messages.length, 0, 'Each agent has its own conversation')
   await chat.executeJavaScript("document.getElementById('set-up').click()")
   await waitFor(() => openedFiles.length === 1, 'Terminal to be opened')
@@ -1954,9 +1969,10 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   await page.executeJavaScript("document.activeElement.blur(); getSelection().selectAllChildren(document.getElementById('pick')); null")
   clickMenu('Ask Agent About This Page', win)
   await attached((it) => it?.quote === 'The old flag is gone.', 'the selection from the View menu')
+  assert.equal(await chat.executeJavaScript("window.lit.chatAsk('Stale chip', state.agent, state.model.id, state.attached.id - 1)"), false)
   // Sent before the sidebar showed it (no chip's id), it doesn't go, and
   // stays added for the next message.
-  run = await send('Not shown yet', "window.lit.chatAsk('Not shown yet', null)")
+  run = await send('Not shown yet', "window.lit.chatAsk('Not shown yet', state.agent, state.model.id, null)")
   assert.equal(run.prompt, 'Not shown yet')
   assert.equal((await chatState()).attached?.quote, 'The old flag is gone.')
   // Another tab on show, at the same address, it is no longer added: that
@@ -2020,9 +2036,10 @@ test('the agent sidebar’s model picker sets the model each agent answers with'
     await chat.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); null")
     assert.equal(await chat.executeJavaScript('pickerOpen'), false, 'Escape closes it')
 
+    assert.equal(await chat.executeJavaScript("window.lit.chatAsk('Old model', state.agent, '')"), false)
     // The next message answers with it.
     const count = fs.existsSync(agentRuns) ? fs.readFileSync(agentRuns, 'utf8').trim().split('\n').length : 0
-    await chat.executeJavaScript("window.lit.chatAsk('Which model?')")
+    await chat.executeJavaScript("window.lit.chatAsk('Which model?', state.agent, state.model.id)")
     await waitFor(async () => !(await chatState()).running && (await chatState()).messages.length === 2, 'the reply')
     const run = fs.readFileSync(agentRuns, 'utf8').trim().split('\n').map((line) => JSON.parse(line))[count]
     assert.equal(run.prompt, 'Which model?')

@@ -982,14 +982,15 @@
       // While the agent answers, the draft waits; only the button stops it.
       if (!state?.running) document.getElementById('composer').requestSubmit()
     })
-    document.getElementById('composer').addEventListener('submit', (event) => {
+    document.getElementById('composer').addEventListener('submit', async (event) => {
       event.preventDefault()
       if (!state) return
       if (state.running) return api.chatStop()
-      const text = input.value.trim()
-      if (!text || input.disabled) return
-      // With what the chip showed, if anything.
-      api.chatAsk(text, state.attached?.id ?? null)
+      const draft = input.value
+      if (!draft.trim() || input.disabled) return
+      // Keep a rejected draft and any edits made while waiting for main.
+      const accepted = await api.chatAsk(draft, state.agent, state.model.id, state.attached?.id ?? null)
+      if (!accepted || input.value !== draft) return
       input.value = ''
       fit()
       drawComposer()
