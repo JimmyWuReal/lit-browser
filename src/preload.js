@@ -221,7 +221,7 @@ contextBridge.exposeInMainWorld('lit', {
   onChatFocus: (callback) => ipcRenderer.on('chat-focus', () => callback()),
   // Sends `text`, with the page on show if it was added (chatAttach) and
   // shown as `attached`, the state's attached.id, or null.
-  chatAsk: (text, attached = null) => ipcRenderer.send('chat-ask', text, attached),
+  chatAsk: (text, agent, model, attached = null) => ipcRenderer.invoke('chat-ask', text, agent, model, attached),
   // Adds the page on show to the next message: 'selection' with the text
   // selected on it, if any, else its whole text; 'page' its whole text;
   // null takes it out. `url` is the page's address as the sidebar shows

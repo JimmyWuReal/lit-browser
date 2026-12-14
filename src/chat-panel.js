@@ -260,14 +260,16 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   // person added it (attach), which it then no longer is: only that the
   // sidebar showed as `shownId` (state's attached.id), as one whose chip
   // hasn't shown yet doesn't go.
-  async function ask(text, shownId = null) {
-    const id = current
+  // Acknowledge before looking up or starting the agent. The sidebar can
+  // still show the previous agent, model or Send button for SEND_EVERY ms.
+  function ask(text, id, model, shownId) {
+    if (closed || id !== current || model !== modelOf(id)) return false
+    if (shownId !== null && (!Number.isInteger(shownId) || shownId !== attachedNow()?.id)) return false
     const conversation = conversations[id]
     text = typeof text === 'string' ? text.trim() : ''
-    if (!text || conversation.running || closed) return
-    const tab = attachedNow()?.tab
-    const pageId = tab?.pageId
-    const adding = attachedNow()?.id === shownId && shownId !== null && { ...page(), selection: attached.selection }
+    if (!text || conversation.running) return false
+    const adding = shownId !== null && { ...page(), selection: attached.selection }
+    const tab = adding && attached.tab
     if (adding) detach()
     conversation.running = true
     chat.addMessage(conversation, 'user', text, adding && { title: adding.title, url: adding.url, quote: adding.selection ? pageText.excerpt(adding.selection) : null })
@@ -275,8 +277,14 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     // The run, once it has started; until then, stop() ends it here.
     const entry = { handle: null, door: null }
     runs.set(id, entry)
-    const mine = () => runs.get(id) === entry
     send()
+    start({ conversation, model, text, adding, tab, reply, entry })
+    return true
+  }
+
+  async function start({ conversation, model, text, adding, tab, reply, entry }) {
+    const id = conversation.agent
+    const mine = () => runs.get(id) === entry
     const fail = (message) => {
       if (!mine()) return
       runs.delete(id)
@@ -288,6 +296,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     // went to another page, loaded it again, or changed its address itself
     // (a single-page app's route), meanwhile.
     if (adding && !adding.selection) {
+      const pageId = tab.pageId
       const answer = await pageText.read(tab.page.isDestroyed() ? null : tab.page.mainFrame, runInFrame)
       if (!tab.page.isDestroyed() && tab.pageId === pageId && tab.url === adding.url) adding.text = pageText.textOf(answer)
     }
@@ -331,7 +340,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       env,
       session: conversation.session,
       lit,
-      model: modelOf(id),
+      model,
       onEvent(event) {
         chat.apply(conversation, event)
         if (event.type === 'done') {
