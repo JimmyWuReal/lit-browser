@@ -144,8 +144,9 @@ contextBridge.exposeInMainWorld('lit', {
   onFocusFind: (callback) => ipcRenderer.on('focus-find', () => callback()),
   // Address bar suggestions. `suggest` shows what fits `text` under the
   // field and answers with it: quick search sites for a half-typed
-  // shortcut, [{ kind: 'site', id, name, alias, icon, shortcut }], else bookmarks and
-  // pages from history, [{ url, title, bookmarked? }] ([] when none match or both are off); `rect` is { x, y, width },
+  // shortcut, [{ kind: 'site', id, name, alias, icon, shortcut }], else open tabs
+  // ({ kind: 'tab', id, url, title }), bookmarks and
+  // pages from history, [{ url, title, bookmarked? }] ([] when none match or suggestions are off); `rect` is { x, y, width },
   // where the list goes. `selectSuggestion` highlights one (-1 for none).
   // onSuggestionsGrown is the search engine's suggestions arriving after,
   // { text, items }: the whole list for `text`, its searches, { kind:

@@ -133,7 +133,7 @@ function createWindows({
   // `isPrivate` opens a private window: its own in-memory session, no history,
   // nothing to reopen, and no part in the session saved for the next launch.
   // It has its profile's settings and bookmarks, but
-  // suggests only bookmarks, nothing from history, and starts every site at the default
+  // suggests its own tabs and bookmarks, nothing from history, and starts every site at the default
   // zoom; only the sites' saved Blocks reach it. What changes in it goes when
   // it closes.
   function createWindow({ key = nextWindowKey++, profile = currentProfile(), isPrivate = false, url, agent = null, inactive = false, tabs: restored = [], pinnedCount = 0, snoozed = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit } = {}) {
@@ -1232,8 +1232,9 @@ function createWindows({
       if (tab) show(tab)
     }
 
-    // Address bar suggestions (src/suggestion-list.js).
-    const { suggest, pickSuggestion, selectSuggestion, hideSuggestions, suggestionsPage, closeSuggestions } = createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen: () => popupOpen, active, show, navigate, search })
+    // The command palette and address bar both offer the other tabs in this window.
+    const otherTabs = () => tabs.filter((tab) => tab.id !== activeId).map((tab) => ({ id: tab.id, title: tab.title, url: tab.pageUrl() }))
+    const { suggest, pickSuggestion, selectSuggestion, hideSuggestions, suggestionsPage, closeSuggestions } = createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen: () => popupOpen, active, otherTabs, activate, show, navigate, search })
 
     // The agent sidebar (src/chat-panel.js), at the pages' right.
     const chatPanel = createChatPanel({
@@ -1392,8 +1393,7 @@ function createWindows({
         addTab({ history, pinned, index: reopenIndex(index, tabs.length) })
       },
       activate,
-      // Every tab but the active one, for the command palette.
-      otherTabs: () => tabs.filter((tab) => tab.id !== activeId).map((tab) => ({ id: tab.id, title: tab.title, url: tab.pageUrl() })),
+      otherTabs,
       navigate,
       search,
       focusAddress,

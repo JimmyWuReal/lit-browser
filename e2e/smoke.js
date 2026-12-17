@@ -723,6 +723,31 @@ test('an address typed loads its page, which History then suggests', async (win)
   await lit(win, 'closeSuggestions')
 })
 
+test('Switch to tab in the address bar returns to a pinned page without reloading', async (win) => {
+  const mail = await visit(win, 'PinnedMail')
+  const page = await pageAt(mail.url)
+  await page.executeJavaScript('window.draft = "unsent"')
+  clickMenu('Pin or Unpin Tab', win)
+  await waitForActive(win, (tab) => tab.pinned, 'Mail pinned')
+  await lit(win, 'newTab')
+  await waitForActive(win, (tab) => tab.id !== mail.id, 'a new tab')
+  const contents = win.webContents
+  contents.focus()
+  await inToolbar(win, 'address.focus(); address.select()')
+  await contents.insertText('pinnedmail')
+  const list = await pageAt(`file://${path.join(__dirname, '..', 'src', 'suggestions.html')}`)
+  await waitFor(() => list.executeJavaScript("document.querySelector('.row:only-child')?.textContent.includes('Switch to tab')"), 'a single tab suggestion')
+  contents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' })
+  contents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' })
+  await waitFor(async () => (await inToolbar(win, 'address.value')) === mail.url, 'Mail selected')
+  contents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' })
+  contents.sendInputEvent({ type: 'char', keyCode: '\r' })
+  contents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' })
+  await waitForActive(win, (tab) => tab.id === mail.id, 'back to Mail')
+  assert.equal((await state(win)).tabs.length, 2)
+  assert.equal(await page.executeJavaScript('window.draft'), 'unsent')
+})
+
 test('a wide segmented setting goes under its note, and a toggle stays beside its own', async (win) => {
   // Narrow enough that Sleep tabs' choices would squeeze its note.
   win.setContentSize(820, 700)

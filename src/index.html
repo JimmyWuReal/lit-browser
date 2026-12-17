@@ -3082,6 +3082,11 @@
       }
       const text = fieldText()
       if (!text.trim()) return
+      if (item?.kind === 'tab' && text === item.url) {
+        address.blur()
+        window.lit.activateTab(item.id)
+        return
+      }
       // A search suggestion left as it was is searched for, even python.org.
       const searching = item?.kind === 'search' && text === item.text
       closeSuggestions()

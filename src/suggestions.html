@@ -98,6 +98,11 @@
     </div>
   </template>
   <!-- A clock for a visited page, a star for a bookmark, a magnifier for a search. -->
+  <template id="tab-icon">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M3 9h18M11 4v5"></path>
+    </svg>
+  </template>
   <template id="history-icon">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -130,6 +135,7 @@
   <script>
     const menu = document.getElementById('menu')
     const rowTemplate = document.getElementById('row-template')
+    const tabIcon = document.getElementById('tab-icon')
     const historyIcon = document.getElementById('history-icon')
     const bookmarkIcon = document.getElementById('bookmark-icon')
     const searchIcon = document.getElementById('search-icon')
@@ -202,7 +208,14 @@
           row.querySelector('.url').remove()
         } else {
           row = rowTemplate.content.firstElementChild.cloneNode(true)
-          row.querySelector('.kind').replaceWith((item.bookmarked ? bookmarkIcon : historyIcon).content.cloneNode(true))
+          const icon = item.kind === 'tab' ? tabIcon : item.bookmarked ? bookmarkIcon : historyIcon
+          row.querySelector('.kind').replaceWith(icon.content.cloneNode(true))
+          if (item.kind === 'tab') {
+            const label = document.createElement('span')
+            label.className = 'shortcut'
+            label.textContent = 'Switch to tab'
+            row.append(label)
+          }
           if (item.bookmarked) row.setAttribute('aria-description', 'Bookmark')
           row.querySelector('.title').replaceChildren(...marked(item.title || shownAddress(item), words))
           row.querySelector('.url').replaceChildren(...(item.title ? marked(shownAddress(item), words) : []))

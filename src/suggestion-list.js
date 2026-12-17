@@ -18,7 +18,7 @@ const SUGGESTIONS_PAD = 5
 // How long the list takes to fade out (its opacity transition).
 const SUGGESTIONS_FADE = 160
 
-function createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen, active, show, navigate, search }) {
+function createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen, active, otherTabs, activate, show, navigate, search }) {
   // A click arrives while the list fades out (the toolbar closes it on
   // losing focus to the click), so the list is kept until it is hidden.
   let suggestionsView = null
@@ -93,8 +93,8 @@ function createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen
   // window) for what is typed: the quick search sites a half-typed
   // shortcut could be ({ kind: 'site', id, name, alias, icon, shortcut },
   // `shortcut` being `!yt`), else
-  // bookmarks and pages from history ({ url, title, bookmarked }; only
-  // bookmarks in a private window). Answers with the items shown; the
+  // other tabs, bookmarks and pages from history (no history in a
+  // private window). Answers with the items shown; the
   // search engine's suggestions follow later (see suggestSearches).
   function suggest(text, rect) {
     const fits = rect && ['x', 'y', 'width'].every((key) => Number.isFinite(rect[key]))
@@ -102,7 +102,12 @@ function createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen
     const sites = ok && profile.settings.quickSearch
       ? quickSearch.complete(text, profile.settings.quickSearchPrefix, profile.quickSearch).map((site) => ({ kind: 'site', ...site, shortcut: profile.settings.quickSearchPrefix + site.alias }))
       : []
-    const items = sites.length ? sites : ok && profile.settings.addressSuggestions ? historyStore.suggestWithBookmarks(bookmarkStore.pages(profile.bookmarks), isPrivate ? [] : profile.visited, text) : []
+    const { addressSuggestions, tabSuggestions } = profile.settings
+    const items = !ok || sites.length ? sites : historyStore.suggestPages({
+      tabs: tabSuggestions ? otherTabs().filter((tab) => historyStore.recordable(tab.url)) : [],
+      bookmarks: addressSuggestions ? bookmarkStore.pages(profile.bookmarks) : [],
+      entries: addressSuggestions && !isPrivate ? profile.visited : [],
+    }, text)
     // The last lookup was for text that is gone.
     searchLookup?.abort()
     searchLookup = null
@@ -145,6 +150,7 @@ function createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen
       win.webContents.focus()
       win.webContents.send('quick-search-pick', { id: item.id, alias: item.alias })
     } else if (item.kind === 'search') search(item.text)
+    else if (item.kind === 'tab') activate(item.id)
     else navigate(item.url)
   }
 
