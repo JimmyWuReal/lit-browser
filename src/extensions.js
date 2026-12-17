@@ -242,7 +242,7 @@ function rightsOf(router) {
 // Events only extensions with a permission hear, by API.
 const EVENT_PERMISSIONS = { webNavigation: 'webNavigation', bookmarks: 'bookmarks', history: 'history', downloads: 'downloads', sessions: 'sessions' }
 
-function guard(router, { extensionOf, indexOf, isActive = () => undefined, currentWindowId = () => undefined, urlOf = () => undefined, isNewTab = () => false, closeTab = () => {}, hasActiveTab = () => false }) {
+function guard(router, { extensionOf, indexOf, isActive = () => undefined, isPinned = () => undefined, currentWindowId = () => undefined, urlOf = () => undefined, isNewTab = () => false, closeTab = () => {}, hasActiveTab = () => false }) {
   const permissionsOf = router.handlers.get('permissions.getAll')?.callback
   const rightsFor = rightsOf(router)
   // Its rights, and the extension's id, for the tabs it was given.
@@ -258,6 +258,8 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
     const shown = { ...newTabAt(tab) }
     const index = indexOf(tab.id)
     if (index >= 0) shown.index = index
+    const pinned = isPinned(tab.id)
+    if (typeof pinned === 'boolean') shown.pinned = pinned
     const active = isActive(tab.id)
     if (typeof active === 'boolean') shown.active = active
     if (!seesTab(rights, shown)) for (const key of TAB_PRIVATE) delete shown[key]
@@ -336,7 +338,7 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
       // matches addresses as Chrome does (any port, *.site), which the
       // library doesn't, and titles without backtracking (see
       // src/patterns.js), which the library's regular expressions do.
-      const { active, currentWindow, lastFocusedWindow, url, title, ...rest } = asked
+      const { active, pinned, currentWindow, lastFocusedWindow, url, title, ...rest } = asked
       const current = currentWindowId()
       if (rest.windowId === -2 && current !== undefined) rest.windowId = current
       let tabs = await (name === 'tabs.query' ? run(rest) : run(...args))
@@ -347,6 +349,7 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, curre
       if (url !== undefined) tabs = tabs.filter((tab) => typeof tab.url === 'string' && [url].flat().some((pattern) => matches(pattern, tab.url)))
       if (typeof title === 'string') tabs = tabs.filter((tab) => typeof tab.title !== 'string' || globMatches(title, tab.title))
       tabs = tabs.map((tab) => shownTab(rights, tab)).sort(byPlace)
+      if (pinned !== undefined) tabs = tabs.filter((tab) => tab.pinned === pinned)
       if (active !== undefined) tabs = tabs.filter((tab) => tab.active === active)
       for (const inCurrent of [currentWindow, lastFocusedWindow]) {
         if (typeof inCurrent === 'boolean') tabs = tabs.filter((tab) => (tab.windowId === current) === inCurrent)

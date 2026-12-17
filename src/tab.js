@@ -1244,6 +1244,7 @@ class Tab {
     const asking = this.signInPage()
     return {
       id, title, url, favicon, loading, started,
+      pinned: this.pinned,
       asleep: Boolean(asleep),
       // The name of the agent working in it, which the strip marks it with.
       agent: this.agent?.name ?? null,

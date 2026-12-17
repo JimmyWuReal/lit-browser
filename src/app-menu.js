@@ -111,6 +111,7 @@ function createAppMenu({ appName, controlsOf, openWindows, profiles, currentProf
           { label: 'Duplicate Tab', accelerator: key('duplicateTab'), click: inFocused((c) => { c.closePopup(); c.duplicateTab() }) },
           { label: 'Snooze Tab…', accelerator: key('snoozeTab'), click: inFocused((c) => c.showSnooze()) },
           { label: 'Snoozed Tabs…', accelerator: key('snoozedTabs'), click: inFocused((c) => c.showSnooze(null)) },
+          { label: 'Pin or Unpin Tab', accelerator: key('pinTab'), click: inFocused((c) => { c.closePopup(); c.togglePin() }) },
           { label: 'Mute or Unmute Tab', accelerator: key('muteTab'), click: inFocused((c) => c.toggleMute()) },
           { label: 'Open Location…', accelerator: key('openLocation'), click: inFocused((c) => { c.closePopup(); c.focusAddress() }) },
           { type: 'separator' },

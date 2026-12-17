@@ -81,7 +81,7 @@ test('matches follows Chrome\'s match patterns', () => {
 // A stand-in for electron-chrome-extensions' router, with one extension of
 // each kind of access. `newTab` adds tab 4, on Lit's new tab page, which
 // the library knows only by its empty address.
-function fakeRouter({ newTab = false } = {}) {
+function fakeRouter({ newTab = false, isPinned } = {}) {
   const sent = []
   const handlers = new Map()
   const tabs = [{ id: 1, windowId: 1, index: 0, url: 'https://a.com/', title: 'A', favIconUrl: 'https://a.com/i.png' }, { id: 2, windowId: 1, index: 0, url: 'https://b.com/', title: 'B' }, { id: 3, windowId: 2, index: 0, url: 'https://c.com/', title: 'C' }]
@@ -129,6 +129,7 @@ function fakeRouter({ newTab = false } = {}) {
     // `active` was given tab 3 with a click.
     hasActiveTab: (id, tabId) => id === 'active' && tabId === 3,
     extensionOf: (id) => extensions[id], indexOf: (id) => (id === 2 ? 1 : -1), isActive: (id) => id === 2 || id === 3 || id === 4, currentWindowId: () => 1,
+    isPinned,
     isNewTab: (id) => id === 4,
     // Tab 1 has moved on to b.com since the library last heard.
     urlOf: (id) => (id === 1 ? 'https://b.com/' : tabs.find((tab) => tab.id === id)?.url),
@@ -181,6 +182,12 @@ test('guard asks nothing for what an extension already has', async () => {
   assert.deepEqual((await call('site', 'permissions.getAll')).origins, ['https://*.a.com/*'])
   await call('site', 'permissions.request', { origins: ['https://c.com/*'] })
   assert.deepEqual((await call('site', 'permissions.getAll')).origins, ['https://*.a.com/*', 'https://c.com/*'])
+})
+
+test('extensions query the current pins in Lit', async () => {
+  const { call } = fakeRouter({ isPinned: (id) => id === 1 })
+  assert.deepEqual((await call('none', 'tabs.query', { pinned: true })).map(tab => tab.id), [1])
+  assert.deepEqual((await call('none', 'tabs.query', { pinned: false })).map(tab => tab.id), [2, 3])
 })
 
 test('guard matches tabs by address as Chrome does: any port, *. sites', async () => {

@@ -583,6 +583,7 @@ const SECTIONS = [
         shortcut('snoozeTab', 'Snooze Tab', ''),
         shortcut('snoozedTabs', 'Snoozed Tabs', ''),
         shortcut('duplicateTab', 'Duplicate Tab', ''),
+        shortcut('pinTab', 'Pin or Unpin Tab', ''),
         shortcut('muteTab', 'Mute or Unmute Tab', ''),
         shortcut('closeOtherTabs', 'Close Other Tabs', 'Alt+CmdOrCtrl+W'),
         shortcut('closeTabsToRight', 'Close Tabs to the Right', ''),

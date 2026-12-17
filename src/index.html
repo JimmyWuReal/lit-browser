@@ -366,6 +366,25 @@
       .vertical .tab.is-active:not(:hover, :focus-within) .tab-audio { margin-left: -10px; }
     }
 
+    /* Pins keep their icon even when selected. A dot marks them in the
+       sidebar and when regular tabs have shrunk to icons too. */
+    body:not(.vertical) .tab.is-pinned { width: 40px; }
+    .tab.is-pinned .tab-close { display: none; }
+    .tab.is-pinned .tab-select::after {
+      content: "";
+      position: absolute;
+      top: 5px;
+      left: 4px;
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+    @container (max-width: 72px) {
+      .tab.is-pinned:not(.has-audio) .tab-icon { display: grid; }
+      .tab.is-pinned.is-active .tab-audio { margin-left: -10px; }
+    }
+
     /* Vertical tabs: the tabs leave the strip for a sidebar down the
        window's left, under it, and the rows under the strip move right of
        it. Its width is --sidebar-width, the Tab sidebar width setting from
@@ -1686,6 +1705,7 @@
       if (next.snoozed.length !== state.snoozed?.length || next.snoozed.some(({ id, audio }, i) => id !== state.snoozed[i].id || audio !== state.snoozed[i].audio)) {
         renderSnoozed(next.snoozed)
       }
+      const pinChanged = activeTab()?.pinned !== next.tabs.find((tab) => tab.id === next.activeId)?.pinned
       state = next
       // Across the top, in the sidebar, or hidden (the Tabs settings).
       const tabsAt = next.tabsAt ?? 'top'
@@ -1735,15 +1755,16 @@
         elements.root.classList.toggle('is-active', isActive)
         elements.root.classList.toggle('is-split', Boolean(next.split?.includes(tab.id)))
         elements.root.classList.toggle('is-beside', !isActive && Boolean(panes?.ids.includes(tab.id)))
+        elements.root.classList.toggle('is-pinned', tab.pinned)
         elements.root.classList.toggle('is-asleep', Boolean(tab.asleep))
         elements.root.classList.toggle('is-agent', Boolean(tab.agent))
         elements.select.setAttribute('aria-selected', String(isActive))
         elements.select.tabIndex = isActive ? 0 : -1
         elements.close.tabIndex = isActive ? 0 : -1
         elements.title.textContent = label
-        elements.select.title = [label, tab.agent && `${tab.agent} is using this tab`, tab.asleep && 'Asleep, loads when shown'].filter(Boolean).join('\n')
+        elements.select.title = [label, tab.pinned && 'Pinned', tab.agent && `${tab.agent} is using this tab`, tab.asleep && 'Asleep, loads when shown'].filter(Boolean).join('\n')
         // Narrow tabs hide their title text, so name the tab directly.
-        const states = [tab.agent && `used by ${tab.agent}`, tab.audio && (tab.audio === 'muted' ? 'muted' : 'playing sound'), tab.asleep && 'asleep'].filter(Boolean)
+        const states = [tab.pinned && 'pinned', tab.agent && `used by ${tab.agent}`, tab.audio && (tab.audio === 'muted' ? 'muted' : 'playing sound'), tab.asleep && 'asleep'].filter(Boolean)
         elements.select.setAttribute('aria-label', [label, ...states].join(', '))
         drawIcon(elements, tab)
         drawAudio(elements, tab, isActive)
@@ -1765,7 +1786,7 @@
         glideTabs(places)
       }
       if (refocusTabs) { refocusTabs = false; tabElements.get(state.activeId)?.select.focus() }
-      if (switched || relaid) tabElements.get(state.activeId)?.root.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      if (switched || relaid || pinChanged) tabElements.get(state.activeId)?.root.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 
       const tab = activeTab()
       drawPanes()
@@ -2608,8 +2629,10 @@
         const { offsetLeft, offsetWidth, offsetTop, offsetHeight } = tabElements.get(id).root
         return vertical() ? along < offsetTop + offsetHeight / 2 : along < offsetLeft + offsetWidth / 2
       })
-      const to = at === -1 ? ids.length : at
+      const target = at === -1 ? ids.length : at
       const from = ids.indexOf(draggedTab)
+      const pins = state.tabs.findLastIndex((tab) => tab.pinned) + 1
+      const to = from < pins ? Math.min(target, pins) : Math.max(target, pins)
       return to === from || to === from + 1 ? undefined : ids[to] ?? null
     }
     function markTabDrop(before) {

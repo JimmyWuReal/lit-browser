@@ -435,7 +435,7 @@ function saveSession() {
   if (!sessionFile) return
   try {
     // Only the windows of profiles that reopen theirs, and only when one of
-    // them has a page: windows of nothing but new tabs aren't worth
+    // them has a page or pin: windows of nothing but unpinned new tabs aren't worth
     // reopening, so the next launch starts afresh (with the profile picker,
     // if it is on). A page in a profile that doesn't reopen its windows
     // doesn't count, as it won't be back.
@@ -570,12 +570,12 @@ function reopenClosed(focused) {
   if (entry.tabs) return createWindow({ ...entry, profile })
   const normal = focused?.isPrivate ? browsingWindowsOf(profile).at(-1) : focused
   const target = [...openWindows].find((c) => c.key === entry.windowKey) || normal
-  if (!target) return createWindow({ profile, tabs: [entry.history] })
+  if (!target) return createWindow({ profile, tabs: [entry.history], pinnedCount: entry.pinned ? 1 : 0 })
   if (target !== focused) {
     if (target.win.isMinimized()) target.win.restore()
     target.win.focus()
   }
-  target.reopenTab(entry.history, entry.index)
+  target.reopenTab(entry.history, entry.index, entry.pinned)
 }
 
 // After a change: rebuild the menu for new shortcuts, and tell every window.
@@ -834,9 +834,9 @@ app.whenReady().then(async () => {
   const restored = sessionStore.load(sessionFile)
     .map((saved) => ({ ...saved, profile: profiles.find(({ id }) => id === (saved.profile ?? profileStore.DEFAULT)) }))
     .filter(({ profile }) => profile?.settings.restoreSession)
-  // A session of nothing but search-box tabs, as Lit saved before it left
+  // A session of nothing but unpinned search-box tabs, as Lit saved before it left
   // those out (see saveSession), reopens nothing either.
-  if (restored.some(({ tabs, snoozed }) => snoozed?.length || tabs.some(Boolean))) for (const saved of restored) createWindow(saved)
+  if (restored.some(({ tabs, snoozed, pinnedCount }) => pinnedCount || snoozed?.length || tabs.some(Boolean))) for (const saved of restored) createWindow(saved)
   // A link that launched Lit opens in a window of its own, if none reopened.
   else if (!waitingLinks.length) newWindow()
   const links = waitingLinks

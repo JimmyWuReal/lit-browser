@@ -479,6 +479,8 @@ test('a ticking title leaves another tab’s failed favicon alone', async (win) 
 test('snooze hides the last tab until clicked and restores its history', async (win) => {
   await visit(win, 'First')
   await visit(win, 'Later')
+  clickMenu('Pin or Unpin Tab', win)
+  await waitForActive(win, (tab) => tab.pinned, 'a pinned tab')
   clickMenu('Snooze Tab…', win)
   const popup = await pageAt(new URL('../src/snooze.html', `file://${__filename}`).href)
   await waitFor(() => popup.executeJavaScript('choices.children.length === 3'), 'snooze choices')
@@ -530,6 +532,7 @@ test('snooze hides the last tab until clicked and restores its history', async (
   }
   const restored = await activeTab(win)
   assert.equal(restored.canGoBack, true)
+  assert.equal(restored.pinned, true)
   assert.equal((await state(win)).snoozed.length, 0)
 })
 
@@ -559,6 +562,8 @@ test('snooze brings a timed tab back without switching to it', async (win) => {
   const first = await visit(win, 'First')
   await lit(win, 'newTab')
   await visit(win, 'Later')
+  clickMenu('Pin or Unpin Tab', win)
+  await waitForActive(win, (tab) => tab.pinned, 'a pinned tab')
   clickMenu('Snooze Tab…', win)
   const popup = await pageAt(new URL('../src/snooze.html', `file://${__filename}`).href)
   await waitFor(() => popup.executeJavaScript('choices.children.length === 3'), 'snooze choices')
@@ -981,6 +986,39 @@ test('a two-finger swipe at the page\'s edge goes back and forward, unless the p
   }
 })
 
+test('pinned tabs stay first, survive bulk close and reopen pinned', async (win) => {
+  const first = await visit(win, 'First')
+  await lit(win, 'newTab')
+  const mail = await visit(win, 'Mail')
+  const toggle = () => clickMenu('Pin or Unpin Tab', win)
+  toggle()
+  await waitForActive(win, (tab) => tab.pinned, 'Mail to pin')
+  assert.equal(await inToolbar(win, "document.querySelector('.tab.is-pinned .tab-close').offsetWidth"), 0)
+  await lit(win, 'activateTab', first.id)
+  await waitForActive(win, loaded('First'), 'First')
+  toggle()
+  await waitForActive(win, (tab) => tab.pinned, 'both pins')
+  clickMenu('Duplicate Tab', win)
+  await waitFor(async () => (await state(win)).tabs.length === 3, 'a regular copy')
+  const copy = await activeTab(win)
+  assert.equal(copy.pinned, false)
+  await lit(win, 'moveTab', copy.id, mail.id)
+  await lit(win, 'nudgeTab', first.id, 1)
+  await lit(win, 'newTab')
+  await waitFor(async () => (await state(win)).tabs.length === 4, 'another regular tab')
+  clickMenu('Close Other Tabs', win)
+  await waitFor(async () => (await state(win)).tabs.length === 3, 'only the copy closed')
+  assert.deepEqual((await state(win)).tabs.slice(0, 2).map(t => t.id), [mail.id, first.id])
+  await lit(win, 'closeTab', mail.id)
+  await waitFor(async () => (await state(win)).tabs.length === 2, 'Mail closed')
+  clickMenu('Reopen Closed Tab', win)
+  await waitForActive(win, (tab) => tab.pinned && loaded('Mail')(tab), 'Mail reopened pinned')
+  toggle()
+  await waitForActive(win, (tab) => !tab.pinned, 'Mail unpinned')
+  assert.deepEqual((await state(win)).tabs.map(t => t.pinned), [true, false, false])
+  assert.equal((await state(win)).tabs[1].title, 'Mail')
+})
+
 test('a closed tab reopens in its place, with its history', async (win) => {
   await visit(win, 'Alpha')
   await visit(win, 'Beta')
@@ -1312,16 +1350,19 @@ test('Picture in Picture takes a video in and out, and leaving its tab does too'
 
 test('a closed window reopens with its tabs, and the session is saved', async (win) => {
   await visit(win, 'Alpha')
+  clickMenu('Pin or Unpin Tab', win)
+  await waitForActive(win, (tab) => tab.pinned, 'Alpha pinned')
   await lit(win, 'newTab')
   await visit(win, 'Beta')
   const sessionFile = path.join(userData, 'session.json')
   await waitFor(() => fs.existsSync(sessionFile) && fs.readFileSync(sessionFile, 'utf8').includes(`${base}/page/Beta`), 'the session to be saved')
+  assert.equal(JSON.parse(fs.readFileSync(sessionFile, 'utf8')).windows[0].pinnedCount, 1)
   await closeWindow(win)
   const reopened = await newWindowFrom(() => clickMenu('Reopen Closed Tab'))
   try {
     await waitFor(async () => {
       const { tabs } = await state(reopened)
-      return tabs.length === 2 && loaded('Alpha')(tabs[0]) && loaded('Beta')(tabs[1])
+      return tabs.length === 2 && tabs[0].pinned && !tabs[1].pinned && loaded('Alpha')(tabs[0]) && loaded('Beta')(tabs[1])
     }, 'both tabs back')
   } finally {
     await closeWindow(reopened)
