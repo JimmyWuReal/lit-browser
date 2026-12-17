@@ -75,9 +75,16 @@ const SECTIONS = [
         default: true,
       },
       {
+        key: 'tabSuggestions',
+        label: 'Suggest open tabs',
+        description: 'Offer to switch to another tab in this window when its title or address matches.',
+        type: 'toggle',
+        default: true,
+      },
+      {
         key: 'searchSuggestions',
         label: 'Suggest searches as you type',
-        description: 'In the address bar, show what your search engine suggests, after bookmarks and visited pages. What you type is sent to it, except addresses. Not in private windows.',
+        description: 'In the address bar, show what your search engine suggests, after open tabs, bookmarks and visited pages. What you type is sent to it, except addresses. Not in private windows.',
         type: 'toggle',
         default: true,
       },

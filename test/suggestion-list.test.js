@@ -5,11 +5,11 @@ const { fakeWindow, fakeOverlays } = require('./fake-window')
 
 // `answer` is what the search engine says to a suggestions request (or a
 // function of the request's URL), as fetched through the session.
-function listOf({ isPrivate = false, settings = {}, popup = null, answer = '[]' } = {}) {
+function listOf({ tabs = [], isPrivate = false, settings = {}, popup = null, answer = '[]' } = {}) {
   const win = fakeWindow()
   const { views, overlay } = fakeOverlays()
   const profile = {
-    settings: { quickSearch: true, quickSearchPrefix: '!', addressSuggestions: true, searchSuggestions: true, searchEngine: 'google', ...settings },
+    settings: { quickSearch: true, quickSearchPrefix: '!', addressSuggestions: true, tabSuggestions: true, searchSuggestions: true, searchEngine: 'google', ...settings },
     bookmarks: [{ id: 'b', title: 'Apples', url: 'https://apples.com/' }],
     visited: [{ url: 'https://apricots.com/', title: 'Apricots', time: 1 }],
   }
@@ -24,6 +24,8 @@ function listOf({ isPrivate = false, settings = {}, popup = null, answer = '[]' 
   const list = createSuggestionList({
     win, ses, profile, isPrivate, overlay,
     popupOpen: () => popup,
+    otherTabs: () => tabs,
+    activate: (id) => did.push(['activate', id]),
     active: () => ({ id: 1 }),
     show: (tab) => did.push(['show', tab.id]),
     navigate: (url) => did.push(['navigate', url]),
@@ -44,7 +46,25 @@ test('typing lists bookmarks and history, in a view sized to them', () => {
   assert.equal(view.webContents.last('suggestions-show')[0].text, 'ap')
 })
 
-test('a private window suggests bookmarks only, and nothing shows while a popup is open', () => {
+test('open tabs come first, replace duplicate pages and switch by id on click', () => {
+  const tab = { id: 7, title: 'Apricots', url: 'https://apricots.com/' }
+  const tabs = [tab, { ...tab, id: 8 }, { id: 9, title: 'Fruit', url: 'https://apples.com/' }]
+  const { list, views, did } = listOf({ tabs })
+  assert.deepEqual(list.suggest('ap', at), [{ ...tab, kind: 'tab' }, { ...tabs[2], kind: 'tab' }])
+  list.pickSuggestion(0, views.suggestions.webContents.last('suggestions-show')[0].generation)
+  assert.deepEqual(did, [['activate', 7]])
+  assert.equal(list.suggest('apples', at)[0].id, 9)
+})
+
+test('tabs work without history, including in private windows, and can be turned off', () => {
+  const tabs = [{ id: 3, url: 'https://fruit.test/', title: 'Apple' }]
+  const items = listOf({ tabs, isPrivate: true }).list.suggest('ap', at)
+  assert.deepEqual(items.map((item) => item.title), ['Apple', 'Apples'])
+  assert.deepEqual(listOf({ tabs, settings: { addressSuggestions: false } }).list.suggest('ap', at), [items[0]])
+  assert.deepEqual(listOf({ tabs, settings: { tabSuggestions: false } }).list.suggest('fruit', at), [])
+})
+
+test('a private window omits history, and nothing shows while a popup is open', () => {
   assert.deepEqual(listOf({ isPrivate: true }).list.suggest('ap', at).map((item) => item.url), ['https://apples.com/'])
   assert.deepEqual(listOf({ popup: 'settings' }).list.suggest('ap', at), [])
   assert.deepEqual(listOf({ settings: { addressSuggestions: false } }).list.suggest('ap', at), [])

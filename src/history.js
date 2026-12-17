@@ -94,7 +94,7 @@ const bare = (url) => url.toLowerCase().replace(/^[a-z]+:\/\/(www\.)?/, '')
 // address. Addresses that start with what was typed come first, then pages
 // where a word starts one of the title's or address's words, then the
 // rest; newest first within each.
-function suggest(entries, query, limit = SUGGESTIONS) {
+function rankedMatches(entries, query, limit) {
   if (limit <= 0) return []
   const text = query.trim().toLowerCase()
   const words = text.split(/\s+/).filter(Boolean)
@@ -108,23 +108,37 @@ function suggest(entries, query, limit = SUGGESTIONS) {
     if (!words.every((word) => url.includes(word) || title.includes(word))) continue
     const startsWord = (haystack) => words.some((word) => haystack.startsWith(word) || haystack.includes(` ${word}`) || haystack.includes(`.${word}`) || haystack.includes(`/${word}`))
     const rank = address.startsWith(typed) ? 0 : startsWord(title) || startsWord(address) ? 1 : 2
-    ranked[rank].push({ url: entry.url, title: entry.title })
+    ranked[rank].push(entry)
     // Nothing can outrank a full first group.
     if (ranked[0].length === limit) break
   }
   return ranked.flat().slice(0, limit)
 }
 
-// The address bar's list: bookmarks ({ url, title }) that match come first,
-// marked `bookmarked`, then visited pages, each address once.
-function suggestWithBookmarks(bookmarks, entries, query, limit = SUGGESTIONS) {
-  // Two bookmarks of one address (with different titles) show once.
-  const shown = new Set()
-  const first = suggest(bookmarks, query, bookmarks.length)
-    .filter((item) => !shown.has(item.url) && shown.add(item.url))
-    .slice(0, limit)
-    .map((item) => ({ ...item, bookmarked: true }))
-  return [...first, ...suggest(entries.filter((entry) => !shown.has(entry.url)), query, limit - first.length)]
+function suggest(entries, query, limit = SUGGESTIONS) {
+  return rankedMatches(entries, query, limit).map(({ url, title }) => ({ url, title }))
+}
+
+// One row per address. A bookmark or history title can also match an
+// open tab whose title has changed, so offer to switch there too.
+function suggestPages({ tabs, bookmarks, entries }, query, limit = SUGGESTIONS) {
+  const open = new Map()
+  for (const { url, id } of tabs) if (!open.has(url)) open.set(url, id)
+  const rows = new Map()
+  function add({ url, title, id }, kind) {
+    if (rows.has(url) || rows.size >= limit) return
+    const tabId = kind === 'tab' ? id : open.get(url)
+    if (tabId != null) rows.set(url, { url, title, kind: 'tab', id: tabId })
+    else if (kind === 'bookmark') rows.set(url, { url, title, bookmarked: true })
+    else rows.set(url, { url, title })
+  }
+  for (const tab of rankedMatches(tabs, query, tabs.length)) add(tab, 'tab')
+  for (const page of suggest(bookmarks, query, bookmarks.length)) add(page, 'bookmark')
+  if (rows.size < limit) {
+    const remaining = entries.filter(({ url }) => !rows.has(url))
+    for (const page of suggest(remaining, query, limit - rows.size)) add(page, 'history')
+  }
+  return [...rows.values()]
 }
 
 // Only well-formed entries survive a hand-edited or older file.
@@ -142,4 +156,4 @@ function load(file) {
   }
 }
 
-module.exports = { LIMIT, recordable, visit, unvisit, retitle, remove, REDIRECT_AFTER, afterCommit, suggest, suggestWithBookmarks, load, save }
+module.exports = { LIMIT, recordable, visit, unvisit, retitle, remove, REDIRECT_AFTER, afterCommit, suggest, suggestPages, load, save }
