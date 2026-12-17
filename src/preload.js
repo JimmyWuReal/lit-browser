@@ -163,6 +163,14 @@ contextBridge.exposeInMainWorld('lit', {
   // Mutes or unmutes a tab.
   toggleMute: (id) => ipcRenderer.send('mute-tab', id),
   // The right-click menu for a tab.
+  showSnoozed: () => ipcRenderer.send('show-snoozed'),
+  snooze: {
+    get: () => ipcRenderer.invoke('snooze-get'),
+    onOpen: (callback) => on('snooze-open', callback),
+    set: (until) => ipcRenderer.send('snooze-set', until),
+    wake: (id) => ipcRenderer.send('snooze-wake', id),
+    close: () => ipcRenderer.send('snooze-close'),
+  },
   showTabMenu: (id) => ipcRenderer.send('tab-menu', id),
   // The new tab background as { type, bytes }, or null for none.
   onBackground: (callback) => on('background', callback),

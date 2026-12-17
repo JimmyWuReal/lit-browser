@@ -109,6 +109,8 @@ function createAppMenu({ appName, controlsOf, openWindows, profiles, currentProf
           { label: 'New Private Window', accelerator: key('newPrivateWindow'), click: (_item, win) => createWindow({ profile: controlsOf(win)?.profile, isPrivate: true }) },
           { type: 'separator' },
           { label: 'Duplicate Tab', accelerator: key('duplicateTab'), click: inFocused((c) => { c.closePopup(); c.duplicateTab() }) },
+          { label: 'Snooze Tab…', accelerator: key('snoozeTab'), click: inFocused((c) => c.showSnooze()) },
+          { label: 'Snoozed Tabs…', accelerator: key('snoozedTabs'), click: inFocused((c) => c.showSnooze(null)) },
           { label: 'Mute or Unmute Tab', accelerator: key('muteTab'), click: inFocused((c) => c.toggleMute()) },
           { label: 'Open Location…', accelerator: key('openLocation'), click: inFocused((c) => { c.closePopup(); c.focusAddress() }) },
           { type: 'separator' },

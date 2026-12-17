@@ -476,6 +476,41 @@ test('a ticking title leaves another tab’s failed favicon alone', async (win) 
   assert.ok(await inToolbar(win, 'oldGlobe.isConnected'))
 })
 
+test('snooze hides the last tab until clicked and restores its history', async (win) => {
+  await visit(win, 'First')
+  await visit(win, 'Later')
+  clickMenu('Snooze Tab…', win)
+  const popup = await pageAt(new URL('../src/snooze.html', `file://${__filename}`).href)
+  await waitFor(() => popup.executeJavaScript('choices.children.length === 3'), 'snooze choices')
+  await popup.executeJavaScript("input.value = ''; form.requestSubmit()")
+  assert.ok(await popup.executeJavaScript('error.textContent'))
+  await popup.executeJavaScript('choices.lastChild.click()')
+  await waitFor(async () => (await state(win)).snoozedCount === 1, 'a snoozed tab')
+  assert.equal((await state(win)).tabs.length, 1)
+  assert.equal((await activeTab(win)).started, false)
+  clickMenu('Snoozed Tabs…', win)
+  await waitFor(() => popup.executeJavaScript("choices.textContent.includes('Later')"), 'the snoozed list')
+  await popup.executeJavaScript('choices.firstChild.click()')
+  const restored = await waitForActive(win, loaded('Later'), 'the restored tab')
+  assert.equal(restored.canGoBack, true)
+  assert.equal((await state(win)).snoozedCount, 0)
+})
+
+test('snooze brings a timed tab back without switching to it', async (win) => {
+  const first = await visit(win, 'First')
+  await lit(win, 'newTab')
+  await visit(win, 'Later')
+  clickMenu('Snooze Tab…', win)
+  const popup = await pageAt(new URL('../src/snooze.html', `file://${__filename}`).href)
+  await waitFor(() => popup.executeJavaScript('choices.children.length === 3'), 'snooze choices')
+  await popup.executeJavaScript(`window.lit.snooze.set(${Date.now() + 800})`)
+  await waitFor(async () => (await state(win)).snoozedCount === 1, 'timed snooze')
+  win.emit('focus')
+  await waitFor(async () => (await state(win)).tabs.some(loaded('Later')), 'a background return')
+  assert.equal((await activeTab(win)).id, first.id)
+  assert.equal((await state(win)).snoozedCount, 0)
+})
+
 test('the New Tab button follows the last sidebar tab', async (win) => {
   // The sidebar preference is shared across windows. Restore it after the test.
   const position = () => inToolbar(win, `(() => {

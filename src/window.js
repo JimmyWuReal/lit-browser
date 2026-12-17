@@ -136,7 +136,7 @@ function createWindows({
   // suggests only bookmarks, nothing from history, and starts every site at the default
   // zoom; only the sites' saved Blocks reach it. What changes in it goes when
   // it closes.
-  function createWindow({ key = nextWindowKey++, profile = currentProfile(), isPrivate = false, url, agent = null, inactive = false, tabs: restored = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit } = {}) {
+  function createWindow({ key = nextWindowKey++, profile = currentProfile(), isPrivate = false, url, agent = null, inactive = false, tabs: restored = [], snoozed = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit } = {}) {
     // A profile is chosen, by the picker or otherwise.
     closePicker()
     // A private window's own permission choices, kept in memory, under the
@@ -184,6 +184,11 @@ function createWindows({
     })
 
     const tabs = []
+    // Snoozed pages belong to this window, outside the open tab order.
+    let nextSnooze = 1
+    const waiting = snoozed.map((entry) => ({ ...entry, id: nextSnooze++ }))
+    let wakeTimer
+    let snoozeTarget
     let activeId = null
     // The agents working in the window (see src/agents.js), from their first
     // tab here until they are gone, even while they have no tab open.
@@ -331,6 +336,7 @@ function createWindows({
         tabsAt,
         // The split view's tabs, shown or not, so the strip can mark them.
         split: split ? splitIds(split) : null,
+        snoozedCount: waiting.length,
         tabs: tabs.map((tab) => tab.forToolbar()),
         // The names of the agents working in the window, for its Stop button.
         agents: [...agentsHere].map((each) => each.name),
@@ -614,9 +620,66 @@ function createWindows({
     // `histories` are all its tabs', in order, for its split view's places.
     function closedWindow(histories, activeIndex) {
       return {
+        ...(waiting.length && { snoozed: waiting.map(({ history, index, until, muted }) => ({ history, index, until, muted })) }),
         key, tabs: histories, activeIndex, bounds: win.getNormalBounds(), maximized: win.isMaximized(), fullScreen: fullScreen.reopensFullScreen(fullScreenState), profile: profile.id,
         ...(split && histories.length === tabs.length && { split: mapPanes(split, (id) => tabs.findIndex((tab) => tab.id === id)) }),
       }
+    }
+
+    function showSnooze(id = activeId) {
+      snoozeTarget = id
+      openPopup('snooze')
+    }
+
+    function snoozeState() {
+      if (snoozeTarget !== null) {
+        const tab = find(snoozeTarget)
+        const url = tab?.url || tab?.pendingUrl
+        return {
+          title: tab?.title || url || 'New Tab',
+          edited: Boolean(tab?.edited),
+          available: Boolean(url && !url.startsWith('blob:') && !tab.agent && tab.sessionHistory()),
+        }
+      }
+      return { list: waiting.map(({ id, until, history }) => {
+        const { title, url } = history.entries[history.index]
+        return { id, title, url, until }
+      }) }
+    }
+
+    // Capture before closing, but hide only once beforeunload has agreed.
+    function snoozeTab(until) {
+      if (popupOpen !== 'snooze' || snoozeTarget === null || !snoozeState().available) return
+      if (until !== null && !(Number.isSafeInteger(until) && until > Date.now() && until <= 8640000000000000)) return
+      const tab = find(snoozeTarget)
+      const history = tab.sessionHistory()
+      if (!history?.entries[history.index] || tab.closedByUser) return
+      closePopup()
+      tab.snooze = { history, until, muted: tab.audio() === 'muted' }
+      tab.close()
+    }
+
+    function wakeTab(id, timed = false) {
+      const at = waiting.findIndex((entry) => entry.id === id)
+      if (at < 0) return
+      const [{ history, index, muted }] = waiting.splice(at, 1)
+      if (!timed) closePopup(false)
+      const tab = addTab({ history, index: reopenIndex(index, tabs.length), background: timed && !profile.settings.switchToWokenTabs })
+      if (muted) tab.page.setAudioMuted(true)
+      if (popupOpen === 'snooze' && snoozeTarget === null) popups.snooze.webContents.send('snooze-open', snoozeState())
+      scheduleWake()
+    }
+
+    // Recheck the wall clock after sleep or a clock change. Short waits
+    // still fire at the selected time, even for a date months away.
+    function scheduleWake() {
+      clearTimeout(wakeTimer)
+      const next = waiting.find((entry) => entry.until !== null)
+      if (!next) return
+      wakeTimer = setTimeout(() => {
+        if (next.until <= Date.now()) wakeTab(next.id, true)
+        else scheduleWake()
+      }, Math.min(60_000, Math.max(0, next.until - Date.now())))
     }
 
     // Only tabs closed through here can be reopened (see close in src/tab.js).
@@ -647,11 +710,15 @@ function createWindows({
       tabs.splice(index, 1)
       if (win.isDestroyed()) return
       if (!tab.asleep) win.contentView.removeChildView(tab.view)
-      // Closing the last tab closes the window, as in Chrome and Safari,
-      // unless it is the only window left and Settings says to keep that one
-      // open with a new tab. A closed window is what reopens.
-      const closesWindow = nextId === null && !(profile.settings.keepLastWindow && openWindows.size === 1)
-      if (tab.closedByUser && !isPrivate) rememberClosed(profile, closesWindow ? closedWindow([history], 0) : { windowKey: key, index, history })
+      // Keep a window with snoozed tabs open, even after its last visible
+      // tab goes away, so those tabs can still return.
+      if (tab.snooze) {
+        waiting.push({ ...tab.snooze, index, id: nextSnooze++ })
+        waiting.sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity))
+        scheduleWake()
+      }
+      const closesWindow = nextId === null && !waiting.length && !(profile.settings.keepLastWindow && openWindows.size === 1)
+      if (tab.closedByUser && !tab.snooze && !isPrivate) rememberClosed(profile, closesWindow ? closedWindow([history], 0) : { windowKey: key, index, history })
       // A page gone while full screen never leaves it, so its window does here.
       if (!closesWindow) pageFullScreenDone(tab)
       if (nextId === null) return closesWindow ? win.close() : newTab()
@@ -999,7 +1066,7 @@ function createWindows({
     function showTabMenu(id) {
       const tab = find(id)
       if (!tab) return
-      const keys = Object.fromEntries(['reload', 'duplicateTab', 'muteTab', 'splitView', 'leaveSplit', 'closeTab', 'closeOtherTabs', 'closeTabsToRight']
+      const keys = Object.fromEntries(['reload', 'duplicateTab', 'muteTab', 'snoozeTab', 'splitView', 'leaveSplit', 'closeTab', 'closeOtherTabs', 'closeTabsToRight']
         .map((command) => [command, profile.settings[`shortcuts.${command}`]]))
       const count = inSplit(id) ? splitIds(split).length : 0
       const full = splitFull(split, activeId)
@@ -1011,6 +1078,7 @@ function createWindows({
           case 'unsplit': return inSplit(id) && closeSplit()
           case 'leaveSplit': return removeFromSplit(id)
           case 'reload': return tab.reload()
+          case 'snooze': return showSnooze(id)
           case 'duplicate': return duplicateTab(id)
           case 'mute': return toggleMute(id)
           case 'close': return closeTab(id)
@@ -1491,7 +1559,7 @@ function createWindows({
       selectSuggestion,
       hideSuggestions: (blur) => hideSuggestions(blur),
       pickSuggestion,
-      showTabMenu,
+      showTabMenu, showSnooze, snoozeState, snoozeTab, wakeTab,
       bookmarkPage,
       openBookmark,
       showBookmarkMenu,
@@ -1555,6 +1623,10 @@ function createWindows({
       // Save history was turned off: drop what each tab kept to reopen.
       forgetTabHistories() {
         for (const tab of tabs) tab.forgetHistory()
+        for (const entry of waiting) {
+          const { title, url } = entry.history.entries[entry.history.index]
+          entry.history = { entries: [{ title, url }], index: 0 }
+        }
       },
       // Records the pages still loading, as Lit quits.
       settleAll: () => { for (const tab of tabs) tab.settle() },
@@ -1564,7 +1636,7 @@ function createWindows({
       // it opened on (the New tabs open address or an extension's new tab
       // page), however that page redirects or routes itself (see newTabPage in
       // src/tab.js).
-      hasPages: () => !isPrivate && tabs.some((tab) => tab.sessionHistory() && !tab.newTabPage),
+      hasPages: () => !isPrivate && (waiting.length > 0 || tabs.some((tab) => tab.sessionHistory() && !tab.newTabPage)),
       // What reopening this window at the next launch needs (see src/session.js).
       snapshot: () => (tabs.length && !isPrivate ? closedWindow(tabs.map((tab) => tab.sessionHistory()), Math.max(tabs.indexOf(active()), 0)) : null),
       historyChanged() {
@@ -1621,6 +1693,7 @@ function createWindows({
     // What was sent before the toolbar loaded never reached it.
     win.webContents.on('did-finish-load', () => { sentSidebar = null; sentChatRoom = null; sentBackground = undefined; layout(); sync(); sendShortcuts(); sendQuickSearch(); sendBackground(); sendBookmarks(); sendTiles(); sendDownloads(); sendProfile() })
     win.on('closed', () => {
+      clearTimeout(wakeTimer)
       openWindows.delete(controls)
       dropShare()
       changed()
@@ -1652,6 +1725,7 @@ function createWindows({
       activate(tabs[Math.min(activeIndex, tabs.length - 1)].id)
     } else if (url) addTab({ url, agent, focus: !inactive })
     else newTab()
+    scheduleWake()
     if (inactive) win.showInactive()
     return controls
   }

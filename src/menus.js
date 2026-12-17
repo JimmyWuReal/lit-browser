@@ -155,7 +155,7 @@ function pageMenu(params, context = {}) {
 // then close, or, with three or more, leave; else 0, and it can open beside
 // the active tab (`active`: beside a new tab), unless the active tab's split
 // is `full`. `keys` ({ reload, duplicateTab, muteTab, splitView,
-// leaveSplit, closeTab, closeOtherTabs, closeTabsToRight }) are the current
+// leaveSplit, snoozeTab, closeTab, closeOtherTabs, closeTabsToRight }) are the current
 // accelerators, shown next to their items; the split ones only on the
 // active tab, the one their shortcuts act on.
 function tabMenu({ index, count, started, muted = false, split = 0, full = false, active = false, keys = {} }) {
@@ -165,6 +165,7 @@ function tabMenu({ index, count, started, muted = false, split = 0, full = false
       { label: 'Reload', command: 'reload', enabled: Boolean(started), accelerator: keys.reload },
       { label: 'Duplicate', command: 'duplicate', accelerator: keys.duplicateTab },
       { label: muted ? 'Unmute Tab' : 'Mute Tab', command: 'mute', accelerator: keys.muteTab },
+      { label: 'Snooze Tab…', command: 'snooze', enabled: Boolean(started), accelerator: keys.snoozeTab },
     ],
     split
       ? [

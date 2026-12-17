@@ -87,3 +87,11 @@ test('a split view loads back only when well formed (see cleanSplit)', () => {
   assert.equal(splitOf({ indexes: [0, 1], ratio: 1 }), undefined)
   assert.equal(splitOf({ indexes: [0, 1], ratio: '0.5' }), undefined)
 })
+
+test('snoozed tabs keep their deadlines and history, skipping damaged entries', () => {
+  const history = { entries: [page('https://later.test')], index: 0 }
+  const manual = { history, until: null, index: 2, muted: true }
+  const timed = { history, until: 1234, index: 1, muted: false }
+  const [win] = clean({ windows: [{ tabs: [null], snoozed: [null, manual, { history, until: 'bad' }, timed] }] })
+  assert.deepEqual(win.snoozed, [timed, manual])
+})
