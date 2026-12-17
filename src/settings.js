@@ -278,6 +278,13 @@ const SECTIONS = [
           default: true,
         },
         {
+          key: 'switchToWokenTabs',
+          label: 'Switch to snoozed tabs when they return',
+          description: 'Bring a tab to the front at its scheduled time. Otherwise it returns in the background.',
+          type: 'toggle',
+          default: false,
+        },
+        {
           key: 'sleepTabsAfter',
           label: 'Sleep tabs',
           description: 'Tabs you haven’t looked at for this long close their page to save memory, keeping their title, icon and back and forward history, and load again when you click them. Never a tab playing sound or a video in picture in picture, using your camera, microphone or screen, or on a site allowed to show notifications.',
@@ -573,6 +580,8 @@ const SECTIONS = [
         shortcut('reopenTab', 'Reopen Closed Tab', 'Shift+CmdOrCtrl+T'),
         shortcut('closeTab', 'Close Tab', 'CmdOrCtrl+W'),
         shortcut('closeWindow', 'Close Window', 'Shift+CmdOrCtrl+W'),
+        shortcut('snoozeTab', 'Snooze Tab', ''),
+        shortcut('snoozedTabs', 'Snoozed Tabs', ''),
         shortcut('duplicateTab', 'Duplicate Tab', ''),
         shortcut('muteTab', 'Mute or Unmute Tab', ''),
         shortcut('closeOtherTabs', 'Close Other Tabs', 'Alt+CmdOrCtrl+W'),

@@ -6,7 +6,7 @@
 // The file is { windows: [window] }, oldest-focused window first, so the
 // last one opened is the one that was in front. A window is { tabs:
 // [history | null], activeIndex, bounds, maximized, fullScreen, profile,
-// split? }, `profile` being its profile's id (none in a file from before
+// split?, snoozed? }, `profile` being its profile's id (none in a file from before
 // profiles) and `split` its split view, a tree of the tabs' places (see
 // cleanSplit in src/tabs.js); otherwise the same shape Reopen Closed Tab uses; a null history is a tab on the search
 // box. A history is { entries: [{ url, title, pageState? }], index }.
@@ -45,6 +45,17 @@ const cleanBounds = (bounds) => (bounds && ['x', 'y', 'width', 'height'].every((
   ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
   : undefined)
 
+function cleanSnoozed(items) {
+  if (!Array.isArray(items)) return []
+  return items.flatMap((item) => {
+    const history = cleanHistory(item?.history)
+    if (!history) return []
+    const { until, index, muted, favicon } = item
+    if (until !== null && !(Number.isSafeInteger(until) && until > 0 && until <= 8640000000000000)) return []
+    return [{ history, until, ...(typeof favicon === 'string' && { favicon }), index: Number.isSafeInteger(index) && index >= 0 ? index : 0, muted: muted === true }]
+  }).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity))
+}
+
 // Only well-formed windows survive a hand-edited or older file.
 function clean(saved) {
   if (!saved || !Array.isArray(saved.windows)) return []
@@ -52,6 +63,7 @@ function clean(saved) {
     .filter((win) => win && Array.isArray(win.tabs) && win.tabs.length)
     .map((win) => ({
       tabs: win.tabs.map(cleanHistory),
+      ...(win.snoozed && { snoozed: cleanSnoozed(win.snoozed) }),
       activeIndex: isIndex(win.activeIndex, win.tabs.length) ? win.activeIndex : 0,
       bounds: cleanBounds(win.bounds),
       maximized: win.maximized === true,
@@ -70,7 +82,7 @@ function load(file) {
   }
 }
 
-const save = (file, windows) => write(file, { windows: windows.map(({ tabs, activeIndex, bounds, maximized, fullScreen, profile, split }) => ({ tabs, activeIndex, bounds, maximized, fullScreen, profile, split })) })
+const save = (file, windows) => write(file, { windows: windows.map(({ tabs, activeIndex, bounds, maximized, fullScreen, profile, split, snoozed }) => ({ tabs, activeIndex, bounds, maximized, fullScreen, profile, split, snoozed })) })
 
 // Restoring turned off: nothing of the last session stays on disk.
 const forget = (file) => fs.rmSync(file, { force: true })

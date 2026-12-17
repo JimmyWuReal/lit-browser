@@ -419,6 +419,29 @@
       mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-start, 0px), #000 calc(100% - var(--fade-end, 0px)), transparent);
       -webkit-app-region: no-drag;
     }
+    .snoozed-group:not([hidden]) {
+      display: flex; flex: none; max-width: 45%; align-items: center;
+      -webkit-app-region: no-drag;
+    }
+    #snoozed { flex: none; width: auto; height: 28px; }
+    #snoozed:hover { color: var(--text); background: var(--hover); }
+    #snoozed .count { margin-left: auto; font-variant-numeric: tabular-nums; }
+    #snoozed[aria-expanded="true"] svg:last-child { transform: rotate(90deg); }
+    #snoozed-list:not([hidden]) { display: flex; gap: 2px; overflow: auto; scrollbar-width: none; }
+    @media (max-width: 800px) { body:not(.vertical) #snoozed .label { display: none; } }
+    .vertical .snoozed-group:not([hidden]) {
+      position: fixed; bottom: var(--edge); left: calc(var(--side) - var(--rail) + var(--edge));
+      width: calc(var(--rail) - 2 * var(--edge) + 6px); max-width: none; max-height: 45vh;
+      flex-direction: column; align-items: stretch; container-type: inline-size; gap: 2px;
+    }
+    .no-tabs .snoozed-group { visibility: hidden; }
+    .vertical #snoozed { height: 32px; }
+    .vertical #snoozed-list { flex-direction: column; }
+    @container (max-width: 90px) {
+      #snoozed span, #snoozed svg:last-child { display: none; }
+      #snoozed { justify-content: center; }
+    }
+    .vertical .tabs { bottom: var(--snoozed-height, 0px); }
     .vertical .tab-thumb {
       bottom: auto;
       height: var(--thumb-height, 0);
@@ -1229,6 +1252,14 @@
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
     </button>
+    <div class="snoozed-group" hidden>
+      <button id="snoozed" class="tab-select" type="button" aria-expanded="false" aria-controls="snoozed-list">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <span class="label">Snoozed</span><span class="count"></span>
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m4 2 4 4-4 4"/></svg>
+      </button>
+      <div id="snoozed-list" role="group" aria-label="Snoozed tabs" hidden></div>
+    </div>
     <div class="bar-slot" aria-hidden="true"></div>
     <span class="private-badge" title="Lit keeps nothing from this window once it closes">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -1476,6 +1507,55 @@
     const findNext = document.getElementById('find-next')
     const tabList = document.getElementById('tab-list')
     const tabScroller = document.getElementById('tabs')
+    const snoozed = document.getElementById('snoozed')
+    const snoozedList = document.getElementById('snoozed-list')
+    function expandSnoozed(open) {
+      snoozedList.hidden = !open
+      snoozed.setAttribute('aria-expanded', String(open))
+      placeThumb({ animate: false })
+    }
+    snoozed.onclick = () => expandSnoozed(snoozedList.hidden)
+    snoozedList.onwheel = (event) => {
+      if (!vertical() && !event.deltaX && !event.ctrlKey) snoozedList.scrollLeft += event.deltaY
+    }
+    snoozed.parentElement.onkeydown = (event) => {
+      if (event.key === 'Escape') {
+        expandSnoozed(false)
+        snoozed.focus()
+      }
+    }
+
+    // Keep the tab scroller clear of the footer, including a long list
+    // that scrolls independently of the open tabs.
+    new ResizeObserver(([{ contentRect }]) => {
+      tabScroller.style.setProperty('--snoozed-height', contentRect.height ? `calc(${contentRect.height}px + var(--edge) + 2px)` : '0px')
+      if (contentRect.height) tabElements.get(state.activeId)?.root.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }).observe(snoozed.parentElement)
+
+    function renderSnoozed(items) {
+      snoozed.parentElement.hidden = !items.length
+      if (!items.length) expandSnoozed(false)
+      snoozed.querySelector('.count').textContent = items.length
+      snoozed.title = `${items.length} snoozed ${items.length === 1 ? 'tab' : 'tabs'}`
+      snoozed.setAttribute('aria-label', snoozed.title)
+      snoozedList.replaceChildren(...items.map((tab) => {
+        const { id, until } = tab
+        const elements = tabButtons(() => window.lit.wakeTab(id), () => window.lit.closeSnoozed(id))
+        const { root, select, close, audio } = elements
+        const name = tabLabel(tab)
+        const when = until === null ? 'Until clicked' : new Date(until).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+        select.removeAttribute('role')
+        select.title = `${name}\n${when}`
+        select.setAttribute('aria-label', `Wake ${name}, ${when}`)
+        close.removeAttribute('data-shortcut')
+        close.setAttribute('aria-label', `Close snoozed tab ${name}`)
+        audio.onclick = () => window.lit.unmuteSnoozed(id)
+        elements.title.textContent = name
+        drawIcon(elements, tab)
+        drawAudio(elements, tab, false)
+        return root
+      }))
+    }
     const newTabButton = document.getElementById('new-tab')
     const thumb = document.getElementById('thumb')
     const tabTemplate = document.getElementById('tab-template')
@@ -1502,15 +1582,22 @@
       button.title = shortcut ? `${button.dataset.name} (${shortcut})` : button.dataset.name
     }
 
-    function createTab(id) {
+    // Open and snoozed tabs share the same controls. Their ids belong to
+    // separate lists, so bind the actions before wiring open-tab dragging.
+    function tabButtons(activate, dismiss) {
       const root = tabTemplate.content.firstElementChild.cloneNode(true)
       const select = root.querySelector('.tab-select')
       const audio = root.querySelector('.tab-audio')
       const close = root.querySelector('.tab-close')
-      select.addEventListener('click', () => window.lit.activateTab(id))
-      close.addEventListener('click', () => window.lit.closeTab(id))
-      // Middle click closes, as in other browsers.
-      root.addEventListener('auxclick', (event) => { if (event.button === 1) window.lit.closeTab(id) })
+      select.addEventListener('click', activate)
+      close.addEventListener('click', dismiss)
+      root.addEventListener('auxclick', (event) => { if (event.button === 1) dismiss() })
+      return { root, select, audio, close, icon: root.querySelector('.tab-icon'), title: root.querySelector('.tab-title'), iconKey: null }
+    }
+
+    function createTab(id) {
+      const elements = tabButtons(() => window.lit.activateTab(id), () => window.lit.closeTab(id))
+      const { root, audio, close } = elements
       // Main shows the tab's menu; preventing the default keeps the
       // toolbar's own text menu from showing too.
       root.addEventListener('contextmenu', (event) => { event.preventDefault(); window.lit.showTabMenu(id) })
@@ -1541,7 +1628,6 @@
         window.lit.toggleMute(id)
         if (event.detail) window.lit.focusPage(state.activeId)
       })
-      const elements = { root, select, audio, close, icon: root.querySelector('.tab-icon'), title: root.querySelector('.tab-title'), iconKey: null }
       tabElements.set(id, elements)
       return elements
     }
@@ -1557,6 +1643,7 @@
         const img = new Image()
         img.alt = ''
         img.draggable = false
+        if (tab.until !== undefined) img.loading = 'lazy'
         img.src = tab.favicon
         // Keep the failed URL as the key so unrelated updates don't retry it.
         img.onerror = () => {
@@ -1594,6 +1681,11 @@
         state.tabs.some(({ id }, index) => id !== next.tabs[index].id)
       const places = reordered && new Map([...tabElements].map(([id, { root }]) => [id, tabPlace(root)]))
       const focused = tabList.contains(document.activeElement) ? document.activeElement : null
+      // Leave the snoozed tabs' buttons and focus
+      // alone when an open tab just updates its title or loading state.
+      if (next.snoozed.length !== state.snoozed?.length || next.snoozed.some(({ id, audio }, i) => id !== state.snoozed[i].id || audio !== state.snoozed[i].audio)) {
+        renderSnoozed(next.snoozed)
+      }
       state = next
       // Across the top, in the sidebar, or hidden (the Tabs settings).
       const tabsAt = next.tabsAt ?? 'top'

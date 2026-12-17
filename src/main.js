@@ -470,6 +470,7 @@ const popupState = (name, c) => ({
   history: () => historyState(c.profile),
   downloads: () => downloadsState(c.session),
   share: () => c.shareState(),
+  snooze: () => c.snoozeState(),
   palette: () => ({ commands: paletteSearch(c, '') }),
 })[name]()
 
@@ -702,6 +703,7 @@ const { createWindow } = createWindows({
   currentProfile: () => currentProfile,
   profileUsed,
   closePicker: () => picker?.close(),
+  isQuitting: () => quitting,
   cancelQuit: () => { quitting = false },
   profileItems: (current) => profileItems(current),
   windowColor,
@@ -834,7 +836,7 @@ app.whenReady().then(async () => {
     .filter(({ profile }) => profile?.settings.restoreSession)
   // A session of nothing but search-box tabs, as Lit saved before it left
   // those out (see saveSession), reopens nothing either.
-  if (restored.some(({ tabs }) => tabs.some(Boolean))) for (const saved of restored) createWindow(saved)
+  if (restored.some(({ tabs, snoozed }) => snoozed?.length || tabs.some(Boolean))) for (const saved of restored) createWindow(saved)
   // A link that launched Lit opens in a window of its own, if none reopened.
   else if (!waitingLinks.length) newWindow()
   const links = waitingLinks

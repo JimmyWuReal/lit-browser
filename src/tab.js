@@ -396,6 +396,7 @@ class Tab {
         host.cancelQuit()
         delete this.closedByUser
         delete this.closeFocus
+        delete this.snooze
         delete this.closeSnapshot
       }
     })

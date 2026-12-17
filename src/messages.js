@@ -73,6 +73,9 @@ function registerMessages({
   ipcMain.on('open-downloads', fromToolbar((c) => c.openPopup('downloads')))
   ipcMain.on('toggle-sidebar', fromToolbar((c) => toggleTabSidebar(c.profile)))
   ipcMain.on('mute-tab', fromToolbar((c, id) => Number.isInteger(id) && c.toggleMute(id)))
+  ipcMain.on('close-snoozed', fromToolbar((c, id) => c.closeSnoozed(id)))
+  ipcMain.on('unmute-snoozed', fromToolbar((c, id) => c.unmuteSnoozed(id)))
+  ipcMain.on('wake-tab', fromToolbar((c, id) => c.wakeTab(id)))
   ipcMain.on('tab-menu', fromToolbar((c, id) => c.showTabMenu(id)))
   // Stop, beside the agents' names in the strip: the agents the sidebar
   // started too.
@@ -144,6 +147,11 @@ function registerMessages({
     const popup = windowsByPopup.get(event.sender)
     if (popup?.name === name) return handler(popup.controls, ...args)
   }
+  const fromSnooze = (handler) => fromPopup('snooze', (c, value) => c.popupOpen() === 'snooze' && handler(c, value))
+  ipcMain.handle('snooze-get', fromSnooze((c) => c.snoozeState()))
+  ipcMain.on('snooze-set', fromSnooze((c, until) => c.snoozeTab(until)))
+  ipcMain.on('snooze-wake', fromSnooze((c, id) => c.wakeTab(id)))
+  ipcMain.on('snooze-close', fromSnooze((c) => c.closePopup()))
   const fromSettings = (handler) => fromPopup('settings', handler)
   const fromHistory = (handler) => fromPopup('history', handler)
   const fromDownloads = (handler) => fromPopup('downloads', handler)
