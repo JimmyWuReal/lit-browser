@@ -154,17 +154,19 @@ function pageMenu(params, context = {}) {
 // many tabs the window's split view has if the tab is in it, which it can
 // then close, or, with three or more, leave; else 0, and it can open beside
 // the active tab (`active`: beside a new tab), unless the active tab's split
-// is `full`. `keys` ({ reload, duplicateTab, muteTab, splitView,
+// is `full`. `keys` ({ reload, duplicateTab, pinTab, muteTab, splitView,
 // leaveSplit, snoozeTab, closeTab, closeOtherTabs, closeTabsToRight }) are the current
 // accelerators, shown next to their items; the split ones only on the
 // active tab, the one their shortcuts act on.
-function tabMenu({ index, count, started, muted = false, split = 0, full = false, active = false, keys = {} }) {
+function tabMenu({ index, count, pinnedCount = 0, started, muted = false, split = 0, full = false, active = false, keys = {} }) {
+  const pinned = index < pinnedCount
   const splitKey = active ? keys.splitView : undefined
   return joinGroups([
     [
       { label: 'Reload', command: 'reload', enabled: Boolean(started), accelerator: keys.reload },
       { label: 'Duplicate', command: 'duplicate', accelerator: keys.duplicateTab },
       { label: muted ? 'Unmute Tab' : 'Mute Tab', command: 'mute', accelerator: keys.muteTab },
+      { label: pinned ? 'Unpin Tab' : 'Pin Tab', command: 'pin', accelerator: keys.pinTab },
       { label: 'Snooze Tab…', command: 'snooze', enabled: Boolean(started), accelerator: keys.snoozeTab },
     ],
     split
@@ -175,8 +177,8 @@ function tabMenu({ index, count, started, muted = false, split = 0, full = false
       : [{ label: 'Open in Split View', command: 'split', enabled: !full, accelerator: splitKey }],
     [
       { label: 'Close Tab', command: 'close', accelerator: keys.closeTab },
-      { label: 'Close Other Tabs', command: 'closeOthers', enabled: count > 1, accelerator: keys.closeOtherTabs },
-      { label: 'Close Tabs to the Right', command: 'closeToRight', enabled: index < count - 1, accelerator: keys.closeTabsToRight },
+      { label: 'Close Other Tabs', command: 'closeOthers', enabled: count - pinnedCount > (pinned ? 0 : 1), accelerator: keys.closeOtherTabs },
+      { label: 'Close Tabs to the Right', command: 'closeToRight', enabled: Math.max(index + 1, pinnedCount) < count, accelerator: keys.closeTabsToRight },
     ],
   ])
 }

@@ -92,6 +92,7 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
       closeTab: (tabId) => { const tab = tabOf(tabId); if (tab) tab.controls.closePage(tab.page) },
       // The profile's window used last, for chrome.tabs.query's currentWindow.
       currentWindowId: () => windowsOf(profile).filter((each) => !each.isPrivate).at(-1)?.win.id,
+      isPinned: (tabId) => { const tab = tabOf(tabId); return tab?.controls.isPinnedPage(tab.page) },
       isActive: (tabId) => { const tab = tabOf(tabId); return tab ? tab.controls.activePage() === tab.page : undefined },
     })
     guardUpdates(profile)
@@ -122,9 +123,9 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
     // The profile's recently closed tabs and windows as chrome.sessions gives
     // them, the one closed last first.
     const closedSessions = () => [...profile.closed].reverse().map((entry) => {
-      const tab = (history) => {
+      const tab = (history, index = 0) => {
         const page = history?.entries?.[history.index] || {}
-        return { url: page.url || '', title: page.title || '', sessionId: String(entry.closedId), index: 0, windowId: -1, active: false, pinned: false, highlighted: false, incognito: false, selected: false, discarded: false, autoDiscardable: true, groupId: -1 }
+        return { url: page.url || '', title: page.title || '', sessionId: String(entry.closedId), index, windowId: -1, active: false, pinned: entry.tabs ? index < entry.pinnedCount : Boolean(entry.pinned), highlighted: false, incognito: false, selected: false, discarded: false, autoDiscardable: true, groupId: -1 }
       }
       const lastModified = Math.floor((entry.time || Date.now()) / 1000)
       return entry.tabs

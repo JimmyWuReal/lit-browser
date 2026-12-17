@@ -365,3 +365,11 @@ test('a split is full with SPLIT_MOST tabs, for a tab in it', () => {
   assert.equal(splitFull({ dir: 'row', sizes: [0.5, 0.5], panes: [1, 2] }, 1), false)
   assert.equal(splitFull(null, 1), false)
 })
+
+test('trimming a closed window counts only the pins that remain', () => {
+  const tabs = [1, 2, 3, 4, 5]
+  const trim = (activeIndex) => keepNewest([{ tabs, activeIndex, pinnedCount: 3 }], 2)[0]
+  assert.equal(trim(0).pinnedCount, 2)
+  assert.equal(trim(3).pinnedCount, 1)
+  assert.equal(trim(4).pinnedCount, 0)
+})

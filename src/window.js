@@ -136,7 +136,7 @@ function createWindows({
   // suggests only bookmarks, nothing from history, and starts every site at the default
   // zoom; only the sites' saved Blocks reach it. What changes in it goes when
   // it closes.
-  function createWindow({ key = nextWindowKey++, profile = currentProfile(), isPrivate = false, url, agent = null, inactive = false, tabs: restored = [], snoozed = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit } = {}) {
+  function createWindow({ key = nextWindowKey++, profile = currentProfile(), isPrivate = false, url, agent = null, inactive = false, tabs: restored = [], pinnedCount = 0, snoozed = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit } = {}) {
     // A profile is chosen, by the picker or otherwise.
     closePicker()
     // A private window's own permission choices, kept in memory, under the
@@ -184,6 +184,8 @@ function createWindows({
     })
 
     const tabs = []
+    // Pins form a contiguous prefix, even for tabs inserted by extensions.
+    const pinCount = () => tabs.findLastIndex((tab) => tab.pinned) + 1
     // Snoozed pages belong to this window, outside the open tab order.
     let nextSnooze = 1
     const waiting = snoozed.map((entry) => ({ ...entry, id: nextSnooze++ }))
@@ -576,9 +578,10 @@ function createWindows({
     // `agent`: the agent the tab is for (see src/agents.js), or null.
     // `note`: a tab someone opened in the background on purpose (a ⌘-clicked
     // link) says so in a note at the pages' corner (src/tab-toast.js).
-    function addTab({ url, webContents, history, referrer, background = false, focus = true, index = tabs.length, newTabPage = false, agent = null, note = false } = {}) {
+    function addTab({ url, webContents, history, referrer, background = false, focus = true, index = tabs.length, pinned = false, newTabPage = false, agent = null, note = false } = {}) {
       const tab = new Tab(host, { started: Boolean(url || webContents || history), newTabPage, agent })
-      tabs.splice(index, 0, tab)
+      tab.pinned = pinned
+      tabs.splice(pinned ? Math.min(index, pinCount()) : Math.max(index, pinCount()), 0, tab)
       tab.open({ url, webContents, history, referrer })
       if (!background) activate(tab.id, focus)
       else {
@@ -618,10 +621,10 @@ function createWindows({
     // What Reopen Closed Tab needs to bring this window back. Full screen only
     // if it was without a page's help, as the page won't be when it reopens.
     // `histories` are all its tabs', in order, for its split view's places.
-    function closedWindow(histories, activeIndex) {
+    function closedWindow(histories, activeIndex, pins = pinCount()) {
       return {
-        ...(waiting.length && { snoozed: waiting.map(({ history, index, until, muted, favicon }) => ({ history, index, until, muted, favicon })) }),
-        key, tabs: histories, activeIndex, bounds: win.getNormalBounds(), maximized: win.isMaximized(), fullScreen: fullScreen.reopensFullScreen(fullScreenState), profile: profile.id,
+        ...(waiting.length && { snoozed: waiting.map(({ id, ...item }) => item) }),
+        key, ...(pins && { pinnedCount: pins }), tabs: histories, activeIndex, bounds: win.getNormalBounds(), maximized: win.isMaximized(), fullScreen: fullScreen.reopensFullScreen(fullScreenState), profile: profile.id,
         ...(split && histories.length === tabs.length && { split: mapPanes(split, (id) => tabs.findIndex((tab) => tab.id === id)) }),
       }
     }
@@ -659,15 +662,15 @@ function createWindows({
       const history = tab.sessionHistory()
       if (!history?.entries[history.index] || tab.closedByUser) return
       closePopup()
-      tab.snooze = { history, until, favicon: tab.favicon, muted: tab.audio() === 'muted' }
+      tab.snooze = { history, pinned: tab.pinned, until, favicon: tab.favicon, muted: tab.audio() === 'muted' }
       tab.close()
     }
 
     function closeSnoozed(id) {
       const at = waiting.findIndex((entry) => entry.id === id)
       if (at < 0) return
-      const [{ history, index }] = waiting.splice(at, 1)
-      if (!isPrivate) rememberClosed(profile, { windowKey: key, history, index })
+      const [{ history, index, pinned }] = waiting.splice(at, 1)
+      if (!isPrivate) rememberClosed(profile, { windowKey: key, history, index, pinned })
       scheduleWake()
       sync()
     }
@@ -682,9 +685,9 @@ function createWindows({
     function wakeTab(id, timed = false) {
       const at = waiting.findIndex((entry) => entry.id === id)
       if (at < 0) return
-      const [{ history, index, muted }] = waiting.splice(at, 1)
+      const [{ history, index, muted, pinned }] = waiting.splice(at, 1)
       if (!timed && popupOpen === 'snooze') closePopup(false)
-      const tab = addTab({ history, index: reopenIndex(index, tabs.length), background: timed && !profile.settings.switchToWokenTabs })
+      const tab = addTab({ history, pinned, index: reopenIndex(index, tabs.length), background: timed && !profile.settings.switchToWokenTabs })
       if (muted) tab.toggleMute()
       if (popupOpen === 'snooze' && snoozeTarget === null) popups.snooze.webContents.send('snooze-open', snoozeState())
       scheduleWake()
@@ -709,7 +712,7 @@ function createWindows({
 
     // The same tabs, in the order of their ids.
     function arrange(order) {
-      tabs.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+      tabs.sort((a, b) => Number(b.pinned) - Number(a.pinned) || order.indexOf(a.id) - order.indexOf(b.id))
       sync()
     }
 
@@ -738,7 +741,7 @@ function createWindows({
         scheduleWake()
       }
       const closesWindow = nextId === null && !waiting.length && !(profile.settings.keepLastWindow && openWindows.size === 1)
-      if (tab.closedByUser && !tab.snooze && !isPrivate) rememberClosed(profile, closesWindow ? closedWindow([history], 0) : { windowKey: key, index, history })
+      if (tab.closedByUser && !tab.snooze && !isPrivate) rememberClosed(profile, closesWindow ? closedWindow([history], 0, Number(tab.pinned)) : { windowKey: key, index, history, pinned: tab.pinned })
       // A page gone while full screen never leaves it, so its window does here.
       if (!closesWindow) pageFullScreenDone(tab)
       if (nextId === null) return closesWindow ? win.close() : newTab()
@@ -1054,6 +1057,16 @@ function createWindows({
       layout()
     }
 
+    // Pin at the end of the pins, unpin at the start of the regular tabs.
+    function togglePin(id) {
+      const tab = find(id)
+      if (!tab) return
+      tabs.splice(tabs.indexOf(tab), 1)
+      tab.pinned = !tab.pinned
+      tabs.splice(pinCount(), 0, tab)
+      sync()
+    }
+
     function toggleMute(id) {
       find(id)?.toggleMute()
     }
@@ -1071,14 +1084,14 @@ function createWindows({
       const tab = find(id)
       if (!tab) return
       activate(id)
-      for (const other of tabs.filter((each) => each !== tab)) closeTab(other.id)
+      for (const other of tabs.filter((each) => each !== tab && !each.pinned)) closeTab(other.id)
     }
 
     function closeTabsToRight(id) {
       const index = tabs.indexOf(find(id))
       if (index === -1) return
-      if (index < tabs.indexOf(active())) activate(id)
-      for (const other of tabs.slice(index + 1)) closeTab(other.id)
+      if (!active()?.pinned && index < tabs.indexOf(active())) activate(id)
+      for (const other of tabs.slice(Math.max(index + 1, pinCount()))) closeTab(other.id)
     }
 
     // The right-click menu for a tab in the strip. Tabs are looked up again
@@ -1086,11 +1099,11 @@ function createWindows({
     function showTabMenu(id) {
       const tab = find(id)
       if (!tab) return
-      const keys = Object.fromEntries(['reload', 'duplicateTab', 'muteTab', 'snoozeTab', 'splitView', 'leaveSplit', 'closeTab', 'closeOtherTabs', 'closeTabsToRight']
+      const keys = Object.fromEntries(['reload', 'duplicateTab', 'pinTab', 'muteTab', 'snoozeTab', 'splitView', 'leaveSplit', 'closeTab', 'closeOtherTabs', 'closeTabsToRight']
         .map((command) => [command, profile.settings[`shortcuts.${command}`]]))
       const count = inSplit(id) ? splitIds(split).length : 0
       const full = splitFull(split, activeId)
-      popup(tabMenu({ index: tabs.indexOf(tab), count: tabs.length, started: tab.started, muted: tab.audio() === 'muted', split: count, full, active: id === activeId, keys }), (command) => {
+      popup(tabMenu({ pinnedCount: pinCount(), index: tabs.indexOf(tab), count: tabs.length, started: tab.started, muted: tab.audio() === 'muted', split: count, full, active: id === activeId, keys }), (command) => {
         if (!find(id)) return
         switch (command) {
           // Beside the active tab, or, for the active tab itself, a new one.
@@ -1100,6 +1113,7 @@ function createWindows({
           case 'reload': return tab.reload()
           case 'snooze': return showSnooze(id)
           case 'duplicate': return duplicateTab(id)
+          case 'pin': return togglePin(id)
           case 'mute': return toggleMute(id)
           case 'close': return closeTab(id)
           case 'closeOthers': return closeOtherTabs(id)
@@ -1373,9 +1387,9 @@ function createWindows({
       moveTab: (id, beforeId) => arrange(moved(ids(), id, beforeId)),
       // One place left (-1) or right (1).
       nudgeTab: (id, direction) => arrange(nudged(ids(), id, direction)),
-      reopenTab(history, index) {
+      reopenTab(history, index, pinned) {
         closePopup()
-        addTab({ history, index: reopenIndex(index, tabs.length) })
+        addTab({ history, pinned, index: reopenIndex(index, tabs.length) })
       },
       activate,
       // Every tab but the active one, for the command palette.
@@ -1488,6 +1502,7 @@ function createWindows({
         const tab = tabOf(page)
         if (tab) closeTab(tab.id)
       },
+      isPinnedPage: (page) => tabOf(page)?.pinned,
       indexOfPage: (page) => tabs.findIndex((tab) => tab.page === page),
       // Whether the tab of `page` is on the new tab page, its page having
       // loaded nothing; known as the page is made (see newView).
@@ -1601,6 +1616,7 @@ function createWindows({
         bookmarkListChanged()
       },
       duplicateTab: () => duplicateTab(activeId),
+      togglePin: () => togglePin(activeId),
       toggleMute: (id = activeId) => toggleMute(id),
       closeOtherTabs: () => closeOtherTabs(activeId),
       closeTabsToRight: () => closeTabsToRight(activeId),
@@ -1656,7 +1672,7 @@ function createWindows({
       // it opened on (the New tabs open address or an extension's new tab
       // page), however that page redirects or routes itself (see newTabPage in
       // src/tab.js).
-      hasPages: () => !isPrivate && (waiting.length > 0 || tabs.some((tab) => tab.sessionHistory() && !tab.newTabPage)),
+      hasPages: () => !isPrivate && (waiting.length > 0 || pinCount() > 0 || tabs.some((tab) => tab.sessionHistory() && !tab.newTabPage)),
       // What reopening this window at the next launch needs (see src/session.js).
       snapshot: () => (tabs.length && !isPrivate ? closedWindow(tabs.map((tab) => tab.sessionHistory()), Math.max(tabs.indexOf(active()), 0)) : null),
       historyChanged() {
@@ -1755,7 +1771,7 @@ function createWindows({
     if (maximized) win.maximize()
     if (startsFullScreen) win.setFullScreen(true)
     if (restored.length) {
-      for (const history of restored) addTab(history ? { history, background: true } : { background: true })
+      restored.forEach((history, index) => addTab({ history, pinned: index < pinnedCount, background: true }))
       const kept = cleanSplit(restoredSplit, tabs.length)
       if (kept) split = mapPanes(kept, (index) => tabs[index].id)
       activate(tabs[Math.min(activeIndex, tabs.length - 1)].id)

@@ -59,6 +59,7 @@ function keepNewest(closed, limit) {
     // Its split view keeps the tabs that stay, while two or more do.
     const { split, ...rest } = newest
     const shifted = split && tidy(mapPanes(split, (index) => (index >= start && index < start + limit ? index - start : null)))
+    if (rest.pinnedCount) rest.pinnedCount = Math.max(0, Math.min(rest.pinnedCount - start, limit))
     const kept = isGroup(shifted) && { split: shifted }
     closed[closed.length - 1] = { ...rest, tabs: newest.tabs.slice(start, start + limit), activeIndex: newest.activeIndex - start, ...kept }
   }

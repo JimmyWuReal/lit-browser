@@ -12,6 +12,7 @@ test('a saved session loads back as it was', () => {
   const windows = [
     {
       key: 3,
+      pinnedCount: 1,
       tabs: [{ entries: [page('https://a.com/', 'A'), { ...page('https://b.com/', 'B'), pageState: 'xyz' }], index: 1 }, null],
       activeIndex: 1,
       bounds: { x: 10, y: 20, width: 800, height: 600 },
