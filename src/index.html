@@ -363,26 +363,23 @@
          (or speaker) too, until pointed at or focused. */
       .vertical .tab.is-active:not(:hover, :focus-within) .tab-close { display: none; }
       .vertical .tab.is-active:not(.has-audio, :hover, :focus-within) .tab-icon { display: grid; }
-      .vertical .tab.is-active:not(:hover, :focus-within) .tab-audio { margin-left: -10px; }
+      .vertical .tab.is-active:not(.is-pinned, :hover, :focus-within) .tab-audio { margin-left: -10px; }
     }
 
-    /* Pins keep their icon even when selected. A dot marks them in the
-       sidebar and when regular tabs have shrunk to icons too. */
-    body:not(.vertical) .tab.is-pinned { width: 40px; }
-    .tab.is-pinned .tab-close { display: none; }
-    .tab.is-pinned .tab-select::after {
-      content: "";
-      position: absolute;
-      top: 5px;
-      left: 4px;
-      width: 4px;
-      height: 4px;
-      border-radius: 50%;
-      background: var(--accent);
+    /* The pushpin leads the site icon, or the speaker in compact tabs. */
+    body:not(.vertical) .tab.is-pinned { width: 48px; }
+    .tab-pin, .tab.is-pinned .tab-close { display: none; }
+    .tab.is-pinned .tab-pin { display: block; flex: none; color: var(--accent); }
+    @container (width > 72px) {
+      .tab.is-pinned:not(.has-audio) .tab-select { padding-right: 10px; }
+      .tab.is-pinned.has-audio .tab-select { padding-right: 31px; }
+      .tab.is-pinned .tab-audio { right: 7px; }
     }
     @container (max-width: 72px) {
+      .tab.is-pinned .tab-select { gap: 3px; }
       .tab.is-pinned:not(.has-audio) .tab-icon { display: grid; }
-      .tab.is-pinned.is-active .tab-audio { margin-left: -10px; }
+      .tab.is-pinned.has-audio .tab-pin { margin-right: 17px; }
+      .tab.is-pinned.has-audio .tab-audio { margin-left: -2px; }
     }
 
     /* Vertical tabs: the tabs leave the strip for a sidebar down the
@@ -1457,6 +1454,9 @@
   <template id="tab-template">
     <div class="tab">
       <button class="tab-select" type="button" role="tab">
+        <svg class="tab-pin" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path transform="rotate(40 12 12)" d="M6 3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1l-2 2v5l3 3v2h-6l-1 7-1-7H5v-2l3-3V6L6 4z"></path>
+        </svg>
         <span class="tab-icon"></span>
         <span class="tab-title"></span>
       </button>

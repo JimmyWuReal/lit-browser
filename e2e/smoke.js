@@ -994,6 +994,11 @@ test('pinned tabs stay first, survive bulk close and reopen pinned', async (win)
   toggle()
   await waitForActive(win, (tab) => tab.pinned, 'Mail to pin')
   assert.equal(await inToolbar(win, "document.querySelector('.tab.is-pinned .tab-close').offsetWidth"), 0)
+  assert.ok(await inToolbar(win, `(() => {
+    const tab = document.querySelector('.tab.is-pinned')
+    const pin = tab.querySelector('.tab-pin').getBoundingClientRect()
+    return pin.width > 0 && pin.right < tab.querySelector('.tab-icon').getBoundingClientRect().left
+  })()`))
   await lit(win, 'activateTab', first.id)
   await waitForActive(win, loaded('First'), 'First')
   toggle()
@@ -1017,6 +1022,7 @@ test('pinned tabs stay first, survive bulk close and reopen pinned', async (win)
   await waitForActive(win, (tab) => !tab.pinned, 'Mail unpinned')
   assert.deepEqual((await state(win)).tabs.map(t => t.pinned), [true, false, false])
   assert.equal((await state(win)).tabs[1].title, 'Mail')
+  assert.equal(await inToolbar(win, "document.querySelector('.tab.is-active .tab-pin').getBoundingClientRect().width"), 0)
 })
 
 test('a closed tab reopens in its place, with its history', async (win) => {
