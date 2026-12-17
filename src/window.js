@@ -107,7 +107,7 @@ const destination = (input, { settings, quickSearch: sites }) =>
 
 function createWindows({
   windowsByToolbar, windowsByPopup, openWindows,
-  profileCount, currentProfile, profileUsed, closePicker, cancelQuit, profileItems, windowColor,
+  profileCount, currentProfile, profileUsed, closePicker, isQuitting, cancelQuit, profileItems, windowColor,
   settingsState, popupState, historyState, backgroundOf, changeSetting, toggleBookmarkBar,
   zoomFor, zoomSite, rememberClosed, sessionChanged,
   privateSession, forgetSession,
@@ -1684,7 +1684,23 @@ function createWindows({
     // removeTab. Its tabs are read while it is still there, and remembered
     // only once it is really gone, in case the close is cancelled.
     let closingWindow = null
-    win.on('close', () => {
+    win.on('close', (event) => {
+      const restoring = isQuitting() && !isPrivate && profile.settings.restoreSession
+      if (waiting.length && !restoring) {
+        const answer = dialog.showMessageBoxSync(win, {
+          type: 'question',
+          message: 'Close this window with snoozed tabs?',
+          detail: 'Snoozed tabs belong to this window. They won’t return while it’s closed.',
+          buttons: ['Keep Open', 'Close Window'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        if (answer !== 1) {
+          event.preventDefault()
+          cancelQuit()
+          return
+        }
+      }
       if (isPrivate) return
       const histories = tabs.map((tab) => (tab.started ? tab.saveHistory() : null))
       closingWindow = histories.length ? closedWindow(histories, Math.max(tabs.indexOf(active()), 0)) : null

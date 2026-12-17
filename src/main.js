@@ -703,6 +703,7 @@ const { createWindow } = createWindows({
   currentProfile: () => currentProfile,
   profileUsed,
   closePicker: () => picker?.close(),
+  isQuitting: () => quitting,
   cancelQuit: () => { quitting = false },
   profileItems: (current) => profileItems(current),
   windowColor,

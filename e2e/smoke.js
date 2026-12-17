@@ -488,6 +488,16 @@ test('snooze hides the last tab until clicked and restores its history', async (
   await waitFor(async () => (await state(win)).snoozedCount === 1, 'a snoozed tab')
   assert.equal((await state(win)).tabs.length, 1)
   assert.equal((await activeTab(win)).started, false)
+  const ask = dialog.showMessageBoxSync
+  let warning
+  try {
+    dialog.showMessageBoxSync = (_win, options) => { warning = options.message; return 0 }
+    win.close()
+    assert.match(warning, /snoozed tabs/)
+    assert.equal((await state(win)).snoozedCount, 1)
+  } finally {
+    dialog.showMessageBoxSync = ask
+  }
   clickMenu('Snoozed Tabs…', win)
   await waitFor(() => popup.executeJavaScript("choices.textContent.includes('Later')"), 'the snoozed list')
   await popup.executeJavaScript('choices.firstChild.click()')
