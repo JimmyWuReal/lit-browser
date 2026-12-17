@@ -163,7 +163,7 @@ contextBridge.exposeInMainWorld('lit', {
   // Mutes or unmutes a tab.
   toggleMute: (id) => ipcRenderer.send('mute-tab', id),
   // The right-click menu for a tab.
-  showSnoozed: () => ipcRenderer.send('show-snoozed'),
+  wakeTab: (id) => ipcRenderer.send('wake-tab', id),
   snooze: {
     get: () => ipcRenderer.invoke('snooze-get'),
     onOpen: (callback) => on('snooze-open', callback),

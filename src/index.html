@@ -419,19 +419,43 @@
       mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-start, 0px), #000 calc(100% - var(--fade-end, 0px)), transparent);
       -webkit-app-region: no-drag;
     }
-    .snoozed { display: none; }
-    .vertical:not(.no-tabs) .snoozed:not([hidden]) {
-      display: flex; align-items: center; gap: 8px; position: fixed; bottom: 8px;
-      left: calc(var(--side) - var(--rail) + 6px); width: calc(var(--rail) - 12px);
-      border: 0; border-radius: 12px; background: transparent; color: var(--soft);
-      padding: 0 10px; height: 34px; font-size: 13px; -webkit-app-region: no-drag;
-      container-type: inline-size;
+    .snoozed-group:not([hidden]) {
+      display: flex; flex: none; max-width: 42%; align-items: center;
+      color: var(--soft); font-size: 12px; -webkit-app-region: no-drag;
     }
-    .snoozed:hover { background: var(--hover); color: var(--strong); }
-    .snoozed svg { flex: none; }
-    .snoozed .count { margin-left: auto; font-variant-numeric: tabular-nums; }
-    @container (max-width: 90px) { .snoozed span, .snoozed svg:last-child { display: none; } }
-    .vertical .tabs:has(~ .snoozed:not([hidden])) { bottom: 44px; }
+    .snoozed-group button {
+      display: flex; align-items: center; gap: 6px; flex: none; height: 28px;
+      border: 0; border-radius: 14px; background: transparent; padding: 0 9px;
+    }
+    .snoozed-group button:hover { background: var(--hover); color: var(--strong); }
+    .snoozed-group svg { flex: none; }
+    .snoozed-group .count { margin-left: auto; font-variant-numeric: tabular-nums; }
+    #snoozed[aria-expanded="true"] svg:last-child { transform: rotate(90deg); }
+    #snoozed-list:not([hidden]) { display: flex; overflow: auto; scrollbar-width: thin; }
+    #snoozed-list button { max-width: 156px; min-width: 0; text-align: left; }
+    #snoozed-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #snoozed-list small { display: none; font-size: 11px; color: var(--faint); }
+    #snoozed-list b {
+      flex: none; display: grid; place-items: center; width: 17px; height: 17px;
+      border-radius: 5px; background: var(--well); font-size: 11px; font-weight: 500;
+    }
+    body:not(.vertical) #snoozed-list { scrollbar-width: none; }
+    @media (max-width: 800px) { body:not(.vertical) #snoozed .label { display: none; } }
+    .vertical .snoozed-group:not([hidden]) {
+      position: fixed; bottom: 6px; left: calc(var(--side) - var(--rail) + 6px);
+      width: calc(var(--rail) - 12px); max-width: none; max-height: 45vh;
+      flex-direction: column; align-items: stretch; container-type: inline-size;
+    }
+    .no-tabs .snoozed-group { visibility: hidden; }
+    .vertical .snoozed-group button { height: 34px; font-size: 13px; }
+    .vertical #snoozed-list { flex-direction: column; }
+    .vertical #snoozed-list button { max-width: none; height: 44px; gap: 10px; }
+    .vertical #snoozed-list small { display: block; overflow: hidden; text-overflow: ellipsis; }
+    @container (max-width: 90px) {
+      .snoozed-group span, #snoozed svg:last-child { display: none; }
+      .snoozed-group button { justify-content: center; }
+    }
+    .vertical .tabs { bottom: var(--snoozed-height, 0px); }
     .vertical .tab-thumb {
       bottom: auto;
       height: var(--thumb-height, 0);
@@ -1242,11 +1266,14 @@
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
     </button>
-    <button class="snoozed" id="snoozed" type="button" hidden>
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-      <span>Snoozed</span><span class="count"></span>
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m4 2 4 4-4 4"/></svg>
-    </button>
+    <div class="snoozed-group" hidden>
+      <button id="snoozed" type="button" aria-expanded="false" aria-controls="snoozed-list">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <span class="label">Snoozed</span><span class="count"></span>
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m4 2 4 4-4 4"/></svg>
+      </button>
+      <div id="snoozed-list" role="group" aria-label="Snoozed tabs" hidden></div>
+    </div>
     <div class="bar-slot" aria-hidden="true"></div>
     <span class="private-badge" title="Lit keeps nothing from this window once it closes">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -1493,9 +1520,54 @@
     const findPrevious = document.getElementById('find-previous')
     const findNext = document.getElementById('find-next')
     const tabList = document.getElementById('tab-list')
-    const snoozed = document.getElementById('snoozed')
-    snoozed.onclick = () => window.lit.showSnoozed()
     const tabScroller = document.getElementById('tabs')
+    const snoozed = document.getElementById('snoozed')
+    const snoozedList = document.getElementById('snoozed-list')
+    function expandSnoozed(open) {
+      snoozedList.hidden = !open
+      snoozed.setAttribute('aria-expanded', String(open))
+    }
+    snoozed.onclick = () => expandSnoozed(snoozedList.hidden)
+    snoozedList.onwheel = (event) => {
+      if (!vertical() && !event.deltaX && !event.ctrlKey) snoozedList.scrollLeft += event.deltaY
+    }
+    snoozed.parentElement.onkeydown = (event) => {
+      if (event.key === 'Escape') {
+        expandSnoozed(false)
+        snoozed.focus()
+      }
+    }
+
+    // Keep the tab scroller clear of the footer, including a long list
+    // that scrolls independently of the open tabs.
+    new ResizeObserver(([{ contentRect }]) => {
+      tabScroller.style.setProperty('--snoozed-height', contentRect.height ? `${contentRect.height + 8}px` : '0px')
+      if (contentRect.height) tabElements.get(state.activeId)?.root.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }).observe(snoozed.parentElement)
+
+    function renderSnoozed(items) {
+      snoozed.parentElement.hidden = !items.length
+      if (!items.length) expandSnoozed(false)
+      snoozed.querySelector('.count').textContent = items.length
+      snoozed.title = `${items.length} snoozed ${items.length === 1 ? 'tab' : 'tabs'}`
+      snoozed.setAttribute('aria-label', snoozed.title)
+      snoozedList.replaceChildren(...items.map(({ id, title, url, until }) => {
+        const button = document.createElement('button')
+        const name = title || url
+        const when = until === null ? 'Until clicked' : new Date(until).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+        button.title = `${name} · ${when}\n${url}`
+        button.setAttribute('aria-label', `Wake ${name}, ${when}`)
+        const initial = document.createElement('b')
+        initial.textContent = (name.trim().replace(/^https?:\/\/(www\.)?/, '').match(/^./u)?.[0] || '·').toUpperCase()
+        const label = document.createElement('span')
+        const time = document.createElement('small')
+        time.textContent = when
+        label.append(name, time)
+        button.append(initial, label)
+        button.onclick = () => window.lit.wakeTab(id)
+        return button
+      }))
+    }
     const newTabButton = document.getElementById('new-tab')
     const thumb = document.getElementById('thumb')
     const tabTemplate = document.getElementById('tab-template')
@@ -1614,11 +1686,10 @@
         state.tabs.some(({ id }, index) => id !== next.tabs[index].id)
       const places = reordered && new Map([...tabElements].map(([id, { root }]) => [id, tabPlace(root)]))
       const focused = tabList.contains(document.activeElement) ? document.activeElement : null
-      if (next.snoozedCount !== state.snoozedCount) {
-        snoozed.hidden = !next.snoozedCount
-        snoozed.querySelector('.count').textContent = next.snoozedCount
-        snoozed.title = `${next.snoozedCount} snoozed ${next.snoozedCount === 1 ? 'tab' : 'tabs'}`
-        snoozed.setAttribute('aria-label', snoozed.title)
+      // Snoozes are immutable until removed. Leave their buttons and focus
+      // alone when an open tab just updates its title or loading state.
+      if (next.snoozed.length !== state.snoozed?.length || next.snoozed.some(({ id }, i) => id !== state.snoozed[i].id)) {
+        renderSnoozed(next.snoozed)
       }
       state = next
       // Across the top, in the sidebar, or hidden (the Tabs settings).

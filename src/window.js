@@ -336,7 +336,7 @@ function createWindows({
         tabsAt,
         // The split view's tabs, shown or not, so the strip can mark them.
         split: split ? splitIds(split) : null,
-        snoozedCount: waiting.length,
+        snoozed: snoozedList(),
         tabs: tabs.map((tab) => tab.forToolbar()),
         // The names of the agents working in the window, for its Stop button.
         agents: [...agentsHere].map((each) => each.name),
@@ -641,10 +641,14 @@ function createWindows({
           available: Boolean(url && !url.startsWith('blob:') && !tab.agent && tab.sessionHistory()),
         }
       }
-      return { list: waiting.map(({ id, until, history }) => {
+      return { list: snoozedList() }
+    }
+
+    function snoozedList() {
+      return waiting.map(({ id, until, history }) => {
         const { title, url } = history.entries[history.index]
         return { id, title, url, until }
-      }) }
+      })
     }
 
     // Capture before closing, but hide only once beforeunload has agreed.
