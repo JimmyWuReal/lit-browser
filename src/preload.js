@@ -162,7 +162,8 @@ contextBridge.exposeInMainWorld('lit', {
   onQuickSearchPick: (callback) => on('quick-search-pick', callback),
   // Mutes or unmutes a tab.
   toggleMute: (id) => ipcRenderer.send('mute-tab', id),
-  // The right-click menu for a tab.
+  closeSnoozed: (id) => ipcRenderer.send('close-snoozed', id),
+  unmuteSnoozed: (id) => ipcRenderer.send('unmute-snoozed', id),
   wakeTab: (id) => ipcRenderer.send('wake-tab', id),
   snooze: {
     get: () => ipcRenderer.invoke('snooze-get'),
@@ -171,6 +172,7 @@ contextBridge.exposeInMainWorld('lit', {
     wake: (id) => ipcRenderer.send('snooze-wake', id),
     close: () => ipcRenderer.send('snooze-close'),
   },
+  // The right-click menu for a tab.
   showTabMenu: (id) => ipcRenderer.send('tab-menu', id),
   // The new tab background as { type, bytes }, or null for none.
   onBackground: (callback) => on('background', callback),

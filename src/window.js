@@ -620,7 +620,7 @@ function createWindows({
     // `histories` are all its tabs', in order, for its split view's places.
     function closedWindow(histories, activeIndex) {
       return {
-        ...(waiting.length && { snoozed: waiting.map(({ history, index, until, muted }) => ({ history, index, until, muted })) }),
+        ...(waiting.length && { snoozed: waiting.map(({ history, index, until, muted, favicon }) => ({ history, index, until, muted, favicon })) }),
         key, tabs: histories, activeIndex, bounds: win.getNormalBounds(), maximized: win.isMaximized(), fullScreen: fullScreen.reopensFullScreen(fullScreenState), profile: profile.id,
         ...(split && histories.length === tabs.length && { split: mapPanes(split, (id) => tabs.findIndex((tab) => tab.id === id)) }),
       }
@@ -645,9 +645,9 @@ function createWindows({
     }
 
     function snoozedList() {
-      return waiting.map(({ id, until, history }) => {
+      return waiting.map(({ id, until, history, favicon, muted }) => {
         const { title, url } = history.entries[history.index]
-        return { id, title, url, until }
+        return { id, title, url, until, favicon, started: true, audio: muted ? 'muted' : null }
       })
     }
 
@@ -659,17 +659,33 @@ function createWindows({
       const history = tab.sessionHistory()
       if (!history?.entries[history.index] || tab.closedByUser) return
       closePopup()
-      tab.snooze = { history, until, muted: tab.audio() === 'muted' }
+      tab.snooze = { history, until, favicon: tab.favicon, muted: tab.audio() === 'muted' }
       tab.close()
+    }
+
+    function closeSnoozed(id) {
+      const at = waiting.findIndex((entry) => entry.id === id)
+      if (at < 0) return
+      const [{ history, index }] = waiting.splice(at, 1)
+      if (!isPrivate) rememberClosed(profile, { windowKey: key, history, index })
+      scheduleWake()
+      sync()
+    }
+
+    function unmuteSnoozed(id) {
+      const entry = waiting.find((item) => item.id === id)
+      if (!entry) return
+      entry.muted = false
+      sync()
     }
 
     function wakeTab(id, timed = false) {
       const at = waiting.findIndex((entry) => entry.id === id)
       if (at < 0) return
       const [{ history, index, muted }] = waiting.splice(at, 1)
-      if (!timed) closePopup(false)
+      if (!timed && popupOpen === 'snooze') closePopup(false)
       const tab = addTab({ history, index: reopenIndex(index, tabs.length), background: timed && !profile.settings.switchToWokenTabs })
-      if (muted) tab.page.setAudioMuted(true)
+      if (muted) tab.toggleMute()
       if (popupOpen === 'snooze' && snoozeTarget === null) popups.snooze.webContents.send('snooze-open', snoozeState())
       scheduleWake()
     }
@@ -1563,7 +1579,7 @@ function createWindows({
       selectSuggestion,
       hideSuggestions: (blur) => hideSuggestions(blur),
       pickSuggestion,
-      showTabMenu, showSnooze, snoozeState, snoozeTab, wakeTab,
+      showTabMenu, showSnooze, snoozeState, snoozeTab, wakeTab, closeSnoozed, unmuteSnoozed,
       bookmarkPage,
       openBookmark,
       showBookmarkMenu,

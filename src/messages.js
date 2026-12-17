@@ -73,6 +73,8 @@ function registerMessages({
   ipcMain.on('open-downloads', fromToolbar((c) => c.openPopup('downloads')))
   ipcMain.on('toggle-sidebar', fromToolbar((c) => toggleTabSidebar(c.profile)))
   ipcMain.on('mute-tab', fromToolbar((c, id) => Number.isInteger(id) && c.toggleMute(id)))
+  ipcMain.on('close-snoozed', fromToolbar((c, id) => c.closeSnoozed(id)))
+  ipcMain.on('unmute-snoozed', fromToolbar((c, id) => c.unmuteSnoozed(id)))
   ipcMain.on('wake-tab', fromToolbar((c, id) => c.wakeTab(id)))
   ipcMain.on('tab-menu', fromToolbar((c, id) => c.showTabMenu(id)))
   // Stop, beside the agents' names in the strip: the agents the sidebar

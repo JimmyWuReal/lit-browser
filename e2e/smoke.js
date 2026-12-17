@@ -511,6 +511,12 @@ test('snooze hides the last tab until clicked and restores its history', async (
     await waitFor(() => inToolbar(win, "state.tabsAt === 'side'"), 'vertical tabs')
     await toggle()
     await waitFor(() => inToolbar(win, "tabScroller.getBoundingClientRect().bottom <= snoozed.getBoundingClientRect().top"), 'space for snoozed tabs')
+    const sizes = await inToolbar(win, `['#tab-list', '#snoozed-list'].map((list) => {
+      const row = document.querySelector(list + ' .tab')
+      const title = row.querySelector('.tab-title').getBoundingClientRect()
+      return [row.offsetWidth, row.offsetHeight, title.x, title.height]
+    })`)
+    assert.deepEqual(sizes[1], sizes[0])
     const { x, y } = await inToolbar(win, `(() => {
       const box = document.querySelector('#snoozed-list button').getBoundingClientRect()
       return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) }
@@ -525,6 +531,28 @@ test('snooze hides the last tab until clicked and restores its history', async (
   const restored = await activeTab(win)
   assert.equal(restored.canGoBack, true)
   assert.equal((await state(win)).snoozed.length, 0)
+})
+
+test('snoozed tabs use the normal tab controls without opening the page', async (win) => {
+  const tab = await visit(win, 'Quiet')
+  await lit(win, 'toggleMute', tab.id)
+  await waitForActive(win, (tab) => tab.audio === 'muted', 'a muted tab')
+  clickMenu('Snooze Tab…', win)
+  const popup = await pageAt(new URL('../src/snooze.html', `file://${__filename}`).href)
+  await waitFor(() => popup.executeJavaScript('choices.children.length === 3'), 'snooze choices')
+  await popup.executeJavaScript('choices.firstChild.click()')
+  await waitFor(async () => (await state(win)).snoozed.length === 1, 'a snoozed tab')
+  const blank = await activeTab(win)
+  await inToolbar(win, "document.querySelector('#snoozed').click()")
+  assert.equal(await inToolbar(win, "document.querySelector('#snoozed-list .tab-title').textContent"), 'Quiet')
+  await inToolbar(win, "document.querySelector('#snoozed-list .tab-audio.is-muted').click()")
+  await waitFor(async () => (await state(win)).snoozed[0].audio === null, 'the snoozed tab to unmute')
+  await inToolbar(win, "document.querySelector('#snoozed-list .tab-close').click()")
+  await waitFor(async () => !(await state(win)).snoozed.length, 'the snoozed tab to close')
+  assert.equal((await activeTab(win)).id, blank.id)
+  assert.equal((await state(win)).tabs.length, 1)
+  clickMenu('Reopen Closed Tab', win)
+  await waitForActive(win, loaded('Quiet'), 'the closed snoozed tab to reopen')
 })
 
 test('snooze brings a timed tab back without switching to it', async (win) => {

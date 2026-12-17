@@ -50,9 +50,9 @@ function cleanSnoozed(items) {
   return items.flatMap((item) => {
     const history = cleanHistory(item?.history)
     if (!history) return []
-    const { until, index, muted } = item
+    const { until, index, muted, favicon } = item
     if (until !== null && !(Number.isSafeInteger(until) && until > 0 && until <= 8640000000000000)) return []
-    return [{ history, until, index: Number.isSafeInteger(index) && index >= 0 ? index : 0, muted: muted === true }]
+    return [{ history, until, ...(typeof favicon === 'string' && { favicon }), index: Number.isSafeInteger(index) && index >= 0 ? index : 0, muted: muted === true }]
   }).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity))
 }
 
