@@ -1,8 +1,9 @@
 // A window's agent sidebar: src/chat.html in a view at the right of its
 // pages, where the person chats with Claude Code or Codex (src/chat.js).
-// It keeps the window's conversation with each agent, so switching agents
-// and back loses neither, and runs the agents: each message is one run,
-// in the Working folder setting's folder, told the page on show only when
+// It keeps the window's tasks, conversations with an agent to switch
+// between (src/chat-tasks.js), each going on out of sight, and switching
+// agents and back finds the agent's selected task. It runs the agents: each
+// message is one run, in the Working folder setting's folder, told the page on show only when
 // the person adds it to that message (the paperclip, or Ask in a page's
 // right-click menu): the text they selected on it, or else its text, read
 // from their tab (src/page-text.js). And, while Let agents browse for you
@@ -26,6 +27,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const chat = require('./chat')
+const chatTasks = require('./chat-tasks')
 const pageText = require('./page-text')
 const { runInFrame } = require('./frames')
 
@@ -50,10 +52,10 @@ const shareable = (tab) => (tab && /^https?:/i.test(tab.url) && !tab.error ? { t
 function createChatPanel({ win, profile, isPrivate, overlay, controls, active, addTab, layout, raise, focusPage, agentSetup, agents, bridge, changeSetting }) {
   let view = null
   let shown = false
-  // The agent chatted with, the window's conversation with each, and each
-  // one's run while it answers: { handle }, its handle null until it starts.
-  let current = profile.settings.chatAgent
-  const conversations = Object.fromEntries(Object.keys(chat.AGENTS).map((id) => [id, chat.conversation(id)]))
+  // Each agent remembers its selected task. Runs are keyed by task id,
+  // with a null handle until the process starts.
+  const histories = Object.fromEntries(Object.keys(chat.AGENTS).map((id) => [id, chatTasks.create(id)]))
+  let tasks = histories[profile.settings.chatAgent]
   const runs = new Map()
   // Each agent's { path, signedIn }, from agentSetup, or null until known;
   // whether it is being looked for; and the last setup error.
@@ -74,6 +76,8 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   let attachCount = 0
 
   const settings = () => profile.settings
+  // The agent chatted with: the current task's.
+  const agentNow = () => tasks.current.agent
   const browsing = () => settings().chatBrowsing
   const page = () => shareable(active())
   // The model `id` answers with ('' for its own default), and the models
@@ -83,6 +87,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
 
   // What the page draws (see onChatState in src/preload.js).
   function state() {
+    const current = agentNow()
     return {
       agent: current,
       agents: Object.entries(chat.AGENTS).map(([id, { name }]) => ({
@@ -90,7 +95,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
         name,
         installed: status ? Boolean(status[id]?.path) : null,
         signedIn: status ? status[id]?.signedIn ?? null : null,
-        running: conversations[id].running,
+        running: [...runs.values()].some(({ conversation }) => conversation.agent === id),
         model: modelOf(id),
         models: offered[id] ?? null,
       })),
@@ -102,8 +107,12 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       // What the next message goes with: { quote }, an excerpt of the text
       // selected, or null for the whole page; null for nothing.
       attached: attachedNow() && { id: attached.id, quote: attached.selection ? pageText.excerpt(attached.selection) : null },
-      messages: conversations[current].messages,
-      running: conversations[current].running,
+      task: tasks.current.id,
+      tasks: tasks.summary(),
+      full: tasks.full,
+      taskIds: Object.values(histories).flatMap((history) => history.ids()),
+      messages: tasks.current.messages,
+      running: tasks.current.running,
     }
   }
 
@@ -222,7 +231,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     }
     panel.webContents.focus()
     panel.webContents.send('chat-focus')
-    if (!status || !ready(current)) check(Boolean(status))
+    if (!status || !ready(agentNow())) check(Boolean(status))
     else loadModels()
     send()
   }
@@ -256,18 +265,21 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     return { ...area, width: left }
   }
 
-  // Sends `text` to the agent chatted with, with the page on show if the
-  // person added it (attach), which it then no longer is: only that the
-  // sidebar showed as `shownId` (state's attached.id), as one whose chip
-  // hasn't shown yet doesn't go.
+  // Sends `text` to the agent chatted with, in the task on show, `taskId`
+  // (state's task) when given, with the page on show if the person added
+  // it (attach), which it then no longer is: only that the sidebar showed
+  // as `shownId` (state's attached.id), as one whose chip hasn't shown yet
+  // doesn't go.
   // Acknowledge before looking up or starting the agent. The sidebar can
-  // still show the previous agent, model or Send button for SEND_EVERY ms.
-  function ask(text, id, model, shownId) {
-    if (closed || id !== current || model !== modelOf(id)) return false
+  // still show the previous task, agent, model or Send button for
+  // SEND_EVERY ms.
+  function ask(text, id, model, shownId, taskId = null) {
+    if (closed || id !== agentNow() || model !== modelOf(id)) return false
+    if (taskId !== null && taskId !== tasks.current.id) return false
     if (shownId !== null && (!Number.isInteger(shownId) || shownId !== attachedNow()?.id)) return false
-    const conversation = conversations[id]
+    const conversation = tasks.current
     text = typeof text === 'string' ? text.trim() : ''
-    if (!text || conversation.running) return false
+    if (!text || conversation.running || !tasks.begin()) return false
     const adding = shownId !== null && { ...page(), selection: attached.selection }
     const tab = adding && attached.tab
     if (adding) detach()
@@ -275,8 +287,8 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     chat.addMessage(conversation, 'user', text, adding && { title: adding.title, url: adding.url, quote: adding.selection ? pageText.excerpt(adding.selection) : null })
     const reply = chat.addMessage(conversation, 'agent')
     // The run, once it has started; until then, stop() ends it here.
-    const entry = { handle: null, door: null }
-    runs.set(id, entry)
+    const entry = { conversation, handle: null, door: null }
+    runs.set(conversation.id, entry)
     send()
     start({ conversation, model, text, adding, tab, reply, entry })
     return true
@@ -284,12 +296,13 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
 
   async function start({ conversation, model, text, adding, tab, reply, entry }) {
     const id = conversation.agent
-    const mine = () => runs.get(id) === entry
+    const mine = () => runs.get(conversation.id) === entry
     const fail = (message) => {
       if (!mine()) return
-      runs.delete(id)
+      runs.delete(conversation.id)
       chat.apply(conversation, { type: 'error', message })
       chat.apply(conversation, { type: 'done' })
+      conversation.unseen = conversation !== tasks.current
       send()
     }
     // Its text, read now, from the person's own tab: dropped if the tab
@@ -344,7 +357,8 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       onEvent(event) {
         chat.apply(conversation, event)
         if (event.type === 'done') {
-          if (mine()) runs.delete(id)
+          if (mine()) runs.delete(conversation.id)
+          conversation.unseen = conversation !== tasks.current
           door?.close()
           // An error may be that it isn't signed in (any more).
           if (reply.error) check()
@@ -354,15 +368,15 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     })
   }
 
-  // Stops `id`'s run, the current agent's by default. It can't browse from
-  // then on, however long it takes to end.
-  function stop(id = current) {
-    const entry = runs.get(id)
+  // Stops the run of the task `taskId`, the one on show by default. It
+  // can't browse from then on, however long it takes to end.
+  function stop(taskId = tasks.current.id) {
+    const entry = runs.get(taskId)
     if (!entry) return
     entry.door?.close()
     if (entry.handle) return entry.handle.stop()
-    runs.delete(id)
-    chat.apply(conversations[id], { type: 'done', stopped: true })
+    runs.delete(taskId)
+    chat.apply(entry.conversation, { type: 'done', stopped: true })
     send()
   }
 
@@ -393,20 +407,29 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       open()
     },
     // The agent chatted with, by name, for the right-click menu.
-    agentName: () => chat.AGENTS[current].name,
+    agentName: () => chat.AGENTS[agentNow()].name,
     // Stop, in the strip: every run here.
     stopAll() {
       for (const id of [...runs.keys()]) stop(id)
     },
-    // A new conversation with the current agent.
     reset() {
-      stop()
-      conversations[current] = chat.conversation(current)
-      send()
+      tasks.reset()
+      detach()
+    },
+    openTask(id) {
+      if (id !== tasks.current.id && tasks.open(id)) detach()
+    },
+    removeTask(id) {
+      const selected = tasks.current.id === id
+      if (!tasks.remove(id)) return
+      if (selected) detach()
+      else send()
     },
     choose(id) {
-      if (!chat.AGENTS[id] || id === current) return
-      current = id
+      if (!Object.hasOwn(histories, id) || id === agentNow()) return
+      tasks = histories[id]
+      tasks.current.unseen = false
+      detach()
       // New windows start with it too.
       if (settings().chatAgent !== id) changeSetting(profile, 'chatAgent', id)
       if (!ready(id)) check(Boolean(status))
@@ -435,7 +458,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     // The window came to the front: back from setting up an agent in
     // Terminal, maybe.
     windowFocused() {
-      if (shown && status && !ready(current)) check(true)
+      if (shown && status && !ready(agentNow())) check(true)
     },
     // The tab on show, or a setting, changed. Browsing turned off, runs
     // going on can't browse from then on.

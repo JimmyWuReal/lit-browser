@@ -216,8 +216,8 @@ contextBridge.exposeInMainWorld('lit', {
   },
   // For the agent sidebar only (src/chat.html). State is { agent, agents:
   // [{ id, name, installed, signedIn, running, model, models }], checking,
-  // problem, browsing, model, page, attached, messages, running }: the agent
-  // chatted with; each agent, `installed` and `signedIn` null while not
+  // problem, browsing, model, page, attached, task, tasks, full, taskIds, messages,
+  // running }: the agent chatted with; each agent, `installed` and `signedIn` null while not
   // yet known (signedIn also when it couldn't say), its model setting
   // ('' for its own default) and the models it offers ([{ id, name,
   // note? }], null until it has said); whether they are being looked
@@ -226,20 +226,27 @@ contextBridge.exposeInMainWorld('lit', {
   // default; the page on show that can go with a message, { title, url },
   // or null; whether it goes with the next one, { id, quote } (`quote` an
   // excerpt of the text selected on it, or null for its whole text), or
-  // null; and the conversation with the agent (see conversation in
-  // src/chat.js).
+  // null; the selected task id, this agent's tasks in order of last send
+  // ([{ id, title, running, unseen }]), whether all slots are running,
+  // live ids for draft cleanup, and the selected conversation (src/chat.js).
   onChatState: (callback) => on('chat-state', callback),
   onChatFocus: (callback) => ipcRenderer.on('chat-focus', () => callback()),
-  // Sends `text`, with the page on show if it was added (chatAttach) and
+  // Sends `text` in the task `task` (the state's task; null for whichever
+  // is on show), with the page on show if it was added (chatAttach) and
   // shown as `attached`, the state's attached.id, or null.
-  chatAsk: (text, agent, model, attached = null) => ipcRenderer.invoke('chat-ask', text, agent, model, attached),
+  chatAsk: (text, agent, model, attached = null, task = null) => ipcRenderer.invoke('chat-ask', text, agent, model, attached, task),
   // Adds the page on show to the next message: 'selection' with the text
   // selected on it, if any, else its whole text; 'page' its whole text;
   // null takes it out. `url` is the page's address as the sidebar shows
   // it: another page on show by then isn't added.
   chatAttach: (how, url = null) => ipcRenderer.send('chat-attach', how, url),
-  chatStop: () => ipcRenderer.send('chat-stop'),
+  // Stops the task `task`'s run, the one on show's by default.
+  chatStop: (task = null) => ipcRenderer.send('chat-stop', task),
+  // A new task, the others kept; puts the task `id` on show; takes it out
+  // (not while it runs).
   chatReset: () => ipcRenderer.send('chat-reset'),
+  chatOpenTask: (id) => ipcRenderer.send('chat-open-task', id),
+  chatRemoveTask: (id) => ipcRenderer.send('chat-remove-task', id),
   chatChoose: (id) => ipcRenderer.send('chat-choose', id),
   chatCheck: () => ipcRenderer.send('chat-check'),
   // Opens Terminal to install the agent `id` and sign in to it.

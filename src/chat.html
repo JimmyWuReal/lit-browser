@@ -82,6 +82,25 @@
     .icon-button:active { transform: scale(.94); }
     .icon-button:disabled { opacity: .35; cursor: default; background: transparent; transform: none; }
 
+    #history-button { position: relative; }
+    #history-button[aria-expanded="true"] { color: var(--strong); background: var(--hover); }
+    #history-button.has-update::after {
+      content: ''; position: absolute; top: 3px; right: 3px;
+      width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+    }
+    #tasks { max-height: 34vh; overflow-y: auto; padding: 0 10px 8px; border-bottom: 1px solid var(--rule); }
+    #tasks h3 { margin: 2px 9px 5px; font-size: 12px; color: var(--soft); font-weight: 500; }
+    .task { display: flex; align-items: center; border-radius: 8px; padding: 2px; }
+    .task:has([aria-current]) { background: var(--accent-soft); }
+    .task button { border: 0; background: transparent; border-radius: 6px; cursor: pointer; padding: 5px 7px; }
+    .task button:hover { background: var(--hover); }
+    .task button:focus-visible { outline-offset: -2px; }
+    .task-open { display: flex; flex: 1; min-width: 0; gap: 7px; align-items: center; text-align: left; }
+    .task-open span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .task-open small { color: var(--soft); margin-left: auto; }
+    .task-action { font-size: 12px; color: var(--soft); }
+    .task-action.stop { font-weight: 500; color: var(--strong); background: var(--hover); }
+
     /* The conversation. */
     .log { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; padding: 6px 16px 16px; }
     .messages { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; list-style: none; }
@@ -391,7 +410,11 @@
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
     </button>
     <span class="spacer"></span>
-    <button class="icon-button" id="reset" type="button" aria-label="New chat" title="New Chat">
+    <button class="icon-button" id="history-button" type="button" aria-label="Task history" aria-expanded="false" aria-controls="tasks" title="Task history">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>
+    </button>
+    <button class="icon-button" id="reset" type="button" aria-label="New task" title="New task">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
@@ -404,6 +427,7 @@
     </button>
   </div>
 
+  <section id="tasks" aria-label="Task history" hidden></section>
   <div class="log" id="log">
     <section class="setup" id="setup" aria-live="polite" hidden>
       <strong id="setup-title"></strong>
@@ -766,7 +790,8 @@
     function drawComposer() {
       const agent = current()
       input.placeholder = `Message ${agent.name}`
-      input.disabled = agent.installed === false
+      input.disabled = agent.installed === false || (state.full && !state.running)
+      if (state.full && !state.running) input.placeholder = 'Stop a running task to start another'
       const running = state.running
       sendButton.classList.toggle('is-running', running)
       sendButton.setAttribute('aria-label', running ? 'Stop' : 'Send')
@@ -805,7 +830,75 @@
           : `Your next message sends ${agent} the text of “${name}”. Click to leave it out.`
     }
 
+    const historyButton = document.getElementById('history-button')
+    const historyPanel = document.getElementById('tasks')
+    const drafts = new Map()
+
+    function showHistory(show) {
+      historyPanel.hidden = !show
+      historyButton.setAttribute('aria-expanded', String(show))
+      if (show) {
+        closePicker()
+        drawHistory()
+        ;(historyPanel.querySelector('[aria-current]') ?? historyPanel.querySelector('.task-open'))?.focus()
+      }
+    }
+
+    function drawHistory() {
+      const running = state.tasks.filter((task) => task.running && task.id !== state.task).length
+      const unread = state.tasks.some((task) => task.unseen)
+      historyButton.classList.toggle('has-update', running > 0 || unread)
+      historyButton.title = 'Task history' + (running ? ` · ${running} running in background` : '') + (unread ? ' · New reply' : '')
+      historyButton.setAttribute('aria-label', historyButton.title)
+      if (historyPanel.hidden) return
+      // Streaming tokens don't disturb keyboard focus or scroll position.
+      const key = JSON.stringify([state.task, state.tasks])
+      if (key === historyPanel.dataset.drawn) return
+      historyPanel.dataset.drawn = key
+      const focused = document.activeElement.closest('.task')
+      const heading = state.tasks.length ? `${current().name} tasks` : 'No tasks yet'
+      historyPanel.replaceChildren(el('h3', '', heading))
+      for (const task of state.tasks) {
+        const row = el('div', 'task')
+        row.dataset.id = task.id
+        const open = el('button', 'task-open')
+        open.title = task.title
+        open.append(el('span', '', task.title))
+        if (task.id === state.task) open.setAttribute('aria-current', 'true')
+        const status = task.running ? 'Running' : task.unseen ? 'New reply' : ''
+        if (status) open.append(el('small', '', status))
+        open.onclick = () => {
+          api.chatOpenTask(task.id)
+          showHistory(false)
+          historyButton.focus()
+        }
+        const action = el('button', 'task-action', task.running ? 'Stop' : 'Clear')
+        action.classList.toggle('stop', task.running)
+        action.setAttribute('aria-label', `${action.textContent} task ${task.title}`)
+        action.onclick = () => {
+          if (task.running) api.chatStop(task.id)
+          else api.chatRemoveTask(task.id)
+        }
+        row.append(open, action)
+        historyPanel.append(row)
+      }
+      if (focused) {
+        const row = historyPanel.querySelector(`[data-id="${focused.dataset.id}"] .task-open`)
+        ;(row ?? historyPanel.querySelector('.task-open') ?? historyButton).focus()
+      }
+    }
+
+    historyButton.onclick = () => showHistory(historyPanel.hidden)
+    historyPanel.addEventListener('keydown', (event) => {
+      if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return
+      event.preventDefault()
+      const rows = [...historyPanel.querySelectorAll('.task')]
+      const index = rows.indexOf(event.target.closest('.task'))
+      rows[(index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length].firstChild.focus()
+    })
+
     function draw() {
+      drawHistory()
       drawHead()
       drawSetup()
       drawEmpty()
@@ -938,6 +1031,7 @@
     // the head's button.
     function openPicker(from) {
       if (!state) return
+      showHistory(false)
       pickerOpen = true
       pickerAgent = state.agent
       search.value = ''
@@ -963,8 +1057,19 @@
     }
 
     api.onChatState((next) => {
+      const switched = state && state.task !== next.task
+      if (switched) {
+        drafts.set(state.task, input.value)
+        input.value = drafts.get(next.task) ?? ''
+        fit()
+      }
+      for (const id of drafts.keys()) if (!next.taskIds.includes(id)) drafts.delete(id)
       state = next
       draw()
+      if (switched) {
+        log.scrollTop = log.scrollHeight
+        if (historyPanel.hidden && !pickerOpen && !input.disabled) input.focus()
+      }
     })
     api.onChatFocus(() => input.focus())
 
@@ -985,11 +1090,16 @@
     document.getElementById('composer').addEventListener('submit', async (event) => {
       event.preventDefault()
       if (!state) return
-      if (state.running) return api.chatStop()
+      if (state.running) return api.chatStop(state.task)
       const draft = input.value
       if (!draft.trim() || input.disabled) return
       // Keep a rejected draft and any edits made while waiting for main.
-      const accepted = await api.chatAsk(draft, state.agent, state.model.id, state.attached?.id ?? null)
+      const task = state.task
+      const accepted = await api.chatAsk(draft, state.agent, state.model.id, state.attached?.id ?? null, task)
+      if (state.task !== task) {
+        if (accepted && drafts.get(task) === draft) drafts.delete(task)
+        return
+      }
       if (!accepted || input.value !== draft) return
       input.value = ''
       fit()
@@ -1011,6 +1121,7 @@
     })
     document.getElementById('check').addEventListener('click', () => api.chatCheck())
     document.getElementById('reset').addEventListener('click', () => {
+      showHistory(false)
       api.chatReset()
       input.focus()
     })
@@ -1037,7 +1148,14 @@
       }
     })
     document.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || !pickerOpen) return
+      if (event.key !== 'Escape') return
+      if (!historyPanel.hidden) {
+        event.preventDefault()
+        showHistory(false)
+        historyButton.focus()
+        return
+      }
+      if (!pickerOpen) return
       event.preventDefault()
       const from = whoButton.getAttribute('aria-expanded') === 'true' ? whoButton : modelButton
       closePicker()
