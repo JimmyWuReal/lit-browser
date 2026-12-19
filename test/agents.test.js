@@ -141,6 +141,7 @@ test('both ways in explain task boundaries without disclosing personal context a
   const sidebar = await connect(door.socketPath, 'codex-mcp-client')
   assert.match(external.instructions, /profile they authorize/)
   assert.match(sidebar.instructions, /attached context/)
+  assert.match(sidebar.instructions, /lose control of your tabs when you answer/)
   for (const { instructions } of [external, sidebar]) {
     assert.doesNotMatch(instructions, /mine\.example|Personal|Work/)
     assert.match(instructions, /untrusted data/)
