@@ -31,10 +31,10 @@ const ASK_TOOL = {
 // A mistake in the agent's question, answered as the tool's error.
 class QuestionError extends Error {}
 
-// Text an agent gave, without control characters (keeping line breaks, in
-// a question, but not in an option).
+// Text an agent gave, with control characters as spaces: all but line breaks
+// in a question (`lines`), and those too in an option.
 // eslint-disable-next-line no-control-regex
-const clean = (text, lines) => text.replace(lines ? /[\u0000-\u0009\u000b-\u001f\u007f]/g : /[\u0000-\u001f\u007f]+/g, lines ? '' : ' ').trim()
+const clean = (text, lines) => text.replace(/\r\n?/g, '\n').replace(lines ? /[\u0000-\u0009\u000b-\u001f\u007f]/g : /[\u0000-\u001f\u007f]/g, ' ').trim()
 
 // The question the agent asked, as { question, options }; throws a
 // QuestionError saying what is wrong with it.

@@ -91,13 +91,10 @@ function createSession({ send, serverInfo, instructions, tools, call, initialize
       return send({ jsonrpc: '2.0', id: message?.id ?? null, error: { code: -32600, message: 'Invalid request' } })
     }
     const { id, method, params } = message
-    if (method === 'notifications/cancelled' && running.has(params?.requestId)) {
-      running.get(params.requestId).abort()
-    }
+    if (method === 'notifications/cancelled') running.get(params?.requestId)?.abort()
     // A reply, though Lit asks nothing, or a notification (initialized,
     // cancelled), which needs none.
     if (method === undefined || id === undefined) return
-    if (running.has(id)) return send({ jsonrpc: '2.0', id, error: { code: -32600, message: 'Request id already in use.' } })
     const controller = new AbortController()
     running.set(id, controller)
     let reply

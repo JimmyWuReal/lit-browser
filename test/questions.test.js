@@ -10,6 +10,7 @@ test('questions and choices are bounded, distinct and plain text', () => {
     assert.throws(() => parseQuestion({ question: 'Which?', options }))
   }
   const asked = parseQuestion({ question: ' Which? ', options: ['a\nb', 'c'] })
+  assert.equal(parseQuestion({ question: 'a\tb\r\nc' }).question, 'a b\nc')
   assert.equal(answerOf(asked, { option: 0 }), 'The person picked: "a b"')
   assert.equal(answerOf(asked, { option: 2 }), null)
   assert.equal(answerOf(asked, { text: '  ' }), null)
