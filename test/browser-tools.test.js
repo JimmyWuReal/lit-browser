@@ -225,6 +225,57 @@ test('press focuses the element given, then sends the key', async () => {
   assert.match((await tools.call('press', { key: 'Hyper+x' })).content[0].text, /isn’t a modifier/)
 })
 
+test('a content change settles early, after the last change, and leaves no listeners', async (t) => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  text(await tools.call('open', { url: 'https://example.com/' }))
+  const { page } = agent.current()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const action = tools.call('press', { key: 'Enter' })
+  await new Promise(setImmediate)
+  page.debugger.emit('message', {}, 'DOM.childNodeInserted')
+  t.mock.timers.tick(60)
+  page.debugger.emit('message', {}, 'DOM.characterDataModified')
+  t.mock.timers.tick(50)
+  await new Promise(setImmediate)
+  assert.equal(page.sent('Accessibility.getFullAXTree').length, 1)
+  t.mock.timers.tick(100)
+  text(await action)
+  assert.equal(page.debugger.listenerCount('message'), 0)
+  assert.equal(page.listenerCount('did-start-navigation'), 0)
+  assert.equal(page.listenerCount('destroyed'), 0)
+})
+
+test('an already idle open and a refused navigation need no later stop event', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  const opened = tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.current()
+  assert.equal(page.listenerCount('did-stop-loading'), 0)
+  text(await opened)
+  agent.navigate = async () => { throw new Error('aborted') }
+  assert.match(text(await tools.call('navigate', { url: 'https://example.com/file' })), /page didn’t change/)
+  assert.equal(page.listenerCount('did-stop-loading'), 0)
+  assert.equal(page.listenerCount('destroyed'), 0)
+})
+
+test('a stop during a replacement load waits for the final page', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  text(await tools.call('open', { url: 'https://example.com/' }))
+  const { page } = agent.current()
+  agent.navigate = async () => { page.loading = true }
+  const result = tools.call('navigate', { url: 'https://example.com/redirect' })
+  page.emit('did-stop-loading')
+  await new Promise(setImmediate)
+  assert.equal(page.sent('Accessibility.getFullAXTree').length, 1)
+  page.title = 'Destination'
+  page.loading = false
+  page.emit('did-stop-loading')
+  assert.match(text(await result), /Page Title: Destination/)
+  assert.equal(page.listenerCount('did-stop-loading'), 0)
+})
+
 test('an action that opens a tab answers the new tab’s snapshot', async () => {
   const agent = fakeAgent()
   const tools = createBrowserTools(agent)

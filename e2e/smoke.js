@@ -226,6 +226,7 @@ const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <form action="/page/Greeted"><label>Name <input name="name" value="old"></label><input type="password" aria-label="Secret" value="hunter2secret"><label>Size <select name="size"><option>S</option><option>L</option></select></label><button name="via" value="send">Send</button></form>
 <div style="position: relative"><button>Covered</button><div class="cover" style="position: absolute; inset: 0; background: white"><input type="password" value="coversecret" style="width: 0; padding: 0; border: 0"></div></div>
 <button onclick="document.documentElement.requestFullscreen()">Full screen</button>
+<button onclick="setTimeout(() => location.href = '/page/Later', 450)">Go later</button>
 <button onclick="onbeforeunload = (event) => { event.preventDefault(); event.returnValue = '' }">Keep me</button>
 <div id="host"></div>
 <div contenteditable></div>
@@ -1892,6 +1893,11 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     const sized = textOf(await client.call('navigate', { url: `${base}/agent` }))
     const sent = textOf(await client.call('type', { ref: refOf(sized, 'combobox "Size"'), text: 'L', submit: true }))
     assert.match(sent, /- Page URL: .*\/page\/Greeted\?name=old&size=L&via=send/)
+    // The action itself returns the destination, even when the page
+    // starts the navigation from a timer after the click has returned.
+    const delayed = textOf(await client.call('navigate', { url: `${base}/agent` }))
+    const later = textOf(await client.call('click', { ref: refOf(delayed, 'button "Go later"') }))
+    assert.match(later, /- Page Title: Later/)
     // A page can't go full screen in an agent's tab, where it would hide Stop.
     const full = textOf(await client.call('navigate', { url: `${base}/agent` }))
     await client.call('click', { ref: refOf(full, 'button "Full screen"') })

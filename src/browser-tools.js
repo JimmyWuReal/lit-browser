@@ -94,7 +94,8 @@ class ToolError extends Error {}
 // is waited for, and an action is given to start a load or change the page.
 const ANSWER_TIME = 10_000
 const LOAD_TIME = 15_000
-const SETTLE_TIME = 300
+const QUIET_TIME = 80
+const REACTION_TIME = 700
 
 // Keys: for a name, its key code, DOM `code` and the text it types.
 const NAMED_KEYS = {
@@ -156,19 +157,25 @@ function parseKey(combo, platform = process.platform) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-// Resolves once the page stops loading, closes, or `ms` pass.
-function loadEnd(page, ms = LOAD_TIME) {
+// Subscribe before checking: a fast load may already have stopped. A stop
+// for a superseded load doesn't finish the one that replaced it.
+function loadEnd(page, loaded) {
   return new Promise((resolve) => {
     if (page.isDestroyed()) return resolve()
     const done = () => {
       clearTimeout(timer)
-      page.removeListener('did-stop-loading', done)
+      page.removeListener('did-stop-loading', check)
       page.removeListener('destroyed', done)
       resolve()
     }
-    const timer = setTimeout(done, ms)
-    page.on('did-stop-loading', done)
+    const check = () => {
+      if (page.isDestroyed() || !page.isLoadingMainFrame()) done()
+    }
+    const timer = setTimeout(done, LOAD_TIME)
+    page.on('did-stop-loading', check)
     page.on('destroyed', done)
+    if (loaded) loaded.then(check)
+    else check()
   })
 }
 
@@ -335,32 +342,57 @@ function createBrowserTools(agent) {
     ].filter(Boolean).join('\n')
   }
 
-  // Does `act` on the tab, gives the page a moment to react, waits for a
-  // load it started, then answers the snapshot of the current tab: a tab
-  // the action opened, made current, else the same one.
-  async function act(tab, action) {
+  // DOM.getDocument in read already subscribed us to changes. Give a
+  // click or submission with no response yet longer to start a navigation.
+  // Typing and moving focus needn't change the tree at all.
+  async function act(tab, action, expectChange = true) {
     const { page } = tab
     const before = new Set(agent.tabs().map((each) => each.id))
-    // A load the action started, until it is done.
-    let loading = false
-    const started = (details) => { if (details?.isMainFrame && !details.isSameDocument) loading = true }
-    const stopped = () => { loading = false }
+    const newTab = () => agent.tabs().find((each) => !before.has(each.id))
+    const events = page.debugger
+    let changed = !expectChange
+    let navigated = false
+    let quiet, deadline, finish
+    const react = (_event, method) => {
+      if (!['DOM.childNodeInserted', 'DOM.childNodeRemoved', 'DOM.characterDataModified'].includes(method)) return
+      changed = true
+      if (finish) {
+        clearTimeout(quiet)
+        quiet = setTimeout(finish, QUIET_TIME)
+      }
+    }
+    const started = ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) {
+        navigated = true
+        finish?.()
+      }
+    }
+    const closed = () => finish?.()
+    events.on('message', react)
     page.on('did-start-navigation', started)
-    page.on('did-stop-loading', stopped)
+    page.on('destroyed', closed)
     try {
       await action()
-      await sleep(SETTLE_TIME)
-      if (!page.isDestroyed() && (loading || page.isLoadingMainFrame())) await loadEnd(page)
+      if (!navigated && !page.isDestroyed() && !page.isLoadingMainFrame() && !newTab()) {
+        await new Promise((resolve) => {
+          finish = resolve
+          deadline = setTimeout(resolve, REACTION_TIME)
+          if (changed) quiet = setTimeout(resolve, QUIET_TIME)
+        })
+      }
     } finally {
+      clearTimeout(quiet)
+      clearTimeout(deadline)
+      events.removeListener('message', react)
       page.removeListener('did-start-navigation', started)
-      page.removeListener('did-stop-loading', stopped)
+      page.removeListener('destroyed', closed)
     }
-    const opened = agent.tabs().find((each) => !before.has(each.id))
+    const opened = newTab()
     if (opened) agent.select(opened.id)
     const now = agent.current()
     if (!now || now.page.isDestroyed()) return 'The tab closed. Use tabs to pick another, or open one.'
+    await loadEnd(now.page)
     if (now === tab) return read(tab)
-    if (now.page.isLoadingMainFrame()) await loadEnd(now.page)
     return read(now, now === opened ? `A new tab opened, ${now.id}, and is now current.` : `That tab closed; ${now.id} is now current.`)
   }
 
@@ -458,8 +490,7 @@ function createBrowserTools(agent) {
       const from = tab.page.getURL()
       let failed = null
       const loaded = Promise.resolve(agent.navigate(tab, target)).catch((error) => { failed = error })
-      await Promise.race([loaded, loadEnd(tab.page)])
-      if (!tab.page.isDestroyed() && tab.page.isLoadingMainFrame()) await loadEnd(tab.page)
+      await loadEnd(tab.page, loaded)
       const stayed = Boolean(failed) && target !== from && !tab.page.isDestroyed() && tab.page.getURL() === from
       return reply(await read(tab, stayed ? 'The page didn’t change: the address had nothing to show, or downloaded a file.' : ''))
     },
@@ -476,7 +507,7 @@ function createBrowserTools(agent) {
       if (typeof text !== 'string') throw new ToolError('Give the text to type.')
       const tab = current()
       const node = nodeOf(tab.page, name)
-      return reply(await act(tab, () => type(tab.page, node, text, submit === true)))
+      return reply(await act(tab, () => type(tab.page, node, text, submit === true), submit === true))
     },
     async press({ key, ref: name }) {
       parseKey(key)
@@ -488,7 +519,7 @@ function createBrowserTools(agent) {
           stillThere(tab.page)
         }
         await press(tab.page, key)
-      }))
+      }, /(^|\+)(Enter|Space| )$/i.test(key)))
     },
     async screenshot() {
       const { page } = current()
