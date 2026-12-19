@@ -1837,7 +1837,7 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(result.serverInfo.name, 'lit')
     client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
     const { result: { tools } } = await client.request('tools/list')
-    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot', 'profile'])
     assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
 
     // The first tool asks the person; the page opens in a window of the
@@ -1965,6 +1965,22 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     await returning.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
     textOf(await returning.call('tabs'))
     assert.equal(agentQuestions.length, 2)
+
+    // This test can also run alone, without the picker test above.
+    if (!fs.existsSync(path.join(userData, 'profiles.json')) || JSON.parse(fs.readFileSync(path.join(userData, 'profiles.json'))).profiles.length === 1) {
+      clickMenu('New Profile…', win)
+      await waitFor(() => JSON.parse(fs.readFileSync(path.join(userData, 'profiles.json'))).profiles.length === 2, 'a second profile')
+    }
+    const prior = new Set(litWindows())
+    assert.match(textOf(await returning.call('profile')), /Personal/)
+    assert.match(textOf(await returning.call('profile', { name: 'Profile 2' })), /Profile 2/)
+    assert.deepEqual(agentQuestions.at(-1).buttons, ['Allow as Profile 2', 'Don’t Allow'])
+    textOf(await returning.call('open', { url: `${base}/agent` }))
+    const switched = await waitFor(() => litWindows().find((each) => !prior.has(each)), 'a new profile window')
+    assert.notEqual(switched.webContents.session, agentWindow.webContents.session)
+    assert.match(textOf(await returning.call('profile', { pick: true })), /Personal/)
+    assert.deepEqual(agentQuestions.at(-1).buttons, ['Allow as Personal', 'Allow as Profile 2', 'Don’t Allow'])
+    await closeWindow(switched)
 
     // Turning the setting off lets every agent go, and stops listening.
     await settings.executeJavaScript("window.lit.settings.set('allowAgents', false)")

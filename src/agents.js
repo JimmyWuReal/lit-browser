@@ -16,12 +16,21 @@
 // any other connection from its harness, and forgets the answer, so it asks
 // again next time.
 //
+// Besides the browser tools, an agent has `profile` (PROFILE_TOOL), which
+// answers the profile it browses as, and asks the person to switch it to
+// another, by name or as they pick. It never learns any other profile's
+// name, and nothing changes unless the person agrees: then its tabs so far
+// stay with the person, in the profile they were opened in, and its next
+// tab opens in a window of the new one, whose answer is kept instead.
+//
 // createAgents takes:
 // - folder(): Lit's data folder.
 // - profiles(): the profiles open, each as main keeps it.
-// - ask(name, signal): asks the person whether to let the agent `name`
-//   control Lit, until `signal` aborts (the agent went); answers the
-//   profile picked, or null.
+// - ask(name, signal, request): asks the person whether to let the agent
+//   `name` control Lit, until `signal` aborts (the agent went, or cancelled
+//   its call); answers the profile picked, or null. The profile tool
+//   supplies the current profile and the only choices it can accept.
+//   An empty list means the requested name is unavailable.
 // - createWindow(options): opens a window, as main does; isOpen(controls):
 //   whether one is still open.
 // - version: Lit's version, for the agent.
@@ -32,7 +41,7 @@
 // one run, in a folder only Lit's user can open, whatever the setting.
 // Having been started by the person, it isn't asked about: it works in
 // that window, beside the chat, as its profile, in tabs marked as its own
-// until the run ends, under the same limits.
+// until the run ends, under the same limits, and in that profile only.
 const crypto = require('node:crypto')
 const fs = require('node:fs')
 const net = require('node:net')
@@ -54,6 +63,21 @@ const INSTRUCTIONS = 'Lit is the web browser of the person you work for. Your ta
 // And an agent come in by a door, from the sidebar.
 const DOOR_INSTRUCTIONS = 'Lit is the web browser of the person you are chatting with, in the sidebar of one of its windows. Your tabs open in that window, beside the chat, signed in to sites as their Lit profile, so you can do on the web what they can. Start with open, read the page with snapshot, and act with click, type and press, naming elements by the refs a snapshot gives. Your tabs become theirs once you answer, so in a later message open the page again. They can watch you, and stop you at any time.'
 
+// The tool that answers, and asks to switch, the agent's profile.
+const PROFILE_TOOL = {
+  name: 'profile',
+  description: 'Answers which of the person’s Lit profiles you browse as, which decides the sites you are signed in to. Give `name` to ask them to let you browse as another of their profiles, or `pick` to ask them to choose one; nothing changes unless they agree. Wait for the result before browsing. Sidebar sessions cannot switch. Once you switch, the tabs you had stay theirs, and your next open starts a window of the new profile.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: 'The name of the profile to ask for.' },
+      pick: { type: 'boolean', description: 'Whether to ask the person to choose a profile.' },
+    },
+    required: [],
+    additionalProperties: false,
+  },
+}
+
 // How harnesses name themselves in their clientInfo, and the names people
 // know them by.
 const KNOWN_NAMES = { 'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex', codex: 'Codex', 't3-code': 'T3 Code', t3code: 'T3 Code' }
@@ -65,6 +89,10 @@ function nameOf(client) {
   // eslint-disable-next-line no-control-regex
   return given ? given.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) : 'An agent'
 }
+
+// A tool's answer, and one that failed.
+const said = (text) => ({ content: [{ type: 'text', text }] })
+const failed = (text) => ({ ...said(text), isError: true })
 
 function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '', warn = () => {} }) {
   // Whether Lit should be listening (the setting), and the server, while it
@@ -111,26 +139,44 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     }
   }
 
-  // Lets the agent in, as the profile it was let in as before, or as the
-  // person answers; throws a refusal for the agent to read. `agent.key` is
-  // the name it was let in by, which Stop forgets.
-  async function admit(agent) {
-    if (agent.profile && !agent.profile.deleted) return
-    if (agent.profile) throw new Error('The Lit profile you were using was deleted.')
-    const key = typeof agent.client.name === 'string' ? agent.client.name : ''
-    const saved = () => key && profiles().find((profile) => profile.id === allowedNow()[key] && !profile.deleted)
-    // Asked in turn, unless an answer for the same harness came first.
-    let profile = saved()
-    if (!profile) {
-      const answer = asking.then(() => (agent.ended ? null : saved() || ask(agent.name, agent.gone.signal)))
-      asking = answer.catch(() => {})
-      profile = await answer
-    }
-    if (agent.ended) throw new Error('Lit stopped you.')
-    if (!profile || profile.deleted) throw new Error(`The person using Lit didn’t let ${agent.name} control it.`)
-    agent.profile = profile
-    agent.key = key
-    if (key && allowedNow()[key] !== profile.id) setAllowed({ ...allowedNow(), [key]: profile.id })
+  // A profile request and ordinary first use share one queue. Recheck
+  // saved access inside it, and commit the answer before the next question.
+  async function admit(agent, signal, request) {
+    if (agent.profile?.deleted) throw new Error('The Lit profile you were using was deleted.')
+    const name = request?.name?.trim().toLowerCase()
+    const choosing = Boolean(name || request?.pick)
+    const matches = (profile) => profile.name.toLowerCase() === name
+    if (agent.door && choosing && !matches(agent.profile)) return failed('The agent sidebar can only use its window’s profile.')
+    const report = () => said(`You browse as the Lit profile “${agent.profile.name}”.`)
+    if (agent.profile && (!choosing || matches(agent.profile))) return report()
+
+    const answer = asking.then(async () => {
+      if (signal.aborted) return
+      const available = profiles().filter((profile) => !profile.deleted)
+      const key = agent.key
+      if (!agent.profile && key) agent.profile = available.find((profile) => profile.id === allowedNow()[key])
+      const current = agent.profile
+      if (current?.deleted) throw new Error('The Lit profile you were using was deleted.')
+      if (current && (!choosing || matches(current))) return report()
+
+      // Even for a missing name the caller gets the same refusal as for
+      // a declined request. Never substitute the picker for a named request.
+      const choices = name ? available.filter(matches) : available
+      const names = choices.map((profile) => profile.name)
+      const picked = await ask(agent.name, signal, choosing ? { current, choices } : undefined)
+      if (signal.aborted) return
+      if (current?.deleted) throw new Error('The Lit profile you were using was deleted.')
+      if (!picked || picked.deleted || (choosing && names[choices.indexOf(picked)] !== picked.name)) {
+        if (current) return failed('Profile request declined or unavailable. Your profile is unchanged.')
+        throw new Error(`The person using Lit didn’t let ${agent.name} control it.`)
+      }
+      if (current && current !== picked) agent.restart()
+      agent.profile = picked
+      if (key && allowedNow()[key] !== picked.id) setAllowed({ ...allowedNow(), [key]: picked.id })
+      return report()
+    })
+    asking = answer.catch(() => {})
+    return answer
   }
 
   // An agent, connected on `socket`: what browser-tools needs of it (see
@@ -192,9 +238,11 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       let tab
       if (windowOpen()) tab = agent.window.openAgentTab(agent, url)
       else {
-        agent.window = createWindow({ profile: agent.profile, url, agent, inactive: true })
-        agent.window.win.once('closed', () => end(agent))
-        ;[tab] = agent.window.agentTabs(agent)
+        const opened = createWindow({ profile: agent.profile, url, agent, inactive: true })
+        agent.window = opened
+        // Unless it left the window for another profile's since.
+        opened.win.once('closed', () => { if (agent.window === opened) end(agent) })
+        ;[tab] = opened.agentTabs(agent)
       }
       agent.last = tab.id
       return tab
@@ -211,39 +259,61 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     agent.resolve = (input) => toUrl(input, agent.profile.settings.searchEngine)
     agent.describeError = (tab) => (tab.error ? errors.describe(tab.error, tab.url).title : null)
 
-    const tools = createBrowserTools(agent)
-    agent.release = tools.release
+    let tools = createBrowserTools(agent)
+    agent.release = () => tools.release()
+    // Let in as another profile, it lets go of its tabs and window, which
+    // stay the person's, in the profile they were opened in: its next tab
+    // opens a window of the new one. One come in by a door never switches.
+    agent.restart = () => {
+      tools.release()
+      tools = createBrowserTools(agent)
+      if (windowOpen()) agent.window.releaseAgent(agent)
+      agent.window = null
+      agent.last = null
+    }
     // Its calls run one at a time, in order.
     let queue = Promise.resolve()
     const session = createSession({
       serverInfo: { name: 'lit', title: 'Lit', version },
       instructions: door ? DOOR_INSTRUCTIONS : INSTRUCTIONS,
-      tools: TOOLS,
+      tools: [...TOOLS, PROFILE_TOOL],
       send(message) {
         if (!socket.destroyed) socket.write(`${JSON.stringify(message)}\n`)
       },
       initialized(client) {
         agent.client = client
         agent.name = nameOf(client)
+        // Stop must also catch a sibling still waiting for consent.
+        if (!door && typeof client.name === 'string') agent.key = client.name
       },
-      call(name, args, cancelled) {
+      call(name, args, signal) {
+        if (agent.choosing) return failed('Wait for the profile request to finish before using Lit.')
+        const profile = name === PROFILE_TOOL.name
+        if (profile) {
+          if (Object.keys(args).some((key) => key !== 'name' && key !== 'pick') ||
+              (args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim())) ||
+              (args.pick !== undefined && typeof args.pick !== 'boolean') || (args.name && args.pick)) {
+            return failed('Give a profile name, pick: true, or no arguments.')
+          }
+          agent.choosing = Boolean(args.name || args.pick)
+        }
         const run = queue.then(async () => {
-          if (agent.ended) return { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
-          // Cancelled while it waited its turn, it never runs.
-          if (cancelled()) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
-          // Calls queued behind a refusal get it too, without asking again.
-          if (agent.refused) return { content: [{ type: 'text', text: agent.refused }], isError: true }
+          if (agent.ended || signal.aborted) return failed('Stopped or cancelled.')
+          if (agent.refused) return failed(agent.refused)
+          const pending = AbortSignal.any([agent.gone.signal, signal])
           try {
-            await admit(agent)
+            const result = await admit(agent, pending, profile ? args : undefined)
+            if (pending.aborted) return failed('Stopped or cancelled.')
+            if (profile) return result
           } catch (refusal) {
-            // Refused, it is let go once it has the answer.
+            if (pending.aborted) return failed('Stopped or cancelled.')
             agent.refused = refusal.message
             setImmediate(() => end(agent))
-            return { content: [{ type: 'text', text: refusal.message }], isError: true }
+            return failed(agent.refused)
           }
-          // Or while the person was asked.
-          if (cancelled()) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
           return tools.call(name, args)
+        }).finally(() => {
+          if (profile && (args.name || args.pick)) agent.choosing = false
         })
         queue = run.catch(() => {})
         return run

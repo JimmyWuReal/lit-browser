@@ -85,7 +85,7 @@ test('a call cancelled while it runs gets no reply, and is told it was', async (
   let finish
   const seen = []
   const { receive, sent } = session({
-    call: (name, args, cancelled) => new Promise((resolve) => { finish = () => { seen.push(cancelled()); resolve({ content: [] }) } }),
+    call: (name, args, cancelled) => new Promise((resolve) => { finish = () => { seen.push(cancelled.aborted); resolve({ content: [] }) } }),
   })
   await receive(JSON.stringify({ jsonrpc: '2.0', ...initialize() }))
   const before = sent.length

@@ -43,18 +43,17 @@ class RpcError extends Error {
 
 // One connection's session. `send(message)` writes a message to the client;
 // `tools` are what tools/list answers (see TOOLS in src/browser-tools.js);
-// `call(name, args, cancelled)` runs one, answering its result ({ content,
-// isError }), `cancelled()` saying whether the client has since cancelled it
-// (one that hasn't started yet shouldn't);
+// `call(name, args, signal)` runs one, answering its result ({ content,
+// isError }), `signal` being an AbortSignal that aborts once the client
+// cancels it (one that hasn't started yet shouldn't);
 // `initialized(clientInfo)` hears who the client says it is. Answers {
 // receive(line) }, for each line the client sends, which answers once it
 // has replied.
 function createSession({ send, serverInfo, instructions, tools, call, initialized = () => {} }) {
   let ready = false
-  // The requests the client cancelled while they were still running, which
-  // get no reply.
-  const running = new Set()
-  const cancelled = new Set()
+  // The requests running, each with what aborts as the client cancels it,
+  // and those it cancelled, which get no reply.
+  const running = new Map()
 
   async function handle(method, params, id) {
     if (method === 'initialize') {
@@ -77,7 +76,7 @@ function createSession({ send, serverInfo, instructions, tools, call, initialize
       const { name, arguments: args = {} } = params
       if (typeof name !== 'string' || !tools.some((tool) => tool.name === name)) throw new RpcError(-32602, `Unknown tool: ${name}`)
       if (!args || typeof args !== 'object' || Array.isArray(args)) throw new RpcError(-32602, 'A tool’s arguments are an object.')
-      return call(name, args, () => cancelled.has(id))
+      return call(name, args, running.get(id).signal)
     }
     throw new RpcError(-32601, `Method not found: ${method}`)
   }
@@ -93,11 +92,15 @@ function createSession({ send, serverInfo, instructions, tools, call, initialize
       return send({ jsonrpc: '2.0', id: message?.id ?? null, error: { code: -32600, message: 'Invalid request' } })
     }
     const { id, method, params } = message
-    if (method === 'notifications/cancelled' && running.has(params?.requestId)) cancelled.add(params.requestId)
+    if (method === 'notifications/cancelled' && running.has(params?.requestId)) {
+      running.get(params.requestId).abort()
+    }
     // A reply, though Lit asks nothing, or a notification (initialized,
     // cancelled), which needs none.
     if (method === undefined || id === undefined) return
-    running.add(id)
+    if (running.has(id)) return send({ jsonrpc: '2.0', id, error: { code: -32600, message: 'Request id in use.' } })
+    const controller = new AbortController()
+    running.set(id, controller)
     let reply
     try {
       reply = { result: await handle(method, params && typeof params === 'object' ? params : {}, id) }
@@ -105,7 +108,7 @@ function createSession({ send, serverInfo, instructions, tools, call, initialize
       reply = { error: { code: error instanceof RpcError ? error.code : -32603, message: error.message } }
     }
     running.delete(id)
-    if (cancelled.delete(id)) return
+    if (controller.signal.aborted) return
     send({ jsonrpc: '2.0', id, ...reply })
   }
 

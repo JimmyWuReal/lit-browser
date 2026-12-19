@@ -737,19 +737,21 @@ const { buildMenu, profileItems } = createAppMenu({
 // The question closes once `signal` aborts, as the agent goes; on a Mac
 // only a question on a window can, so it is on the window in front, if
 // Lit has one.
-async function askAgent(name, signal) {
-  const choices = profiles.filter((profile) => !profile.deleted)
-  const allow = choices.length > 1 ? choices.map((profile) => `Allow as ${profile.name}`) : ['Allow']
+async function askAgent(name, signal, request) {
+  const choices = request?.choices ?? profiles.filter((profile) => !profile.deleted)
+  const allow = request || choices.length > 1 ? choices.map((profile) => `Allow as ${profile.name}`) : ['Allow']
   app.focus({ steal: true })
   const parent = BrowserWindow.getFocusedWindow() ?? [...openWindows].at(-1)?.win
   const { response } = await dialog.showMessageBox(...(parent ? [parent] : []), {
     type: 'question',
-    buttons: [...allow, 'Don’t Allow'],
+    buttons: [...allow, choices.length ? 'Don’t Allow' : 'OK'],
     defaultId: allow.length,
     cancelId: allow.length,
     message: `Let ${name} control Lit?`,
     signal,
-    detail: `${name} asks to browse in a Lit window of its own: to open pages, read them, and click and type in them, signed in to sites as ${choices.length > 1 ? 'the profile you pick' : 'you are in Lit'}. It never sees your other tabs, private windows, or saved passwords, addresses and cards. Stop it from its window at any time.`,
+    detail: !choices.length ? 'The requested profile is unavailable. No access has been granted by this request.' :
+      (request?.current ? `This connection uses “${request.current.name}”. Switching leaves its tabs with you and changes the saved profile for future connections.\n\n` : '') +
+      `${name} asks to browse in a Lit window of its own: to open pages, read them, and click and type in them, signed in to sites as ${request || choices.length > 1 ? 'the profile you pick' : 'you are in Lit'}. It never sees your other tabs, private windows, or saved passwords, addresses and cards. Stop it from its window at any time.`,
   })
   return signal.aborted ? null : choices[response] ?? null
 }
