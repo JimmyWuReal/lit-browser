@@ -42,7 +42,7 @@ const quote = (text) => cut(text, SEARCH_LABEL_LENGTH)
 //   canGoBack, canGoForward
 //   engineName     the search engine's name, for "Search Google for …"
 //   askWhereToSave whether downloads ask where to save (the Downloads setting)
-//   keys           { reload, back, forward, print, pictureInPicture,
+//   keys           { reload, back, forward, print, translate, pictureInPicture,
 //                  askAgent }: the current accelerators, shown next to
 //                  those items
 //   inSubframe     whether the right-click was inside an iframe
@@ -139,6 +139,7 @@ function pageMenu(params, context = {}) {
       { label: 'Forward', command: 'forward', enabled: canGoForward, accelerator: keys.forward },
       { label: 'Reload', command: 'reload', accelerator: keys.reload },
     ], [
+      ...(isWeb(params.pageURL) ? [{ label: 'Translate Page…', command: 'translate', accelerator: keys.translate }] : []),
       { label: 'Print…', command: 'print', accelerator: keys.print },
     ])
   }

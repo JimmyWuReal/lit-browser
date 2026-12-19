@@ -154,8 +154,8 @@ test('a web page asks the agent about the selection, beside Search, or else the 
   assert.deepEqual([selected[3].command, selected[3].arg, selected[3].accelerator], ['askAgent', 'the new\n flag', 'Alt+Shift+CmdOrCtrl+A'])
   // Without one, the page, after what fits the spot.
   const page = pageMenu({ pageURL: 'https://example.com/' }, context)
-  assert.deepEqual(labels(page), ['Back', 'Forward', 'Reload', '—', 'Print…', '—', 'Ask Claude Code About This Page', '—', 'Inspect Element'])
-  assert.equal(page[6].arg, '')
+  assert.deepEqual(labels(page), ['Back', 'Forward', 'Reload', '—', 'Translate Page…', 'Print…', '—', 'Ask Claude Code About This Page', '—', 'Inspect Element'])
+  assert.equal(page[7].arg, '')
   assert.deepEqual(labels(pageMenu({ pageURL: 'https://example.com/', linkURL: 'https://example.com/b' }, context)).slice(-3), ['Ask Claude Code About This Page', '—', 'Inspect Element'])
   // Not off the web, in a private window, without an agent, or in Lit's own fields.
   assert.ok(!commands(pageMenu({ pageURL: 'file:///tmp/a.html' }, context)).includes('askAgent'))

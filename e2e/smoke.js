@@ -711,6 +711,69 @@ test('the + button adds its tab at the end, while ⌘T follows Settings', async 
   }
 })
 
+test('Translate Page asks first, skips fields, and restores only unchanged translations', async (win) => {
+  const tab = await visit(win, 'Translate')
+  const page = await pageAt(tab.url)
+  await page.executeJavaScript(`document.body.innerHTML = '<p> Bonjour <b>Paris</b></p><textarea>Draft</textarea><div contenteditable>Secret</div><code>Code</code><div hidden>Hidden</div><div translate="no">Name</div>'`)
+  const original = global.fetch
+  const sent = []
+  global.fetch = async (url, options) => {
+    if (!String(url).startsWith('https://translate.googleapis.com/')) return original(url, options)
+    sent.push(options.body.getAll('q'))
+    return Response.json([['Hello', 'fr'], ['<Paris>', 'fr']])
+  }
+  const prompt = (text) => waitForActive(win, (tab) => tab.prompt?.allow?.text === text, text)
+  const answer = (tab, choice) => lit(win, 'answerPermission', tab.id, tab.prompt.id, tab.prompt.kinds, choice)
+  try {
+    clickMenu('Translate Page…', win)
+    const asking = await prompt('Translate to English')
+    assert.deepEqual(sent, [])
+    await answer(asking, 'allow')
+    const done = await prompt('Show Original')
+    assert.deepEqual(sent, [['Bonjour', 'Paris']])
+    assert.equal(await page.executeJavaScript('document.querySelector("p").innerHTML'), ' Hello <b>&lt;Paris&gt;</b>')
+    await answer(done, null)
+    await waitForActive(win, (tab) => !tab.prompt, 'dismissed')
+    await page.executeJavaScript('document.querySelector("b").textContent = "Updated"')
+    clickMenu('Translate Page…', win)
+    await answer(await prompt('Show Original'), 'allow')
+    await waitFor(async () => await page.executeJavaScript('document.querySelector("p").innerHTML') === ' Bonjour <b>Updated</b>', 'original text')
+    clickMenu('Translate Page…', win)
+    const stale = await prompt('Translate to English')
+    await visit(win, 'Elsewhere')
+    await answer(stale, 'allow')
+    assert.equal(sent.length, 1)
+  } finally {
+    global.fetch = original
+  }
+})
+
+test('cancelling a translation aborts the request and leaves the page intact', async (win) => {
+  const tab = await visit(win, 'Cancel')
+  const page = await pageAt(tab.url)
+  await page.executeJavaScript('document.body.textContent = "Bonjour"')
+  const original = global.fetch
+  let signal
+  global.fetch = (url, options) => {
+    if (!String(url).startsWith('https://translate.googleapis.com/')) return original(url, options)
+    signal = options.signal
+    return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+  }
+  try {
+    clickMenu('Translate Page…', win)
+    const ask = await waitForActive(win, (tab) => tab.prompt, 'translation consent')
+    await lit(win, 'answerPermission', tab.id, ask.prompt.id, ask.prompt.kinds, 'allow')
+    await waitFor(() => signal, 'translation request')
+    const working = await waitForActive(win, (tab) => tab.prompt?.allow?.text === 'Cancel', 'cancel button')
+    await lit(win, 'answerPermission', tab.id, working.prompt.id, working.prompt.kinds, 'allow')
+    await waitForActive(win, (tab) => !tab.prompt, 'cancelled translation')
+    assert.equal(signal.aborted, true)
+    assert.equal(await page.executeJavaScript('document.body.textContent'), 'Bonjour')
+  } finally {
+    global.fetch = original
+  }
+})
+
 test('an address typed loads its page, which History then suggests', async (win) => {
   const tab = await visit(win, 'Alpha')
   assert.equal(tab.url, `${base}/page/Alpha`)

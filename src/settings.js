@@ -5,6 +5,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { SEARCH_ENGINES } = require('./url')
+const { languages } = require('./translation')
 const zoom = require('./zoom')
 const shortcuts = require('./shortcuts')
 const quickSearch = require('./quicksearch')
@@ -87,6 +88,15 @@ const SECTIONS = [
         description: 'In the address bar, show what your search engine suggests, after open tabs, bookmarks and visited pages. What you type is sent to it, except addresses. Not in private windows.',
         type: 'toggle',
         default: true,
+      },
+      {
+        key: 'translationLanguage',
+        label: 'Translate pages into',
+        description: 'Translate Page asks before sending page text to Google Translate.',
+        type: 'choice',
+        dropdown: true,
+        options: Object.entries(languages).map(([value, label]) => ({ value, label })),
+        default: 'en',
       },
       ...group('Quick search', [
         {
@@ -607,6 +617,7 @@ const SECTIONS = [
         shortcut('reload', 'Reload', 'CmdOrCtrl+R'),
         shortcut('back', 'Back', 'CmdOrCtrl+['),
         shortcut('forward', 'Forward', 'CmdOrCtrl+]'),
+        shortcut('translate', 'Translate Page', 'Alt+CmdOrCtrl+T'),
         shortcut('print', 'Print', 'CmdOrCtrl+P'),
         shortcut('zoomIn', 'Zoom In', 'CmdOrCtrl+='),
         shortcut('zoomOut', 'Zoom Out', 'CmdOrCtrl+-'),
