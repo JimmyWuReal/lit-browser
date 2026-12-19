@@ -41,17 +41,21 @@ class FakePage extends EventEmitter {
     })
   }
 
-  // Goes to `url` as Chromium would tell of it: a navigation starts, then
-  // a load stops unless it stayed in the document.
+  // Goes to `url` as Chromium does: loading, unless it stays in the document.
   go(url, sameDocument = false) {
-    this.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: sameDocument })
-    this.url = url
-    if (sameDocument) this.emit('did-navigate-in-page', {}, url, true)
-    else setImmediate(() => this.emit('did-stop-loading'))
+    if (sameDocument) { this.url = url; return }
+    this.loading = true
+    setImmediate(() => {
+      this.url = url
+      this.loading = false
+      this.emit('did-navigate', {}, url)
+      this.emit('did-stop-loading')
+    })
   }
+  // A page from a sent form reloads nothing.
   reload() {
     this.reloads++
-    this.go(this.url)
+    if (!this.fromForm) this.go(this.url)
   }
   isDestroyed() { return this.destroyed }
   getURL() { return this.url }
@@ -188,7 +192,11 @@ test('navigate steps through the current tab and reloads it in place', async () 
   assert.match(text(await go('reload')), /Page URL: https:\/\/two.example/)
   assert.equal(page.reloads, 1)
   assert.equal(agent.list.length, 1)
-  assert.equal(page.listenerCount('did-navigate-in-page'), 0)
+  // A page from a sent form doesn't reload, and one that asks may stay.
+  page.fromForm = true
+  assert.match(text(await go('reload')), /^The page didn’t reload: .*form/)
+  page.navigationHistory.goToIndex = () => {}
+  assert.match(text(await go('back')), /^The page didn’t go back: .*\n- Tab: 1\n- Page URL: https:\/\/two.example/)
   assert.equal(page.listenerCount('did-stop-loading'), 0)
 })
 

@@ -428,40 +428,39 @@ function createBrowserTools(agent) {
     if (submit) await press(page, 'Enter')
   }
 
-  // Go to the exact entry we checked. Chromium's Back can skip entries
-  // that the page added without a user gesture.
+  // Takes the current tab back or forward one entry of its history, or
+  // reloads it, and answers its snapshot. Back and forward go to the very
+  // entry checked to be on the web: Chromium's own Back may skip entries a
+  // page added by itself, and Electron doesn't say which.
   async function step(go) {
     if (!['back', 'forward', 'reload'].includes(go)) throw new ToolError('`go` is back, forward or reload.')
     const tab = current()
     const { page } = tab
     const list = page.navigationHistory
-    const index = list.getActiveIndex() + (go === 'back' ? -1 : go === 'forward' ? 1 : 0)
+    const index = list.getActiveIndex() + { back: -1, forward: 1, reload: 0 }[go]
     const entry = index >= 0 && list.getEntryAtIndex(index)
-    if (!entry) throw new ToolError(`This tab has no page to go ${go} to.`)
-    if (!/^https?:/i.test(entry.url)) throw new ToolError('Agents can only navigate to web pages (http and https).')
-
-    // A pushState or hash traversal can finish without a load, even at
-    // the very same URL. Listen before moving and let popstate handlers run.
-    const { promise, resolve: finish, reject } = Promise.withResolvers()
-    const moved = (_event, _url, main) => { if (main) finish() }
-    page.on('did-navigate-in-page', moved)
-    page.on('did-stop-loading', finish)
-    page.on('destroyed', finish)
-    const timer = setTimeout(() => reject(new ToolError('Navigation timed out. Take a new snapshot.')), LOAD_TIME)
+    if (!entry) throw new ToolError(go === 'reload' ? 'This tab has no page to reload.' : `This tab has no page to go ${go} to.`)
+    if (!/^https?:/i.test(entry.url)) throw new ToolError('Agents can only go to, or reload, web pages (http and https).')
+    let reloaded = false
+    const navigated = () => { reloaded = true }
+    page.on('did-navigate', navigated)
     try {
       if (go === 'reload') page.reload()
       else list.goToIndex(index)
-      await promise
+      // A step within the document (a #hash or pushState entry) loads
+      // nothing, and only needs the moment its page takes to redraw.
+      await sleep(SETTLE_TIME)
+      if (!page.isDestroyed() && page.isLoadingMainFrame()) await loadEnd(page)
     } finally {
-      clearTimeout(timer)
-      page.removeListener('did-navigate-in-page', moved)
-      page.removeListener('did-stop-loading', finish)
-      page.removeListener('destroyed', finish)
+      page.removeListener('did-navigate', navigated)
     }
-    await sleep(SETTLE_TIME)
-    if (page.isDestroyed()) throw new ToolError('The tab closed.')
-    if (list.getActiveIndex() !== index) throw new ToolError('The tab didn’t reach that history entry. Take a new snapshot.')
-    return read(tab)
+    if (page.isDestroyed()) throw new ToolError('The tab closed. Use tabs to pick another, or open one.')
+    // Chromium reloads nothing when that would send a form again, and a page
+    // can ask the person before it is left, and stay.
+    const note = page.isLoadingMainFrame() ? 'The page is still loading. Take another snapshot in a while.'
+      : go === 'reload' ? (reloaded ? '' : 'The page didn’t reload: it came from a form, which isn’t sent again, or it asked to stay.')
+        : list.getActiveIndex() === index ? '' : `The page didn’t go ${go}: it asked to stay, or there was nothing to show.`
+    return read(tab, note)
   }
 
   const reply = (text) => ({ content: [{ type: 'text', text }] })
