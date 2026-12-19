@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { snapshot, linksOf, MAX_LENGTH } = require('../src/snapshot')
+const { snapshot, metadataOf, MAX_LENGTH } = require('../src/snapshot')
 
 // Accessibility nodes as getFullAXTree answers them, from a short outline:
 // [role, name, { value, props, ignored, backend }, ...children]. Each gets
@@ -65,7 +65,7 @@ test('links show where they go, and select boxes their options', () => {
     ['button', 'Bold', { props: { pressed: 'mixed' } }],
   ])
   const pricing = nodes.find((node) => node.name?.value === 'Pricing').backendDOMNodeId
-  const { text } = snapshot(nodes, new Map([[pricing, 'https://shop.example/pricing']]))
+  const { text } = snapshot(nodes, { links: new Map([[pricing, 'https://shop.example/pricing']]) })
   assert.equal(text, [
     '- link "Pricing" [ref=e1]:',
     '  - /url: https://shop.example/pricing',
@@ -140,14 +140,14 @@ test('an empty page says so, and a long one is cut', () => {
   // Every ref still names its element, even past the cut.
   assert.equal(refs.size, 3000)
   // Read on from there, refs the same; the last part says nothing is cut.
-  const rest = snapshot(tree(['RootWebArea', '', {}, ...rows]), new Map(), Number(next))
+  const rest = snapshot(tree(['RootWebArea', '', {}, ...rows]), {}, Number(next))
   assert.match(rest.text, new RegExp(`^# Lines ${next} to \\d+ of 3000\\.\n- button "Button number ${Number(next) - 1}" \\[ref=e${next}\\]`))
   assert.ok(rest.text.length <= MAX_LENGTH + 200)
-  const last = snapshot(tree(['RootWebArea', '', {}, ...rows]), new Map(), 2999)
+  const last = snapshot(tree(['RootWebArea', '', {}, ...rows]), {}, 2999)
   assert.equal(last.text, '# Lines 2999 to 3000 of 3000.\n- button "Button number 2998" [ref=e2999]\n- button "Button number 2999" [ref=e3000]')
 })
 
-test('linksOf finds each link’s address, resolved against the page, in shadow roots too', () => {
+test('metadataOf finds each link’s address, resolved against the page, in shadow roots too', () => {
   const root = {
     nodeName: '#document',
     backendNodeId: 1,
@@ -158,5 +158,38 @@ test('linksOf finds each link’s address, resolved against the page, in shadow 
       { nodeName: 'DIV', backendNodeId: 5, shadowRoots: [{ nodeName: '#document-fragment', backendNodeId: 6, children: [{ nodeName: 'AREA', backendNodeId: 7, attributes: ['href', 'https://other.example/'] }] }] },
     ],
   }
-  assert.deepEqual([...linksOf(root, 'https://site.example/a/b')], [[2, 'https://site.example/about'], [7, 'https://other.example/']])
+  assert.deepEqual([...metadataOf(root, 'https://site.example/a/b').links], [[2, 'https://site.example/about'], [7, 'https://other.example/']])
+})
+
+test('sensitive fields keep labels, state and refs without values or editor text', () => {
+  const nodes = tree(['RootWebArea', '', {},
+    ['textbox', 'Account', { value: 'revealed', props: { focused: true } }],
+    ['textbox', 'Code', { value: '7' }],
+    ['textbox', 'Next digit', { value: '8' }],
+    ['generic', 'PIN', { props: { editable: 'plaintext' } }, ['StaticText', '1234']],
+    ['combobox', 'Expiry month', {}, ['option', '03', { props: { selected: true } }]],
+    ['textbox', 'Number', { value: '4111111111111111' }],
+    ['textbox', 'Promo code', { value: 'SAVE' }],
+    ['button', 'Show password'],
+  ])
+  const input = (backendNodeId, ...attributes) => ({ nodeName: 'INPUT', backendNodeId, attributes })
+  const metadata = metadataOf({ children: [
+    input(2, 'type', 'PASSWORD'),
+    input(3, 'maxlength', '1', 'autocomplete', 'section-login one-time-code'),
+    input(4, 'maxlength', '1'),
+    { shadowRoots: [{ children: [input(9, 'name', 'cardNumber')] }] },
+    input(10, 'value', 'password'),
+  ] })
+  const { text, refs } = snapshot(nodes, metadata)
+  assert.equal(text, [
+    '- textbox "Account" [active] [ref=e1]',
+    '- textbox "Code" [ref=e2]',
+    '- textbox "Next digit" [ref=e3]',
+    '- textbox "PIN" [ref=e4]',
+    '- combobox "Expiry month" [ref=e5]',
+    '- textbox "Number" [ref=e6]',
+    '- textbox "Promo code" [ref=e7]: SAVE',
+    '- button "Show password" [ref=e8]',
+  ].join('\n'))
+  assert.equal(refs.get('e6'), 9)
 })

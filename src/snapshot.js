@@ -9,9 +9,11 @@
 //   - button "Continue" [ref=e8]
 //
 // Each element gets a ref, which names its DOM node (backendDOMNodeId) for
-// src/browser-tools.js to click or type into. Text is the page's own words;
-// a password field's value is only ever Chromium's bullets.
+// src/browser-tools.js to click or type into. Fields recognized by their
+// markup or accessible name keep their refs but omit sensitive values.
 // Plain Node, so it is tested in test/snapshot.test.js.
+
+const { secret } = require('./page-text')
 
 // How much of a snapshot is sent at most, in characters, and of one name.
 const MAX_LENGTH = 40_000
@@ -21,6 +23,7 @@ const MAX_NAME = 300
 // meaning, and so are elements with no role of their own: their children
 // take their place. Some are left out altogether.
 const SKIPPED = new Set(['InlineTextBox', 'ListMarker', 'LineBreak'])
+const FIELD_ROLE = /^(textbox|searchbox|spinbutton|combobox|listbox)$/i
 const PLAIN = new Set(['generic', 'none', 'presentation'])
 const flattens = (role, name) => (PLAIN.has(role) && !name) || (/^[A-Z]/.test(role) && !['StaticText', 'Iframe', 'IframePresentational'].includes(role))
 
@@ -65,12 +68,12 @@ function attributes(node) {
   return out
 }
 
-// `nodes` as getFullAXTree answers them; `links` maps a link's
-// backendDOMNodeId to its address (see linksOf). Answers { text, refs },
+// `nodes` as getFullAXTree answers them, with links and fields from the
+// DOM by backendDOMNodeId (see metadataOf). Answers { text, refs },
 // `refs` mapping each ref to its element's backendDOMNodeId. A long page is
 // cut at MAX_LENGTH, saying where to go on `from` (a line number); refs
 // are the whole page's, wherever it starts.
-function snapshot(nodes, links = new Map(), from = 1) {
+function snapshot(nodes, { links, fields } = {}, from = 1) {
   const byId = new Map(nodes.map((node) => [node.nodeId, node]))
   const root = nodes.find((node) => !node.parentId) ?? nodes[0]
   const refs = new Map()
@@ -82,12 +85,20 @@ function snapshot(nodes, links = new Map(), from = 1) {
     const name = squash(node.name?.value).trim()
     if (SKIPPED.has(role)) return []
     const children = () => (node.childIds ?? []).flatMap((id) => itemsOf(byId.get(id)))
-    if (node.ignored || node === root) return children()
+    if (node === root) return children()
+    // Chromium can repeat a value in StaticText descendants, even when
+    // the control itself has no AX value. Stop before walking its subtree.
+    const field = fields?.get(node.backendDOMNodeId)
+    const editor = property(node, 'editable') && !property(byId.get(node.parentId) ?? {}, 'editable')
+    if (secret(field) || ((field || editor || FIELD_ROLE.test(role)) && secret({ text: name }))) {
+      if (node.ignored) return []
+      return [{ node, role: PLAIN.has(role) ? 'textbox' : role, name, value: '', children: [] }]
+    }
+    if (node.ignored) return children()
     if (role === 'StaticText') return name ? [{ text: name }] : []
     // An editor of the page's own (contenteditable) with no role is still a
     // field, even empty: where its editing starts, as what is in it is
     // editable too.
-    const editor = property(node, 'editable') && !property(byId.get(node.parentId) ?? {}, 'editable')
     if (editor && PLAIN.has(role)) return [{ node, role: 'textbox', name, value: '', children: merged(children()) }]
     if (flattens(role, name)) return children()
     // A field's value stands for what is inside it: Chromium's own editor.
@@ -126,7 +137,7 @@ function snapshot(nodes, links = new Map(), from = 1) {
         // Too long for one line, it is written as text, in pieces.
         else if (!name && !inline && words.length <= MAX_NAME) { inline = words; children = [] }
       }
-      const href = links.get(node.backendDOMNodeId)
+      const href = links?.get(node.backendDOMNodeId)
       let ref = ''
       if (node.backendDOMNodeId !== undefined) {
         ref = `e${refs.size + 1}`
@@ -156,13 +167,25 @@ function snapshot(nodes, links = new Map(), from = 1) {
   return { text: shown.join('\n'), refs }
 }
 
-// Each link's address, by backendDOMNodeId, from the DevTools protocol's
+// Field hints and each link's address, by backendDOMNodeId, from the DevTools protocol's
 // DOM.getDocument (with depth -1): the href as the page resolved it, read
 // from `a` and `area` elements' attributes against `base`.
-function linksOf(root, base) {
+function metadataOf(root, base) {
+  const fields = new Map()
   const links = new Map()
   const visit = (node) => {
     if (!node) return
+    const tag = node.nodeName?.toLowerCase()
+    const attrs = node.attributes ?? []
+    const control = /^(input|select|textarea)$/.test(tag)
+    if (control || attrs.includes('contenteditable') || attrs.includes('role')) {
+      const hints = Object.create(null)
+      for (let i = 0; i < attrs.length; i += 2) hints[attrs[i]] = attrs[i + 1]
+      const { type, autocomplete, name, id, placeholder, title } = hints
+      if (control || hints.contenteditable !== undefined || FIELD_ROLE.test(hints.role)) {
+        fields.set(node.backendNodeId, { type, autocomplete, single: hints.maxlength === '1', text: [name, id, placeholder, title, hints['aria-label']].join(' ') })
+      }
+    }
     if (/^(a|area)$/i.test(node.nodeName ?? '') && node.attributes) {
       const at = node.attributes.indexOf('href')
       const href = at >= 0 && at % 2 === 0 ? node.attributes[at + 1] : null
@@ -172,11 +195,18 @@ function linksOf(root, base) {
         if (url.protocol !== 'javascript:') links.set(node.backendNodeId, clip(url.href, MAX_NAME))
       }
     }
-    for (const child of node.children ?? []) visit(child)
+    // Split codes often mark only the first digit for autofill.
+    const digits = []
+    for (const child of node.children ?? []) {
+      visit(child)
+      const field = fields.get(child.backendNodeId)
+      if (field?.single) digits.push(field)
+    }
+    if (digits.some(secret)) for (const digit of digits) digit.splitCode = true
     for (const child of node.shadowRoots ?? []) visit(child)
   }
   visit(root)
-  return links
+  return { links, fields }
 }
 
-module.exports = { snapshot, linksOf, MAX_LENGTH }
+module.exports = { snapshot, metadataOf, MAX_LENGTH }

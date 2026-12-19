@@ -70,3 +70,15 @@ test('its script is valid JavaScript, an expression to run as it is', () => {
   assert.ok(pageText.SCRIPT.includes(".split(/\\s+/)"))
   assert.ok(pageText.SCRIPT.includes(".replace(/\\s+/g, ' ')"))
 })
+
+test('field and selection filtering recognizes markup and normalized code labels independently', () => {
+  for (const about of [
+    { type: 'password' }, { autocomplete: 'section-a CURRENT-PASSWORD' },
+    { autocomplete: 'one-time-code' }, { autocomplete: 'billing cc-type' },
+    { text: '2FA' }, { text: 'login verification code' }, { text: '驗證碼' },
+    { text: 'Card number', autocomplete: 'tel' },
+  ]) {
+    assert.equal(pageText.textOf({ fields: [['Entry', 'private', about]] }), '')
+    assert.equal(pageText.selectionOf({ selection: 'private', selectedIn: about }), '')
+  }
+})

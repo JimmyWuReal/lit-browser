@@ -24,7 +24,7 @@
 //                   would (a search for anything that isn't one)
 //   describeError(tab)  what went wrong loading the tab's page, or null
 // Nothing here reads Lit's saved passwords, addresses or cards.
-const { snapshot, linksOf } = require('./snapshot')
+const { snapshot, metadataOf } = require('./snapshot')
 
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
 const ref = { type: 'string', description: 'The element’s ref from the latest snapshot, such as e12.' }
@@ -317,9 +317,9 @@ function createBrowserTools(agent) {
     const { page } = readable(tab)
     const [{ nodes }, { root }] = await Promise.all([
       cdp(page, 'Accessibility.getFullAXTree'),
-      cdp(page, 'DOM.getDocument', { depth: -1 }),
+      cdp(page, 'DOM.getDocument', { depth: -1, pierce: true }),
     ])
-    const { text, refs } = snapshot(nodes, linksOf(root, root.baseURL || page.getURL()), from)
+    const { text, refs } = snapshot(nodes, metadataOf(root, root.baseURL || page.getURL()), from)
     refsOf.set(page, refs)
     const error = agent.describeError(tab)
     return [

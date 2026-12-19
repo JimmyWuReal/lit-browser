@@ -243,6 +243,8 @@ const READ_PAGE = `<!doctype html><title>Read me</title>
 <input type="password" aria-label="Secret" value="hunter2secret">
 <input aria-label="Card" autocomplete="cc-number" value="4111111111111111">
 <input aria-label="Code" autocomplete="one-time-code" value="987654">
+<input aria-label="2FA" value="twofactorsecret">
+<input aria-label="Login verification code" value="loginsecret">
 <input aria-label="Ghost" value="ghostvalue" style="visibility: hidden">
 <input aria-label="Faint" value="faintvalue" style="opacity: 0">
 <label>Card number <input id="plain-card" value="5555444433331111"></label>
@@ -1924,6 +1926,11 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     // Only web pages.
     const file = await client.call('navigate', { url: 'file:///etc/hosts' })
     assert.equal(file.isError, true)
+    // Real AX values, including a card inside a closed shadow root.
+    const checkout = textOf(await client.call('navigate', { url: `${base}/read` }))
+    assert.match(checkout, /textbox "Code" \[ref=e\d+\]/)
+    assert.match(checkout, /ada@example.com/)
+    assert.doesNotMatch(checkout, /hunter2secret|•{3}|4111111111111111|987654|5555444433331111|4000056655665556|twofactorsecret|loginsecret|4321/)
     // A second tab, listed and picked.
     textOf(await client.call('open', { url: `${base}/page/Second` }))
     const listed = textOf(await client.call('tabs'))
@@ -2147,7 +2154,7 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   assert.equal(await chat.executeJavaScript("document.getElementById('page-title').textContent"), 'Read me')
   let run = await send('What is this?')
   assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Card number CVV Security code[^]*\n\nIn its fields:\nComment: Typed by hand\nSize: L\nShadow note: Shadow draft\nEmail: ada@example.com\n<\/page>$/)
-  for (const secret of ['hunter2secret', '4111111111111111', '987654', 'Hidden words', 'ghostvalue', 'faintvalue', '5555444433331111', ': 321', '4321', 'awayvalue', 'tinyvalue']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
+  for (const secret of ['hunter2secret', '4111111111111111', '987654', 'twofactorsecret', 'loginsecret', 'Hidden words', 'ghostvalue', 'faintvalue', '5555444433331111', ': 321', '4321', 'awayvalue', 'tinyvalue']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user:nth-last-child(2) .sent-page').textContent"), 'With “Read me”')
 
   // Text selected: the paperclip adds that, shown as an excerpt.

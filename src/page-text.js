@@ -4,8 +4,8 @@
 // the page again, which would miss what only the person's tab has: a page
 // they are signed in to, what they typed. Read in an isolated world of its
 // own (see runInFrame in src/frames.js), where the page can't stand in for
-// what the script calls, and never a password, a card's details or a
-// one-time code: by the field's type and autocomplete name in the page, and
+// what the script calls. Filter likely passwords, card details and
+// one-time codes by the field's type and autocomplete name in the page, and
 // in main by its words too, as Lit's card filling tells a card's fields
 // (kindOf in src/forms.js).
 // Plain Node, but for SCRIPT, so it is tested in test/page-text.test.js.
@@ -36,11 +36,25 @@ const SCRIPT = `(() => {
   const kept = (field) => !SKIPPED.test(field.type) && !SECRET.test(field.autocomplete || field.getAttribute('autocomplete') || '')
   let focused = document.activeElement
   while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
+  // Every field, in the document and the open shadow roots in it.
+  const all = []
+  const splitCodes = new Set()
+  const collect = (root) => {
+    for (const node of root.querySelectorAll('*')) {
+      if (node.matches('input, textarea, select')) {
+        all.push(node)
+        if (node.maxLength === 1 && SECRET.test(node.getAttribute('autocomplete'))) splitCodes.add(node.parentNode)
+      }
+      if (node.shadowRoot) collect(node.shadowRoot)
+    }
+  }
+  collect(document)
   const about = (field) => {
     const labelled = (field.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => id && field.getRootNode().getElementById?.(id)?.textContent)
     const said = [field.getAttribute('aria-label'), ...labelled, ...[...(field.labels || [])].map((label) => label.textContent)].filter(Boolean)
     const before = said.length ? '' : field.previousElementSibling?.textContent || ''
-    return { autocomplete: field.getAttribute('autocomplete') || '', type: field.type, tag: field.localName, text: [field.name, field.id, field.getAttribute('placeholder'), ...said, before.length < 60 ? before : ''].filter(Boolean).join(' ') }
+    const splitCode = field.maxLength === 1 && splitCodes.has(field.parentNode)
+    return { splitCode, autocomplete: field.getAttribute('autocomplete') || '', type: field.type, tag: field.localName, text: [field.name, field.id, field.getAttribute('placeholder'), field.title, ...said, before.length < 60 ? before : ''].filter(Boolean).join(' ') }
   }
   // With a field focused, the selection is the field's own, none in a
   // secret one or one the person can't see (a page can select in it): by its offsets, or where it has none (an email or number
@@ -80,15 +94,6 @@ const SCRIPT = `(() => {
     return copy.textContent
   }
   const labelOf = (field) => (flat(words(field.labels?.[0])) || flat(field.getAttribute('aria-label') || field.placeholder || field.name || field.id) || 'Field').slice(0, 80)
-  // Every field, in the document and the open shadow roots in it.
-  const all = []
-  const collect = (root) => {
-    for (const node of root.querySelectorAll('*')) {
-      if (node.matches('input, textarea, select')) all.push(node)
-      if (node.shadowRoot) collect(node.shadowRoot)
-    }
-  }
-  collect(document)
   const fields = []
   for (const field of all) {
     if (!kept(field) || !visible(field)) continue
@@ -126,14 +131,14 @@ function cut(text, most = MAX_TEXT, cutBefore = false) {
 const sent = (text) => cut(tidy(text), MAX_TEXT, String(text ?? '').length > RAW_MOST)
 
 // Words that say a field holds a secret, where kindOf finds nothing.
-const SECRET_WORDS = /\b(password|passcode|pin|otp|one time|2fa|mfa)\b/
-// Whether a field, as SCRIPT describes it (`about`), holds a card's details
-// or a secret: what is never sent. One not described is taken as safe, as
-// SCRIPT only leaves out what it filtered already.
+const SECRET_WORDS = /\b(password|passwd|pwd|passcode|pass code|pin|(?:t?otp|2 fa|mfa)(?:code)?|one time|(?:login|auth|authentication|sms|confirmation|verification|security) code)\b|密碼|密码|驗證碼|验证码/
+// Shared with browser snapshots. A site can disable autofill or give a
+// field an unrelated autocomplete token. Check its words independently.
 function secret(about) {
   if (!about || typeof about !== 'object') return false
-  const field = { autocomplete: String(about.autocomplete ?? ''), type: String(about.type ?? 'text'), tag: String(about.tag ?? 'input'), text: String(about.text ?? '') }
-  return Boolean(kindOf(field)?.kind.startsWith('cc-')) || SECRET_WORDS.test(words(field.text))
+  if (about.splitCode || /^password$/i.test(about.type) || /cc-|one-time-code|password/i.test(about.autocomplete)) return true
+  const text = String(about.text ?? '')
+  return SECRET_WORDS.test(words(text)) || Boolean(kindOf({ text })?.kind.startsWith('cc-'))
 }
 
 // The selection in an answer of SCRIPT, as sent, or '' when there is none,
