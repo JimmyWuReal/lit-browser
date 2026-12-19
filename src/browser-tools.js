@@ -295,7 +295,7 @@ function createBrowserTools(agent) {
       return answer
     } catch (error) {
       if (error instanceof ToolError) throw error
-      if (/no node|node .*not found|could not find node|cannot find context|detached/i.test(error.message)) throw new ToolError('That element is no longer on the page. Take a new snapshot.')
+      if (/no node|node .*not found|could not find node|cannot find context|detached from document/i.test(error.message)) throw new ToolError('That element is no longer on the page. Take a new snapshot.')
       throw error
     }
   }

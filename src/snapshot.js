@@ -76,8 +76,7 @@ function snapshot(nodes, links = new Map(), from = 1, refFor = null) {
   const byId = new Map(nodes.map((node) => [node.nodeId, node]))
   const root = nodes.find((node) => !node.parentId) ?? nodes[0]
   const refs = new Map()
-  let count = 0
-  const refOf = refFor ?? (() => `e${++count}`)
+  const refOf = refFor ?? (() => `e${refs.size + 1}`)
 
   // A node as items: { text } for the page's words, or { node, children }.
   function itemsOf(node) {
