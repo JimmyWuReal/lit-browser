@@ -16,13 +16,13 @@
     #profile { margin-left: auto; color: var(--soft); }
     #profile::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--profile); }
     h1 { font-size: 18px; line-height: 1.35; font-weight: 600; white-space: pre-wrap; margin: 12px 0 0; }
-    button, textarea { font: inherit; background: var(--raised); color: inherit; border: 1px solid var(--line); border-radius: 9px; padding: 7px 14px; }
+    button, textarea { font: inherit; background: var(--raised); color: inherit; border: 1px solid var(--line); border-radius: 999px; padding: 7px 16px; }
     button:enabled:hover { background: var(--hover-strong); border-color: var(--line-hover); }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    #options button { display: block; text-align: start; width: 100%; margin-top: 8px; padding: 10px 12px; overflow-wrap: anywhere; }
+    #options button { display: block; text-align: start; width: 100%; margin-top: 8px; padding: 10px 16px; border-radius: 20px; overflow-wrap: anywhere; }
     #options button:first-child { margin-top: 16px; }
     footer { padding-top: 0; }
-    textarea { resize: none; display: block; width: 100%; background: var(--bg); padding: 10px 12px; }
+    textarea { resize: none; display: block; width: 100%; background: transparent; padding: 10px 16px; border-radius: 20px; }
     p { margin: 10px 0 16px; color: var(--soft); font-size: 12px; }
     form { display: flex; align-items: center; gap: 8px; }
     small { color: var(--faint); margin-right: auto; }
@@ -83,6 +83,9 @@
       input.maxLength = maxAnswer
       input.placeholder = options.length ? 'Or type your own answer…' : 'Type your answer…'
       find('small').textContent = `Time limit · ${minutes} min`
+      // Once they click the window or come to it, they can type at once.
+      // Enter there sends nothing while it is empty.
+      input.focus()
       api.size(find('main').getBoundingClientRect().height)
     })
   </script>

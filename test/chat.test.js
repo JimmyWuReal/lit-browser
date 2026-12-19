@@ -30,6 +30,8 @@ test('Codex runs exec with JSON, outside Git too, reading the message from stdin
     'mcp_servers.lit.env={ELECTRON_RUN_AS_NODE="1", LIT_AGENT_SOCKET="/tmp/lit-x/a \\"b\\".sock"}',
     // A run can't ask the person, so Lit's tools are approved up front.
     'mcp_servers.lit.default_tools_approval_mode="approve"',
+    // Longer than any question of ask_user's waits.
+    'mcp_servers.lit.tool_timeout_sec=3660',
     'mcp_servers.lit.enabled=true',
   ])
   assert.throws(() => chat.argsFor('gemini'))
@@ -60,6 +62,7 @@ test('tool calls read as what was done, Lit’s as browsing', () => {
   assert.deepEqual(chat.toolLabel('Read', { file_path: '/a/b.txt' }), { label: 'Read', detail: '/a/b.txt' })
   assert.deepEqual(chat.toolLabel('mcp__lit__open', { url: 'news' }), { label: 'Opened', detail: 'news' })
   assert.deepEqual(chat.toolLabel('mcp__lit__snapshot', {}), { label: 'Read the page', detail: '' })
+  assert.deepEqual(chat.toolLabel('mcp__lit__ask_user', { question: 'Which?', options: ['a'] }), { label: 'Asked you', detail: 'Which?' })
   assert.deepEqual(chat.toolLabel('mcp__github__create_issue', { title: 'x' }), { label: 'github · create_issue', detail: '' })
   assert.deepEqual(chat.toolLabel('Mystery', null), { label: 'Mystery', detail: '' })
   assert.equal(chat.toolLabel('Bash', { command: 'x'.repeat(500) }).detail.length, 200)

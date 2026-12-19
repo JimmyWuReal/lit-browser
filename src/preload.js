@@ -1,5 +1,5 @@
 // The only bridge between Lit's own pages (the toolbar, the address bar's
-// suggestions, the background tab note, the command palette, the profile picker, the agent sidebar, and the Settings, History and Downloads popups) and the
+// suggestions, the background tab note, the command palette, the profile picker, an agent's question, the agent sidebar, and the Settings, History and Downloads popups) and the
 // main process. Web pages get src/page.js instead.
 const { contextBridge, ipcRenderer } = require('electron')
 
@@ -394,7 +394,11 @@ contextBridge.exposeInMainWorld('lit', {
     close: () => ipcRenderer.send('palette-close'),
     onOpen: (callback) => on('palette-open', callback),
   },
-  // Only the asking window has listeners for these messages.
+  // For an agent's question only (src/question.html). Its state is {
+  // question, options, name, sidebar, minutes, maxAnswer, profile: { name,
+  // color } }. `answer` takes { option }, its place, or { text }; `size`
+  // says how tall the page is, which shows the window. Only that window
+  // listens for these (src/questions.js).
   question: {
     get: () => ipcRenderer.invoke('question-get'),
     answer: (answer) => ipcRenderer.send('question-answer', answer),

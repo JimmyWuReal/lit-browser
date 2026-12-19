@@ -22,6 +22,9 @@
 // - ask(name, signal): asks the person whether to let the agent `name`
 //   control Lit, until `signal` aborts (the agent went); answers the
 //   profile picked, or null.
+// - askUser(question, signal): asks the person an agent's ask_user question
+//   in a window of its own, until `signal` aborts; answers the tool's result
+//   (src/questions.js).
 // - createWindow(options): opens a window, as main does; isOpen(controls):
 //   whether one is still open.
 // - version: Lit's version, for the agent.

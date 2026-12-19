@@ -10,6 +10,7 @@
 // the run's own (openDoor in src/agents.js).
 // Plain Node, so it is tested in test/chat.test.js.
 const childProcess = require('node:child_process')
+const { WAITS } = require('./questions')
 
 // The agents the sidebar can chat with: their name, their command, and the
 // setting that holds the model each answers with ('' for the agent's own
@@ -23,6 +24,9 @@ const AGENTS = {
 // The MCP server name Lit's browser tools go by, so they read as
 // mcp__lit__open and the like, as when someone adds Lit themselves.
 const SERVER = 'lit'
+// Codex gives up on a tool after a minute, so it gets longer than any
+// question waits (ask_user in src/questions.js), in seconds.
+const TOOL_TIME = (Math.max(...WAITS) + 1) * 60
 
 // How long a run asked to stop gets before it is killed, in milliseconds.
 const STOP_TIME = 3000
@@ -57,6 +61,7 @@ function argsFor(agent, { session = null, lit = null, model = '' } = {}) {
           `mcp_servers.${SERVER}.args=${JSON.stringify(lit.args)}`,
           `mcp_servers.${SERVER}.env={${Object.entries(lit.env).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join(', ')}}`,
           `mcp_servers.${SERVER}.default_tools_approval_mode="approve"`,
+          `mcp_servers.${SERVER}.tool_timeout_sec=${TOOL_TIME}`,
           `mcp_servers.${SERVER}.enabled=true`,
         ].flatMap((value) => ['-c', value])
       // Codex won't take one turned off with no command.
@@ -79,9 +84,9 @@ const VERBS = {
 const UNSHOWN = new Set(['ToolSearch'])
 const BROWSER_VERBS = {
   open: 'Opened', navigate: 'Went to', snapshot: 'Read the page', click: 'Clicked', type: 'Typed',
-  press: 'Pressed', screenshot: 'Took a screenshot', tabs: 'Looked at its tabs',
+  press: 'Pressed', screenshot: 'Took a screenshot', tabs: 'Looked at its tabs', ask_user: 'Asked you',
 }
-const DETAILS = ['command', 'file_path', 'notebook_path', 'path', 'pattern', 'url', 'query', 'key', 'text', 'description']
+const DETAILS = ['command', 'file_path', 'notebook_path', 'path', 'pattern', 'url', 'query', 'key', 'text', 'question', 'description']
 
 function toolLabel(name, input) {
   const detail = DETAILS.map((key) => input?.[key]).find((value) => typeof value === 'string' && value.trim()) ?? ''

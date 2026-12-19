@@ -742,7 +742,10 @@ async function askAgent(name, signal) {
   const choices = profiles.filter((profile) => !profile.deleted)
   const allow = choices.length > 1 ? choices.map((profile) => `Allow as ${profile.name}`) : ['Allow']
   app.focus({ steal: true })
-  const parent = BrowserWindow.getFocusedWindow() ?? [...openWindows].at(-1)?.win
+  // Not on another agent's question (src/questions.js), which can close by
+  // itself and take this with it.
+  const focused = BrowserWindow.getFocusedWindow()
+  const parent = focused && (focused === picker || controlsOf(focused)) ? focused : [...openWindows].at(-1)?.win
   const { response } = await dialog.showMessageBox(...(parent ? [parent] : []), {
     type: 'question',
     buttons: [...allow, 'Don’t Allow'],

@@ -16,20 +16,71 @@ test('questions and choices are bounded, distinct and plain text', () => {
   assert.equal(answerOf(asked, { text: ' other ' }), 'The person answered: "other"')
 })
 
+// Electron's BrowserWindow, as far as a question uses it: `last` is the one
+// opened last, with the options it was given.
+function fakeWindows() {
+  class BrowserWindow extends EventEmitter {
+    constructor(options) {
+      super()
+      this.options = options
+      this.destroyed = false
+      this.webContents = Object.assign(new EventEmitter(), { ipc: Object.assign(new EventEmitter(), { handle() {} }), setWindowOpenHandler() {} })
+      BrowserWindow.last = this
+    }
+    async loadFile() {}
+    isDestroyed() { return this.destroyed }
+    destroy() { this.destroyed = true; this.emit('closed') }
+    close() { this.destroy() }
+  }
+  const askUser = createQuestions({ BrowserWindow, windowColor: () => '#fff' })
+  const stop = new AbortController()
+  const ask = (extra) => {
+    const result = askUser({ profile: { settings: { agentQuestionWait: 5 } }, args: { question: 'Which?', options: ['a', 'b'] }, ...extra }, stop.signal)
+    return { result, win: BrowserWindow.last }
+  }
+  return { ask, stop }
+}
+
 test('the profile timeout closes the question and returns no answer', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  let closed = false
-  class BrowserWindow extends EventEmitter {
-    webContents = Object.assign(new EventEmitter(), { ipc: Object.assign(new EventEmitter(), { handle() {} }), setWindowOpenHandler() {} })
-    async loadFile() {}
-    isDestroyed() { return closed }
-    destroy() { closed = true }
-  }
-  const ask = createQuestions({ BrowserWindow, windowColor: () => '#fff' })
-  const result = ask({ profile: { settings: { agentQuestionWait: 5 } }, args: { question: 'Which?' } }, new AbortController().signal)
+  const { result, win } = fakeWindows().ask()
   t.mock.timers.tick(299999)
-  assert.equal(closed, false)
+  assert.equal(win.destroyed, false)
   t.mock.timers.tick(1)
-  assert.equal(closed, true)
+  assert.equal(win.destroyed, true)
   assert.ok((await result).isError)
+})
+
+test('an answer closes the question, and one it can’t take leaves it open', async () => {
+  const { result, win } = fakeWindows().ask()
+  win.webContents.ipc.emit('question-answer', {}, { option: 9 })
+  assert.equal(win.destroyed, false)
+  win.webContents.ipc.emit('question-answer', {}, { option: 1 })
+  assert.equal(win.destroyed, true)
+  assert.deepEqual(await result, { content: [{ type: 'text', text: 'The person picked: "b"' }] })
+})
+
+test('Cancel, ⌘W and the agent going each close the question unanswered', async () => {
+  const { ask, stop } = fakeWindows()
+  const cancelled = ask()
+  cancelled.win.webContents.ipc.emit('question-cancel', {})
+  const closed = ask()
+  let prevented = false
+  closed.win.webContents.emit('before-input-event', { preventDefault() { prevented = true } }, { type: 'keyDown', key: 'w', meta: true })
+  assert.ok(prevented)
+  const gone = ask()
+  stop.abort()
+  for (const { result, win } of [cancelled, closed, gone]) {
+    assert.equal(win.destroyed, true)
+    assert.ok((await result).isError)
+  }
+})
+
+test('a question shows over the agent’s window, unless that is minimized', async () => {
+  const { ask, stop } = fakeWindows()
+  const parent = (minimized) => ({ isDestroyed: () => false, isMinimized: () => minimized })
+  const over = parent(false)
+  assert.equal(ask({ parent: over }).win.options.parent, over)
+  assert.equal(ask({ parent: parent(true) }).win.options.parent, undefined)
+  stop.abort()
 })

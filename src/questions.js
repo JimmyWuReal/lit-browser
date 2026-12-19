@@ -1,5 +1,10 @@
-// Each ask_user call owns a non-modal Lit window. It can be the first
-// tool used, before the agent has a window or tabs of its own.
+// Questions agents ask the person, with the ask_user tool (ASK_TOOL, served
+// by src/agents.js). Each opens a non-modal window of Lit's own
+// (src/question.html), never a web page, saying which agent asks and as
+// which profile. It can be the first tool used, before the agent has a
+// window or tabs. It closes once answered or cancelled, as its time runs
+// out (the Wait for answers setting), or as `signal` aborts: the agent
+// cancelled the call, was stopped or went.
 const path = require('node:path')
 
 // How long a question waits for an answer, in minutes: the choices for the
@@ -71,7 +76,10 @@ function createQuestions({ BrowserWindow, preload, windowColor, colorOf }) {
     if (signal.aborted || parent?.isDestroyed()) return unanswered('Cancelled.')
     const minutes = profile.settings.agentQuestionWait ?? WAIT
     const win = new BrowserWindow({
-      width: 440, height: 320, useContentSize: true, show: false, parent,
+      width: 440, height: 320, useContentSize: true, show: false,
+      // Over the agent's window, unless that is in the Dock, where the
+      // question would stay out of sight with it.
+      parent: parent?.isMinimized() ? undefined : parent,
       resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
       title: 'Lit • Agent question', titleBarStyle: 'hiddenInset',
       backgroundColor: windowColor(), webPreferences: { preload },
@@ -79,6 +87,12 @@ function createQuestions({ BrowserWindow, preload, windowColor, colorOf }) {
     const contents = win.webContents
     contents.on('will-navigate', (event) => event.preventDefault())
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    // ⌘W, which the menu keeps for tabs.
+    contents.on('before-input-event', (event, { type, key, meta }) => {
+      if (type !== 'keyDown' || !meta || key.toLowerCase() !== 'w') return
+      event.preventDefault()
+      win.close()
+    })
 
     return new Promise((resolve) => {
       const timer = setTimeout(() => finish(unanswered(`No answer within ${minutes} minutes.`)), minutes * 60_000)
