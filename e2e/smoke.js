@@ -1676,7 +1676,13 @@ test('an extension blocks with its rules, runs user scripts, and has its shortcu
 chrome.commands.onCommand.addListener((name) => chrome.action.setBadgeText({ text: name === 'mark' ? 'C' : '?' }))
 Promise.all([
   chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [2], addRules: [{ id: 2, action: { type: 'block' }, condition: { urlFilter: '/script/dynamic', resourceTypes: ['xmlhttprequest'] } }] }),
-  chrome.userScripts.configureWorld({ messaging: true }).then(() => chrome.userScripts.unregister()).then(() => chrome.userScripts.register([{ id: 'mark', matches: ['http://127.0.0.1/*'], js: [{ code: "chrome.runtime.sendMessage('hello').then((answer) => { document.documentElement.dataset.userScript = answer })" }] }])),
+  chrome.userScripts.configureWorld({ messaging: true }).then(() => chrome.userScripts.unregister()).then(() => chrome.userScripts.register([
+    { id: 'mark', matches: ['http://127.0.0.1/*'], js: [{ code: "chrome.runtime.sendMessage('hello').then((answer) => { document.documentElement.dataset.userScript = answer })" }] },
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: 'world' + i, worldId: 'world' + i, matches: ['http://127.0.0.1/*'],
+      js: [{ code: "globalThis.userScriptRan = true; document.documentElement.dataset.worlds = Number(document.documentElement.dataset.worlds || 0) + 1" }],
+    })),
+  ])),
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }),
 ]).then(() => chrome.action.setTitle({ title: 'ready' }), (error) => chrome.action.setTitle({ title: 'failed: ' + error.message }))`,
     'panel.html': '<!doctype html><title>Lit Blocker Panel</title>',
@@ -1697,6 +1703,11 @@ Promise.all([
     assert.ok(!served.includes('/script/static') && !served.includes('/script/dynamic') && served.includes('/script/fine'))
     // Its user script ran in the page and heard back from it.
     assert.equal(await waitFor(() => page.executeJavaScript('document.documentElement.dataset.userScript'), 'the user script'), 'hello back')
+    // None of the named worlds shares Lit's checks, video, page text or translation globals.
+    await waitFor(() => page.executeJavaScript('document.documentElement.dataset.worlds === "4"'), 'four named worlds')
+    for (const world of [1001, 1002, 1003, 1004]) {
+      assert.equal(await page.executeJavaScriptInIsolatedWorld(world, [{ code: 'globalThis.userScriptRan' }]), undefined)
+    }
     // Its shortcut, in the menu, reaches it.
     clickMenu('Lit Blocker: Mark', win)
     assert.equal((await waitFor(async () => (await button())?.badge, 'the shortcut')), 'C')
