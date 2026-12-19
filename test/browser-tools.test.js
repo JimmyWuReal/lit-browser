@@ -13,7 +13,20 @@ class FakePage extends EventEmitter {
     this.destroyed = false
     this.loading = false
     this.commands = []
+    // Its back/forward list: each entry's address, and whether moving to
+    // it stays in the same document (a #hash or pushState).
+    this.entries = [{ url }]
+    this.index = 0
+    this.reloads = 0
     const page = this
+    this.navigationHistory = {
+      getActiveIndex: () => page.index,
+      getEntryAtIndex: (index) => (page.entries[index] ? { url: page.entries[index].url, title: '' } : null),
+      goToIndex(index) {
+        page.index = index
+        page.go(page.entries[index].url, page.entries[index].sameDocument)
+      },
+    }
     const debuggerEvents = new EventEmitter()
     this.debugger = Object.assign(debuggerEvents, {
       attached: false,
@@ -28,6 +41,18 @@ class FakePage extends EventEmitter {
     })
   }
 
+  // Goes to `url` as Chromium would tell of it: a navigation starts, then
+  // a load stops unless it stayed in the document.
+  go(url, sameDocument = false) {
+    this.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: sameDocument })
+    this.url = url
+    if (sameDocument) this.emit('did-navigate-in-page', {}, url, true)
+    else setImmediate(() => this.emit('did-stop-loading'))
+  }
+  reload() {
+    this.reloads++
+    this.go(this.url)
+  }
   isDestroyed() { return this.destroyed }
   getURL() { return this.url }
   getTitle() { return this.title }
@@ -83,8 +108,10 @@ function fakeAgent(answers) {
       return tab
     },
     navigate(tab, url) {
-      tab.page.url = url
-      setImmediate(() => tab.page.emit('did-stop-loading'))
+      const { page } = tab
+      page.entries = [...page.entries.slice(0, page.index + 1), { url }]
+      page.index++
+      page.go(url)
     },
     resolve: (input) => (/^[a-z]+:/i.test(input) ? input : `https://${input}`),
     describeError: () => null,
@@ -135,6 +162,54 @@ test('navigate loads in the current tab, or opens one', async () => {
   text(await tools.call('navigate', { url: 'https://two.example/' }))
   assert.equal(agent.list.length, 1)
   assert.equal(agent.list[0].page.url, 'https://two.example/')
+})
+
+test('navigate requires exactly one address or valid history action', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  for (const args of [{}, { go: 'home' }, { go: null }, { url: 'example.com', go: 'back' }, { go: 'reload' }]) {
+    assert.equal((await tools.call('navigate', args)).isError, true)
+  }
+  assert.equal(agent.list.length, 0)
+})
+
+test('navigate steps through the current tab and reloads it in place', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  const go = (go) => tools.call('navigate', { go })
+  await tools.call('navigate', { url: 'one.example' })
+  assert.equal((await go('back')).isError, true)
+  await tools.call('navigate', { url: 'two.example' })
+  const { page } = agent.now
+  page.entries[0].sameDocument = true
+  assert.match(text(await go('back')), /Page URL: https:\/\/one.example/)
+  assert.match(text(await go('forward')), /Page URL: https:\/\/two.example/)
+  assert.equal((await go('forward')).isError, true)
+  assert.match(text(await go('reload')), /Page URL: https:\/\/two.example/)
+  assert.equal(page.reloads, 1)
+  assert.equal(agent.list.length, 1)
+  assert.equal(page.listenerCount('did-navigate-in-page'), 0)
+  assert.equal(page.listenerCount('did-stop-loading'), 0)
+})
+
+test('navigate refuses internal history entries before moving or reloading', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'example.com' })
+  const { page } = agent.now
+  for (const url of ['file:///secret', 'chrome-extension://secret/', 'about:blank', 'data:text/html,secret']) {
+    page.entries = [{ url }, { url: page.url }, { url }]
+    page.index = 1
+    for (const go of ['back', 'forward']) {
+      const result = await tools.call('navigate', { go })
+      assert.equal(result.isError, true)
+      assert.doesNotMatch(result.content[0].text, /secret/)
+      assert.equal(page.index, 1)
+    }
+  }
+  page.url = page.entries[1].url = 'file:///secret'
+  assert.equal((await tools.call('navigate', { go: 'reload' })).isError, true)
+  assert.equal(page.reloads, 0)
 })
 
 test('click lands in the middle of the element, by its ref', async () => {

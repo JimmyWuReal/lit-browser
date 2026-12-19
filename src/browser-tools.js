@@ -45,8 +45,11 @@ const TOOLS = [
   },
   {
     name: 'navigate',
-    description: 'Loads an address in the current tab (opening one if you have none), and answers its snapshot once it loads.',
-    inputSchema: object({ url: { type: 'string', description: 'A web address, or words to search for.' } }, ['url']),
+    description: 'Give exactly one of `url` or `go`. Load an address in the current tab (opening one if needed), or go back, go forward or reload in place. Returns a fresh snapshot.',
+    inputSchema: object({
+      url: { type: 'string', description: 'A web address, or words to search for.' },
+      go: { type: 'string', enum: ['back', 'forward', 'reload'], description: 'Instead of `url`: back or forward one page in the current tab’s history, or reload its page.' },
+    }),
   },
   {
     name: 'snapshot',
@@ -425,6 +428,42 @@ function createBrowserTools(agent) {
     if (submit) await press(page, 'Enter')
   }
 
+  // Go to the exact entry we checked. Chromium's Back can skip entries
+  // that the page added without a user gesture.
+  async function step(go) {
+    if (!['back', 'forward', 'reload'].includes(go)) throw new ToolError('`go` is back, forward or reload.')
+    const tab = current()
+    const { page } = tab
+    const list = page.navigationHistory
+    const index = list.getActiveIndex() + (go === 'back' ? -1 : go === 'forward' ? 1 : 0)
+    const entry = index >= 0 && list.getEntryAtIndex(index)
+    if (!entry) throw new ToolError(`This tab has no page to go ${go} to.`)
+    if (!/^https?:/i.test(entry.url)) throw new ToolError('Agents can only navigate to web pages (http and https).')
+
+    // A pushState or hash traversal can finish without a load, even at
+    // the very same URL. Listen before moving and let popstate handlers run.
+    const { promise, resolve: finish, reject } = Promise.withResolvers()
+    const moved = (_event, _url, main) => { if (main) finish() }
+    page.on('did-navigate-in-page', moved)
+    page.on('did-stop-loading', finish)
+    page.on('destroyed', finish)
+    const timer = setTimeout(() => reject(new ToolError('Navigation timed out. Take a new snapshot.')), LOAD_TIME)
+    try {
+      if (go === 'reload') page.reload()
+      else list.goToIndex(index)
+      await promise
+    } finally {
+      clearTimeout(timer)
+      page.removeListener('did-navigate-in-page', moved)
+      page.removeListener('did-stop-loading', finish)
+      page.removeListener('destroyed', finish)
+    }
+    await sleep(SETTLE_TIME)
+    if (page.isDestroyed()) throw new ToolError('The tab closed.')
+    if (list.getActiveIndex() !== index) throw new ToolError('The tab didn’t reach that history entry. Take a new snapshot.')
+    return read(tab)
+  }
+
   const reply = (text) => ({ content: [{ type: 'text', text }] })
 
   const handlers = {
@@ -449,7 +488,12 @@ function createBrowserTools(agent) {
       await loadEnd(tab.page)
       return reply(await read(tab))
     },
-    async navigate({ url }) {
+    async navigate({ url, go }) {
+      if (go !== undefined) {
+        if (url !== undefined) throw new ToolError('Give `url` or `go`, not both.')
+        return reply(await step(go))
+      }
+      if (url === undefined) throw new ToolError('Give `url`, an address to open, or `go`.')
       const target = address(url)
       const tab = agent.current()
       if (!tab || tab.page.isDestroyed()) return handlers.open({ url: target })

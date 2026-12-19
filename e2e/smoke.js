@@ -1892,6 +1892,22 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     const sized = textOf(await client.call('navigate', { url: `${base}/agent` }))
     const sent = textOf(await client.call('type', { ref: refOf(sized, 'combobox "Size"'), text: 'L', submit: true }))
     assert.match(sent, /- Page URL: .*\/page\/Greeted\?name=old&size=L&via=send/)
+    // Return to the form and forward to its result, all in one tab.
+    const go = async (go) => textOf(await client.call('navigate', { go }))
+    assert.match(await go('back'), /heading "Agent page"/)
+    assert.match(await go('forward'), /Page Title: Greeted/)
+    await go('back')
+    // Same URL, different history state. Only popstate changes the heading.
+    const form = await pageAt(`${base}/agent`)
+    await form.executeJavaScript(`
+      history.pushState('detail', '')
+      onpopstate = event => document.querySelector('h1').textContent = event.state || 'Results'
+      undefined
+    `)
+    assert.match(await go('back'), /heading "Results"/)
+    assert.match(await go('forward'), /heading "detail"/)
+    assert.match(await go('reload'), /heading "Agent page"/)
+    assert.equal((await state(agentWindow)).tabs.length, 1)
     // A page can't go full screen in an agent's tab, where it would hide Stop.
     const full = textOf(await client.call('navigate', { url: `${base}/agent` }))
     await client.call('click', { ref: refOf(full, 'button "Full screen"') })
