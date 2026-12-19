@@ -200,14 +200,16 @@ function snapshot(nodes, links = new Map(), from = 1, query = '') {
 // the ancestors of them all, in page order, under their line numbers in the
 // whole snapshot. `matches` are indexes into `lines`, and `parents` holds
 // the index of each line's parent. At MAX_SEARCH it stops between matches,
-// so each comes with all of its context, saying where to search on `from`.
-// Only a first match too deep to fit is cut, its farthest context first.
+// so each comes with all of its context, saying where to search on `from`;
+// a match left for then may show as context, unmarked, so each is marked
+// once. Only a first match too deep to fit is cut, farthest context first.
 function search(lines, parents, matches, from) {
   if (!matches.length) return `# No matches from line ${from} onward (${lines.length} lines).`
   const shown = new Map()
   // Reserve space for the heading and continuation hint.
   let left = MAX_SEARCH - 200
   let next
+  const hits = new Set()
   for (const match of matches) {
     const group = new Set([match])
     for (let distance = 1; distance <= AROUND; distance += 1) {
@@ -222,13 +224,13 @@ function search(lines, parents, matches, from) {
     // Each line is sent with its mark, a space and a line break.
     const length = added.reduce((sum, [, line]) => sum + line.length + 3, 0)
     if (shown.size && length > left) { next = match + 1; break }
+    hits.add(match)
     for (const [index, line] of added) {
       if (line.length + 3 > left) break
       shown.set(index, line)
       left -= line.length + 3
     }
   }
-  const hits = new Set(matches)
   const out = [`# Matching lines from ${from}: ${matches.length} (* marks a match)`]
   for (const index of [...shown.keys()].sort((a, b) => a - b)) {
     out.push(`${hits.has(index) ? '*' : ' '} ${shown.get(index)}`)

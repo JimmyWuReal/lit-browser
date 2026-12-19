@@ -215,26 +215,24 @@ test('a search shows the matching part of long fields and caps even deep context
   }
 })
 
-test('paging a dense search reaches every match, each with its context', () => {
+test('paging a dense search marks each match once, with its context', () => {
   const rows = Array.from({ length: 600 }, (_, i) => ['button', 'Go ' + i + 'x'.repeat(i % 90)])
   const nodes = tree(['RootWebArea', '', {}, ...rows])
-  const seen = new Set()
+  const seen = []
   let from = 1
   while (from) {
     const { text } = snapshot(nodes, new Map(), from, 'go')
     assert.ok(text.length <= MAX_SEARCH)
     const hits = [...text.matchAll(/^\* (\d+) /gm)].map((match) => Number(match[1]))
     assert.equal(hits[0], from)
-    for (const hit of hits) seen.add(hit)
+    seen.push(...hits)
     const next = Number(text.match(/from: (\d+)/)?.[1])
-    if (next) {
-      assert.ok(next > from)
-      // The last match before the cut still has both lines after it.
-      assert.ok(hits.includes(next + 1))
-    }
+    // The last match before the cut still has both lines after it, which
+    // the next search marks.
+    if (next) assert.match(text, new RegExp(`\\n {2}${next} - button.*\\n {2}${next + 1} - button`))
     from = next
   }
-  assert.deepEqual([...seen], rows.map((_, i) => i + 1))
+  assert.deepEqual(seen, rows.map((_, i) => i + 1))
   assert.match(snapshot(nodes, new Map(), 601, 'go').text, /^# No matches/)
 })
 
