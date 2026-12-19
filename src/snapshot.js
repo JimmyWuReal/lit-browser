@@ -137,7 +137,8 @@ function snapshot(nodes, links = new Map(), from = 1, query = '') {
     return (start ? '…' : '') + clip(text.slice(start), MAX_NAME)
   }
   function write(items, depth, parent) {
-    const indent = '  '.repeat(literal ? Math.min(depth, 12) : depth)
+    // In a search, capped so that indentation alone can't use up its room.
+    const indent = '  '.repeat(literal ? Math.min(depth, 40) : depth)
     for (const item of items) {
       if (item.text !== undefined) {
         let offset = 0
