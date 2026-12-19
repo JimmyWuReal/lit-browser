@@ -294,6 +294,8 @@ An agent can’t use your other tabs or windows, private windows, Lit’s own pa
 | `navigate` | Loads an address in the current tab |
 | `snapshot` | The page as an accessibility tree, as Playwright MCP gives it: each element’s role, name and state, with a ref such as `e12`, and where each link goes; a long page is cut, and `from` reads on from a line |
 | `click` | Clicks an element, by ref, in its middle once it is in view; refused, saying what is in the way, if something covers it |
+| `hover` | Moves the pointer over an element, by ref, in its middle once it is in view, as to open a menu; refused like `click` if something covers it |
+| `scroll` | Turns the wheel in a `direction` of `down` (default), `up`, `right` or `left` by a `distance` in pixels (most of a screen by default, at most 10,000), over the middle of the page or over a list or box inside it, by ref |
 | `type` | Replaces a field’s text, by ref, or picks the option of a select; `submit` presses Enter after (for a select, submits its form) |
 | `press` | Presses a key (`Enter`, `Shift+Tab`, `Meta+a`) on an element, by ref, or on whatever has focus |
 | `screenshot` | A PNG of what the current tab shows |

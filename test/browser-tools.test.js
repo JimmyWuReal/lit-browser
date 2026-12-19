@@ -97,7 +97,7 @@ const text = (result) => {
 }
 
 test('the tools are described for MCP, each with an object schema', () => {
-  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'hover', 'scroll', 'type', 'press', 'screenshot'])
   for (const tool of TOOLS) {
     assert.equal(tool.inputSchema.type, 'object')
     assert.ok(tool.description.length > 20)
@@ -172,6 +172,61 @@ test('a click on an element under another is refused, saying what is over it', a
   assert.equal(refused.isError, true)
   assert.match(refused.content[0].text, /couldn’t tell what is at/)
   assert.deepEqual(unknown.list[0].page.sent('Input.dispatchMouseEvent').map(({ type }) => type), ['mouseMoved'])
+})
+
+test('hover moves the pointer to the element’s middle, and presses nothing', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  text(await tools.call('hover', { ref: 'e2' }))
+  assert.deepEqual(page.sent('DOM.scrollIntoViewIfNeeded'), [{ backendNodeId: 30 }])
+  assert.deepEqual(page.sent('Input.dispatchMouseEvent').map(({ type, x, y }) => [type, x, y]), [['mouseMoved', 20, 30]])
+  // Under something else, it says what has the pointer instead.
+  const covered = fakeAgent({ 'DOM.getNodeForLocation': { backendNodeId: 99 }, 'Runtime.callFunctionOn': { result: { value: '<div class="menu">' } } })
+  const coveredTools = createBrowserTools(covered)
+  await coveredTools.call('open', { url: 'https://example.com/' })
+  assert.match((await coveredTools.call('hover', { ref: 'e2' })).content[0].text, /would take the pointer: <div class="menu">/)
+  assert.match((await tools.call('hover', { ref: 'e9' })).content[0].text, /no e9/)
+})
+
+test('scroll turns the wheel over the page or a ref and answers a snapshot', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  assert.match(text(await tools.call('scroll')), /- heading "Hello"/)
+  text(await tools.call('scroll', { direction: 'left', distance: 10_000 }))
+  text(await tools.call('scroll', { direction: 'up', ref: 'e2' }))
+  text(await tools.call('scroll', { direction: 'right', distance: 1 }))
+  assert.deepEqual(page.sent('DOM.scrollIntoViewIfNeeded'), [{ backendNodeId: 30 }])
+  assert.deepEqual(page.sent('Input.dispatchMouseEvent'), [
+    { type: 'mouseWheel', x: 400, y: 300, deltaX: 0, deltaY: 480 },
+    { type: 'mouseWheel', x: 400, y: 300, deltaX: -10000, deltaY: 0 },
+    { type: 'mouseWheel', x: 20, y: 30, deltaX: 0, deltaY: -16 },
+    { type: 'mouseWheel', x: 400, y: 300, deltaX: 1, deltaY: 0 },
+  ])
+})
+
+test('scroll rejects invalid directions, distances and refs before input', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  for (const args of [{ distance: 0 }, { distance: 10_001 }, { distance: 2.5 }, { distance: '100' }, { direction: 'sideways' }, { ref: 'e99' }]) {
+    assert.equal((await tools.call('scroll', args)).isError, true, JSON.stringify(args))
+  }
+  assert.deepEqual(agent.list[0].page.sent('Input.dispatchMouseEvent'), [])
+})
+
+test('once released, a scroll still aiming turns no wheel', async () => {
+  const agent = fakeAgent({ 'DOM.getNodeForLocation': () => {
+    tools.release()
+    return { backendNodeId: 30 }
+  } })
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  assert.match((await tools.call('scroll', { ref: 'e2' })).content[0].text, /stopped you/)
+  assert.deepEqual(agent.list[0].page.sent('Input.dispatchMouseEvent'), [])
 })
 
 test('refs are checked against the latest snapshot', async () => {

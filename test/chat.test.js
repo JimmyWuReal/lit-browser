@@ -60,6 +60,8 @@ test('tool calls read as what was done, Lit’s as browsing', () => {
   assert.deepEqual(chat.toolLabel('Read', { file_path: '/a/b.txt' }), { label: 'Read', detail: '/a/b.txt' })
   assert.deepEqual(chat.toolLabel('mcp__lit__open', { url: 'news' }), { label: 'Opened', detail: 'news' })
   assert.deepEqual(chat.toolLabel('mcp__lit__snapshot', {}), { label: 'Read the page', detail: '' })
+  assert.equal(chat.toolLabel('mcp__lit__hover', {}).label, 'Hovered')
+  assert.equal(chat.toolLabel('mcp__lit__scroll', {}).label, 'Scrolled')
   assert.deepEqual(chat.toolLabel('mcp__github__create_issue', { title: 'x' }), { label: 'github · create_issue', detail: '' })
   assert.deepEqual(chat.toolLabel('Mystery', null), { label: 'Mystery', detail: '' })
   assert.equal(chat.toolLabel('Bash', { command: 'x'.repeat(500) }).detail.length, 200)

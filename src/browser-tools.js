@@ -1,7 +1,7 @@
 // The browser tools an agent drives Lit with: list, open and navigate its
-// tabs, read a page as a snapshot (src/snapshot.js), click, type and press
-// keys on what the snapshot names by ref, and take a screenshot. They drive
-// each page in Lit's own process, through the DevTools protocol of its
+// tabs, read a page as a snapshot (src/snapshot.js), click, hover, scroll,
+// type and press keys on what the snapshot names by ref, and take a
+// screenshot. They drive each page in Lit's own process, through the DevTools protocol of its
 // WebContents (`webContents.debugger`), with no debugging port open to
 // anyone else; its input events reach a page even in a window out of sight.
 //
@@ -29,6 +29,7 @@ const { snapshot, linksOf } = require('./snapshot')
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
 const ref = { type: 'string', description: 'The element’s ref from the latest snapshot, such as e12.' }
 
+const MAX_SCROLL = 10_000
 const TOOLS = [
   {
     name: 'tabs',
@@ -58,6 +59,20 @@ const TOOLS = [
     name: 'click',
     description: 'Clicks an element of the current tab’s page, scrolling it into view first, and answers the page’s snapshot after.',
     inputSchema: object({ ref }, ['ref']),
+  },
+  {
+    name: 'hover',
+    description: 'Moves the pointer over an element of the current tab’s page, scrolling it into view first, as to open a menu or show a tooltip, and answers the page’s snapshot after.',
+    inputSchema: object({ ref }, ['ref']),
+  },
+  {
+    name: 'scroll',
+    description: 'Scrolls the current tab’s page, or with `ref` a list or box inside it that scrolls on its own, as a mouse wheel over it would, and answers the page’s snapshot after.',
+    inputSchema: object({
+      direction: { type: 'string', enum: ['down', 'up', 'right', 'left'], description: 'Which way to scroll. Down if left out.' },
+      distance: { type: 'integer', minimum: 1, maximum: MAX_SCROLL, description: 'How far, in CSS pixels. Leave it out for most of a screen (or of the element given).' },
+      ref: { ...ref, description: 'An element to scroll with the wheel over it, by its ref from the latest snapshot. Leave it out for the middle of the page.' },
+    }),
   },
   {
     name: 'type',
@@ -383,32 +398,68 @@ function createBrowserTools(agent) {
     await cdp(page, 'DOM.focus', { backendNodeId })
   }
 
-  // Clicks the element's middle, once it is in view, unless something else
-  // is over it there as the button goes down (after the pointer moves
-  // there, which can open a menu over it).
-  async function click(page, backendNodeId) {
+  // Aim at a visible middle. Click moves first and checks again where the
+  // button will go down, since moving the pointer can open a menu. Hover
+  // checks before moving so the menu it opens doesn't count as a cover.
+  async function aim(page, backendNodeId, what) {
     await cdp(page, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
+    await painted(page)
     const { quads } = await cdp(page, 'DOM.getContentQuads', { backendNodeId })
     const { cssLayoutViewport: view } = await cdp(page, 'Page.getLayoutMetrics')
-    const points = (quads ?? []).map((quad) => ({ x: (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y: (quad[1] + quad[3] + quad[5] + quad[7]) / 4 }))
-    const point = points.find(({ x, y }) => x >= 0 && y >= 0 && (!view || (x < view.clientWidth && y < view.clientHeight))) ?? points[0]
-    if (!point) throw new ToolError('That element takes up no room on the page, so it can’t be clicked.')
-    const x = Math.round(point.x)
-    const y = Math.round(point.y)
-    const mouse = (type) => cdp(page, 'Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 })
-    await painted(page)
-    await mouse('mouseMoved')
-    await painted(page)
+    const boxes = (quads ?? []).map((quad) => {
+      const xs = [quad[0], quad[2], quad[4], quad[6]]
+      const ys = [quad[1], quad[3], quad[5], quad[7]]
+      const left = Math.max(0, Math.min(...xs))
+      const top = Math.max(0, Math.min(...ys))
+      const width = Math.min(view.clientWidth, Math.max(...xs)) - left
+      const height = Math.min(view.clientHeight, Math.max(...ys)) - top
+      return { x: Math.floor(left + width / 2), y: Math.floor(top + height / 2), width, height }
+    })
+    const box = boxes.find(({ width, height }) => width > 0 && height > 0)
+    if (!box) throw new ToolError('That element has no visible area on the page.')
+    const { x, y } = box
+    const move = () => cdp(page, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 })
+    if (what === 'click') {
+      stillThere(page)
+      await move()
+      await painted(page)
+    }
     const hit = await cdp(page, 'DOM.getNodeForLocation', { x, y, includeUserAgentShadowDOM: true }).catch(() => null)
-    if (!hit?.backendNodeId) throw new ToolError('Lit couldn’t tell what is at that element’s middle, so it didn’t click. Take a new snapshot.')
+    if (!hit?.backendNodeId) throw new ToolError(`Lit couldn’t tell what is at that element’s middle, so it didn’t give it the ${what}. Take a new snapshot.`)
     if (hit.backendNodeId !== backendNodeId) {
       const [target, over] = await Promise.all([backendNodeId, hit.backendNodeId].map((id) => cdp(page, 'DOM.resolveNode', { backendNodeId: id })))
       const { result } = await cdp(page, 'Runtime.callFunctionOn', { objectId: target.object.objectId, functionDeclaration: COVERED_BY, arguments: [{ objectId: over.object.objectId }], returnByValue: true })
-      if (result?.value) throw new ToolError(`Something else is over that element and would take the click: ${result.value}`)
+      if (result?.value) throw new ToolError(`Something else is over that element and would take the ${what}: ${result.value}`)
     }
     stillThere(page)
-    await mouse('mousePressed')
-    await mouse('mouseReleased')
+    if (what === 'pointer') await move()
+    return box
+  }
+
+  // Clicks the element's middle, as aim finds it.
+  async function click(page, backendNodeId) {
+    const { x, y } = await aim(page, backendNodeId, 'click')
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await cdp(page, 'Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 })
+    }
+  }
+
+  // A wheel over the viewport centre, or over a nested scroller. Let
+  // Chromium handle scroll chaining and pages that intercept the wheel.
+  async function scroll(page, backendNodeId, direction, distance) {
+    let point
+    if (backendNodeId === null) {
+      await painted(page)
+      const { cssLayoutViewport: { clientWidth: width, clientHeight: height } } = await cdp(page, 'Page.getLayoutMetrics')
+      point = { x: Math.floor(width / 2), y: Math.floor(height / 2), width, height }
+    } else {
+      point = await aim(page, backendNodeId, 'scroll')
+    }
+    const { x, y, width, height } = point
+    const across = direction === 'left' || direction === 'right'
+    const pixels = distance ?? Math.min(MAX_SCROLL, Math.max(1, Math.round(0.8 * (across ? width : height))))
+    const delta = direction === 'up' || direction === 'left' ? -pixels : pixels
+    await cdp(page, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: across ? delta : 0, deltaY: across ? 0 : delta })
   }
 
   async function type(page, backendNodeId, text, submit) {
@@ -471,6 +522,18 @@ function createBrowserTools(agent) {
       const tab = current()
       const node = nodeOf(tab.page, name)
       return reply(await act(tab, () => click(tab.page, node)))
+    },
+    async hover({ ref: name }) {
+      const tab = current()
+      const node = nodeOf(tab.page, name)
+      return reply(await act(tab, () => aim(tab.page, node, 'pointer')))
+    },
+    async scroll({ direction = 'down', distance, ref: name }) {
+      if (!['down', 'up', 'right', 'left'].includes(direction)) throw new ToolError('`direction` is down, up, right or left.')
+      if (distance !== undefined && !(Number.isInteger(distance) && distance >= 1 && distance <= MAX_SCROLL)) throw new ToolError(`\`distance\` is a whole number of pixels, from 1 to ${MAX_SCROLL}.`)
+      const tab = current()
+      const node = name === undefined ? null : nodeOf(tab.page, name)
+      return reply(await act(tab, () => scroll(tab.page, node, direction, distance)))
     },
     async type({ ref: name, text, submit = false }) {
       if (typeof text !== 'string') throw new ToolError('Give the text to type.')
