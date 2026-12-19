@@ -735,17 +735,23 @@ test('Translate Page asks first, skips fields, and restores only unchanged trans
     assert.equal(await page.executeJavaScript('document.querySelector("p").innerHTML'), ' Hello <b>&lt;Paris&gt;</b>')
     await answer(done, null)
     await waitForActive(win, (tab) => !tab.prompt, 'dismissed')
-    await page.executeJavaScript('document.querySelector("b").textContent = "Updated"')
+    await page.executeJavaScript(`
+      const paragraph = document.querySelector('p')
+      const wrapper = document.createElement('span')
+      wrapper.append(paragraph.firstChild)
+      paragraph.prepend(wrapper)
+      paragraph.querySelector('b').firstChild.data = 'Updated'
+    `)
     clickMenu('Translate Page…', win)
     await answer(await prompt('Show Original'), 'allow')
-    await waitFor(async () => await page.executeJavaScript('document.querySelector("p").innerHTML') === ' Bonjour <b>Updated</b>', 'original text')
+    await waitFor(async () => await page.executeJavaScript('document.querySelector("p").innerHTML') === '<span> Bonjour </span><b>Updated</b>', 'original text')
     clickMenu('Translate Page…', win)
     await answer(await prompt('Translate to English'), 'allow')
     await prompt('Show Original')
     assert.equal(await page.executeJavaScript(`
       window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
       document.querySelector("p").innerHTML
-    `), ' Bonjour <b>Updated</b>')
+    `), '<span> Bonjour </span><b>Updated</b>')
     await visit(win, 'TranslateAgain')
     clickMenu('Translate Page…', win)
     const stale = await prompt('Translate to English')
