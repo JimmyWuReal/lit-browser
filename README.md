@@ -306,8 +306,8 @@ In Settings › Agents, under Other agents, turn on Allow agents to control Lit,
 
 | Agent | Where the copied setup goes | Then |
 | --- | --- | --- |
-| [T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md) | Settings › Tools, as a server with that command, arguments and environment; or paste it to a T3 Code agent and ask it to add the server | Start a new session |
-| [Codex app](https://learn.chatgpt.com/docs/extend/mcp) | `~/.codex/config.toml`, instead of any `lit` section there. Codex CLI reads it too, so set up only one | Restart the app |
+| [T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md) | Settings › Tools, for this Mac, as a server with that command, arguments and environment; or paste it to a T3 Code agent and ask it to add the server | Start a new session |
+| [Codex app](https://learn.chatgpt.com/docs/extend/mcp) | The end of `~/.codex/config.toml`, once any `lit` section already there is removed. Codex CLI reads it too, so set up only one | Restart the app |
 | [Codex CLI](https://learn.chatgpt.com/docs/extend/mcp) | Terminal, as a `codex mcp add` command | Start a new session |
 | [Claude Code CLI](https://code.claude.com/docs/en/mcp) | Terminal, as a `claude mcp add` command, for all your projects | Start a new session, or reconnect `lit` in `/mcp` |
 | [Antigravity](https://antigravity.google/docs/mcp) | `~/.gemini/config/mcp_config.json`, adding `lit` to the `mcpServers` there | Restart `lit` in its MCP servers |

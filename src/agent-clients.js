@@ -18,13 +18,14 @@ function agentClients({ command, args }, socket) {
   return [
     {
       name: 'T3 Code',
-      guide: 'In T3 Code’s Settings › Tools, add a server named lit with this command, arguments and environment, or paste this to a T3 Code agent and ask it to. Then start a new session.',
+      guide: 'In T3 Code’s Settings › Tools, for this Mac, add a server named lit with this command, arguments and environment, or paste this to a T3 Code agent and ask it to. Then start a new session.',
       snippet: json,
     },
     {
       name: 'Codex app',
-      guide: 'Add this to ~/.codex/config.toml, in place of any lit section there, then restart the app. Codex CLI reads it too.',
-      // A JSON string is a valid TOML one too.
+      guide: 'Add this at the end of ~/.codex/config.toml, removing any lit section already there, then restart the app. Codex CLI reads it too.',
+      // A JSON string is a valid TOML one too. At the end, as keys after a
+      // section's heading are that section's.
       snippet: [
         '[mcp_servers.lit]',
         'command = ' + JSON.stringify(command),
