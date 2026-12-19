@@ -28,9 +28,11 @@
 // - profiles(): the profiles open, each as main keeps it.
 // - ask(name, signal, request): asks the person whether to let the agent
 //   `name` control Lit, until `signal` aborts (the agent went, or cancelled
-//   its call); answers the profile picked, or null. The profile tool
-//   supplies the current profile and the only choices it can accept.
-//   An empty list means the requested name is unavailable.
+//   its call); answers the profile picked, or null. `request` comes from
+//   the profile tool: { current, choices, name }, `current` being the
+//   profile it browses as, which null keeps, or null if it isn't let in;
+//   `choices`, the profiles it may be answered; and `name`, the one it asked
+//   for, if it did, with no choices when no profile has it.
 // - createWindow(options): opens a window, as main does; isOpen(controls):
 //   whether one is still open.
 // - version: Lit's version, for the agent.
@@ -86,9 +88,12 @@ const KNOWN_NAMES = { 'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex',
 // else the title or name it gives, else 'An agent'.
 function nameOf(client) {
   const given = [KNOWN_NAMES[client?.name], client?.title, client?.name].find((each) => typeof each === 'string' && each.trim())
-  // eslint-disable-next-line no-control-regex
-  return given ? given.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) : 'An agent'
+  return given ? shown(given) : 'An agent'
 }
+
+// Text an agent gave, fit to show the person: one short line.
+// eslint-disable-next-line no-control-regex
+const shown = (text) => text.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60)
 
 // A tool's answer, and one that failed.
 const said = (text) => ({ content: [{ type: 'text', text }] })
@@ -139,41 +144,46 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     }
   }
 
-  // A profile request and ordinary first use share one queue. Recheck
-  // saved access inside it, and commit the answer before the next question.
+  // Lets the agent in, as the profile it was let in as before, or as the
+  // person answers; throws a refusal for the agent to read. `request` is the
+  // profile tool's ({ name } or { pick }), which asks for another profile.
+  // Answers that tool's result, which names no profile but the one the agent
+  // browses as: a name Lit has no profile for is put to the person and
+  // answered as one they declined is, so an agent can't learn names by
+  // guessing.
   async function admit(agent, signal, request) {
-    if (agent.profile?.deleted) throw new Error('The Lit profile you were using was deleted.')
+    const gone = () => { if (agent.profile?.deleted) throw new Error('The Lit profile you were using was deleted.') }
     const name = request?.name?.trim().toLowerCase()
     const choosing = Boolean(name || request?.pick)
     const matches = (profile) => profile.name.toLowerCase() === name
-    if (agent.door && choosing && !matches(agent.profile)) return failed('The agent sidebar can only use its window’s profile.')
-    const report = () => said(`You browse as the Lit profile “${agent.profile.name}”.`)
-    if (agent.profile && (!choosing || matches(agent.profile))) return report()
+    // The answer, once the agent is let in as what it asks for.
+    const settled = () => {
+      gone()
+      agent.profile ??= (agent.key && profiles().find((profile) => profile.id === allowedNow()[agent.key] && !profile.deleted)) || null
+      return agent.profile && (!choosing || matches(agent.profile)) ? said(`You browse as the Lit profile “${agent.profile.name}”.`) : null
+    }
+    const now = settled()
+    if (now) return now
+    if (agent.door) return failed(`You work in the agent sidebar of a Lit window, so you browse only as its profile, “${agent.profile.name}”.`)
 
+    // Asked in turn, unless an answer for the same harness came first. What
+    // is answered is kept before the next question is asked.
     const answer = asking.then(async () => {
-      if (signal.aborted) return
-      const available = profiles().filter((profile) => !profile.deleted)
-      const key = agent.key
-      if (!agent.profile && key) agent.profile = available.find((profile) => profile.id === allowedNow()[key])
-      const current = agent.profile
-      if (current?.deleted) throw new Error('The Lit profile you were using was deleted.')
-      if (current && (!choosing || matches(current))) return report()
-
-      // Even for a missing name the caller gets the same refusal as for
-      // a declined request. Never substitute the picker for a named request.
-      const choices = name ? available.filter(matches) : available
-      const names = choices.map((profile) => profile.name)
-      const picked = await ask(agent.name, signal, choosing ? { current, choices } : undefined)
-      if (signal.aborted) return
-      if (current?.deleted) throw new Error('The Lit profile you were using was deleted.')
-      if (!picked || picked.deleted || (choosing && names[choices.indexOf(picked)] !== picked.name)) {
-        if (current) return failed('Profile request declined or unavailable. Your profile is unchanged.')
+      if (signal.aborted) return null
+      const now = settled()
+      if (now) return now
+      const choices = profiles().filter((profile) => !profile.deleted && (!name || matches(profile)))
+      const picked = await ask(agent.name, signal, choosing ? { current: agent.profile, choices, name: name && shown(request.name) } : undefined)
+      if (signal.aborted) return null
+      gone()
+      if (!picked || picked.deleted || (choosing && !choices.includes(picked))) {
+        if (agent.profile) return failed(`The person didn’t switch you. You still browse as the Lit profile “${agent.profile.name}”.`)
         throw new Error(`The person using Lit didn’t let ${agent.name} control it.`)
       }
-      if (current && current !== picked) agent.restart()
+      if (agent.profile && agent.profile !== picked) agent.restart()
       agent.profile = picked
-      if (key && allowedNow()[key] !== picked.id) setAllowed({ ...allowedNow(), [key]: picked.id })
-      return report()
+      if (agent.key && allowedNow()[agent.key] !== picked.id) setAllowed({ ...allowedNow(), [agent.key]: picked.id })
+      return said(`You browse as the Lit profile “${picked.name}”.`)
     })
     asking = answer.catch(() => {})
     return answer
@@ -283,10 +293,13 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       initialized(client) {
         agent.client = client
         agent.name = nameOf(client)
-        // Stop must also catch a sibling still waiting for consent.
+        // What it is let in by, which Stop forgets. Known from the start, so
+        // Stop also ends one still waiting for the person's answer.
         if (!door && typeof client.name === 'string') agent.key = client.name
       },
       call(name, args, signal) {
+        // A call sent along with a switch can't know which profile it would
+        // run in, so it doesn't run.
         if (agent.choosing) return failed('Wait for the profile request to finish before using Lit.')
         const profile = name === PROFILE_TOOL.name
         if (profile) {
@@ -298,15 +311,19 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
           agent.choosing = Boolean(args.name || args.pick)
         }
         const run = queue.then(async () => {
-          if (agent.ended || signal.aborted) return failed('Stopped or cancelled.')
+          if (agent.ended) return failed('Lit stopped you.')
+          // Cancelled while it waited its turn, it never runs.
+          if (signal.aborted) return failed('Cancelled.')
+          // Calls queued behind a refusal get it too, without asking again.
           if (agent.refused) return failed(agent.refused)
           const pending = AbortSignal.any([agent.gone.signal, signal])
           try {
             const result = await admit(agent, pending, profile ? args : undefined)
-            if (pending.aborted) return failed('Stopped or cancelled.')
+            // Or while the person was asked.
+            if (pending.aborted) return failed(agent.ended ? 'Lit stopped you.' : 'Cancelled.')
             if (profile) return result
           } catch (refusal) {
-            if (pending.aborted) return failed('Stopped or cancelled.')
+            // Refused, it is let go once it has the answer.
             agent.refused = refusal.message
             setImmediate(() => end(agent))
             return failed(agent.refused)

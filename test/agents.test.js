@@ -526,6 +526,7 @@ test('profile asks only for the requested name, keeps refusals private and start
   assert.ok((await client.call('tabs', { select: old.tabs[0].id })).isError)
   await client.call('open', { url: 'news' })
   assert.equal(windows.opened[1].profile, PROFILES[1])
+  // The new answer is kept, and one asking for just that isn't asked about.
   const sibling = await connect(socket)
   assert.match((await sibling.call('profile', { name: 'WORK' })).content[0].text, /Work/)
   assert.equal(requests.length, 3)
@@ -559,4 +560,40 @@ test('cancellation and Stop discard late consent, including a sibling’s pendin
   second.resolve(PROFILES[1])
   await sibling.closed
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder, 'agents.json'))), {})
+})
+
+test('an agent already let in isn’t kept waiting by a question about another', async (t) => {
+  let hold = null
+  const { agents, socket, folder } = setUp((name) => (name === 'Codex' ? new Promise((resolve) => { hold = resolve }) : PROFILES[0]))
+  t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
+  agents.enable(true)
+  await listening(agents)
+  await (await connect(socket)).call('profile')
+  const codex = await connect(socket, 'codex-mcp-client')
+  codex.call('profile')
+  while (!hold) await new Promise((resolve) => setTimeout(resolve, 5))
+  const again = await connect(socket)
+  assert.match((await again.call('profile')).content[0].text, /Personal/)
+  hold(null)
+})
+
+test('a first request for a profile by name never lets an agent in as another', async (t) => {
+  const answers = [PROFILES[0], null, null]
+  const { agents, socket, folder, windows } = setUp(() => answers.shift())
+  t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
+  agents.enable(true)
+  await listening(agents)
+  // Whether declined, answered with one it didn't ask for, or not a profile
+  // Lit has, the agent hears the same, and is let go.
+  const heard = []
+  for (const name of ['Work', 'Work', 'Missing']) {
+    const client = await connect(socket)
+    const refused = await client.call('profile', { name })
+    assert.equal(refused.isError, true)
+    heard.push(refused.content[0].text)
+    await client.closed
+  }
+  assert.equal(new Set(heard).size, 1)
+  assert.equal(windows.opened.length, 0)
+  assert.equal(fs.existsSync(path.join(folder, 'agents.json')), false)
 })
