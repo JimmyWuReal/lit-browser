@@ -10,12 +10,19 @@
 //
 // Each element gets a ref, which names its DOM node (backendDOMNodeId) for
 // src/browser-tools.js to click or type into. Text is the page's own words;
-// a password field's value is only ever Chromium's bullets.
+// a password field's value is only ever Chromium's bullets. A search answers
+// only the lines with some words in them, each with where it sits (its
+// ancestors) and what is next to it, so a long page's far end is in reach.
 // Plain Node, so it is tested in test/snapshot.test.js.
 
 // How much of a snapshot is sent at most, in characters, and of one name.
 const MAX_LENGTH = 40_000
 const MAX_NAME = 300
+// How much of a search is sent at most, in characters; how long its words
+// can be; and how many lines on each side of a match come with it.
+const MAX_SEARCH = 8_000
+const MAX_QUERY = 200
+const AROUND = 2
 
 // Chromium's own roles (capitalized) are its layout, not the page's
 // meaning, and so are elements with no role of their own: their children
@@ -69,8 +76,9 @@ function attributes(node) {
 // backendDOMNodeId to its address (see linksOf). Answers { text, refs },
 // `refs` mapping each ref to its element's backendDOMNodeId. A long page is
 // cut at MAX_LENGTH, saying where to go on `from` (a line number); refs
-// are the whole page's, wherever it starts.
-function snapshot(nodes, links = new Map(), from = 1) {
+// are the whole page's, wherever it starts. With `query`, it answers the
+// lines that have those words instead (see search), from line `from` on.
+function snapshot(nodes, links = new Map(), from = 1, query = '') {
   const byId = new Map(nodes.map((node) => [node.nodeId, node]))
   const root = nodes.find((node) => !node.parentId) ?? nodes[0]
   const refs = new Map()
@@ -108,11 +116,39 @@ function snapshot(nodes, links = new Map(), from = 1) {
   }
 
   const lines = []
-  function write(items, depth) {
-    const indent = '  '.repeat(depth)
+  const wanted = squash(query).trim()
+  // Escape every metacharacter. Unicode case folding keeps the offsets in
+  // the original string, even when changing case would change its length.
+  const literal = wanted && new RegExp(wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu')
+  const matches = []
+  const parents = []
+  function add(line, parent, hit) {
+    if (literal) {
+      parents.push(parent)
+      if (hit && lines.length + 1 >= from) matches.push(lines.length)
+    }
+    lines.push(line)
+  }
+  // Show the part that matched even in a long label or field.
+  function excerpt(text) {
+    if (!literal || text.length <= MAX_NAME) return clip(text, MAX_NAME)
+    const at = text.search(literal)
+    const start = Math.max(0, at - 40)
+    return (start ? '…' : '') + clip(text.slice(start), MAX_NAME)
+  }
+  function write(items, depth, parent) {
+    const indent = '  '.repeat(literal ? Math.min(depth, 12) : depth)
     for (const item of items) {
       if (item.text !== undefined) {
-        for (const piece of pieces(item.text, MAX_NAME)) lines.push(`${indent}- text: ${yamlValue(piece)}`)
+        let offset = 0
+        for (const piece of pieces(item.text, MAX_NAME)) {
+          // Look across wrapping, including hard breaks within a word.
+          // Count a match only on the line where it starts.
+          const end = offset + piece.length
+          const hit = literal && literal.test(item.text.slice(offset, end + wanted.length - 1))
+          add(`${indent}- text: ${yamlValue(piece)}`, parent, hit)
+          offset = end + (item.text[end] === ' ' ? 1 : 0)
+        }
         continue
       }
       const { node, name } = item
@@ -132,16 +168,20 @@ function snapshot(nodes, links = new Map(), from = 1) {
         ref = `e${refs.size + 1}`
         refs.set(ref, node.backendDOMNodeId)
       }
-      const head = [role, name && JSON.stringify(clip(name, MAX_NAME)), ...attributes(node), ref && `[ref=${ref}]`].filter(Boolean).join(' ')
+      const states = attributes(node)
+      const head = [role, name && JSON.stringify(excerpt(name)), ...states, ref && `[ref=${ref}]`].filter(Boolean).join(' ')
       const nested = children.length > 0 || Boolean(href)
-      lines.push(`${indent}- ${head}${inline ? `: ${yamlValue(clip(inline, MAX_NAME))}` : nested ? ':' : ''}`)
-      if (href && !inline) lines.push(`${indent}  - /url: ${yamlValue(href)}`)
-      write(children, depth + 1)
+      const here = lines.length
+      const hit = literal && [role, name, ...states, inline].some((part) => literal.test(part))
+      add(`${indent}- ${head}${inline ? `: ${yamlValue(excerpt(inline))}` : nested ? ':' : ''}`, parent, hit)
+      if (href && !inline) add(`${indent}  - /url: ${yamlValue(excerpt(href))}`, here, literal && literal.test(href))
+      write(children, depth + 1, here)
     }
   }
   write(merged(itemsOf(root)), 0)
 
   if (!lines.length) return { text: '# The page has nothing to show yet.', refs }
+  if (literal) return { text: search(lines, parents, matches, from), refs }
   const start = Math.min(Math.max(from, 1), lines.length)
   const shown = []
   let length = 0
@@ -154,6 +194,47 @@ function snapshot(nodes, links = new Map(), from = 1) {
   if (start > 1) shown.unshift(`# Lines ${start} to ${next - 1} of ${lines.length}.`)
   if (next <= lines.length) shown.push(`# … ${lines.length - next + 1} more lines cut. Take a snapshot with from: ${next} for the rest.`)
   return { text: shown.join('\n'), refs }
+}
+
+// The lines that match, marked *, each with AROUND lines on either side and
+// the ancestors of them all, in page order, under their line numbers in the
+// whole snapshot. `matches` are indexes into `lines`, and `parents` holds
+// the index of each line's parent. At MAX_SEARCH it stops between matches,
+// so each comes with all of its context, saying where to search on `from`.
+// Only a first match too deep to fit is cut, its farthest context first.
+function search(lines, parents, matches, from) {
+  if (!matches.length) return `# No matches from line ${from} onward (${lines.length} lines).`
+  const shown = new Map()
+  // Reserve space for the heading and continuation hint.
+  let left = MAX_SEARCH - 200
+  let next
+  for (const match of matches) {
+    const group = new Set([match])
+    for (let distance = 1; distance <= AROUND; distance += 1) {
+      if (match >= distance) group.add(match - distance)
+      if (match + distance < lines.length) group.add(match + distance)
+    }
+    for (const index of group) {
+      const parent = parents[index]
+      if (parent !== undefined && !shown.has(parent)) group.add(parent)
+    }
+    const added = [...group].filter((index) => !shown.has(index)).map((index) => [index, `${index + 1} ${lines[index]}`])
+    // Each line is sent with its mark, a space and a line break.
+    const length = added.reduce((sum, [, line]) => sum + line.length + 3, 0)
+    if (shown.size && length > left) { next = match + 1; break }
+    for (const [index, line] of added) {
+      if (line.length + 3 > left) break
+      shown.set(index, line)
+      left -= line.length + 3
+    }
+  }
+  const hits = new Set(matches)
+  const out = [`# Matching lines from ${from}: ${matches.length} (* marks a match)`]
+  for (const index of [...shown.keys()].sort((a, b) => a - b)) {
+    out.push(`${hits.has(index) ? '*' : ' '} ${shown.get(index)}`)
+  }
+  if (next) out.push(`# More matches. Repeat the same query with from: ${next}.`)
+  return out.join('\n')
 }
 
 // Each link's address, by backendDOMNodeId, from the DevTools protocol's
@@ -169,7 +250,7 @@ function linksOf(root, base) {
       if (href && URL.canParse(href, base)) {
         const url = new URL(href, base)
         // A script in a link says nothing an agent can use.
-        if (url.protocol !== 'javascript:') links.set(node.backendNodeId, clip(url.href, MAX_NAME))
+        if (url.protocol !== 'javascript:') links.set(node.backendNodeId, url.href)
       }
     }
     for (const child of node.children ?? []) visit(child)
@@ -179,4 +260,4 @@ function linksOf(root, base) {
   return links
 }
 
-module.exports = { snapshot, linksOf, MAX_LENGTH }
+module.exports = { snapshot, linksOf, MAX_LENGTH, MAX_SEARCH, MAX_QUERY }

@@ -115,6 +115,22 @@ test('open loads a web address in a new tab, and answers its snapshot', async ()
   assert.deepEqual(agent.list[0].page.sent('Emulation.setFocusEmulationEnabled'), [{ enabled: true }])
 })
 
+test('snapshot validates a query, honours from and returns refs an action can use', async () => {
+  const { query } = TOOLS.find((tool) => tool.name === 'snapshot').inputSchema.properties
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  const { page } = agent.open('https://example.com/')
+  for (const value of [null, 12, [], '', '  ', 'x'.repeat(query.maxLength + 1)]) {
+    assert.equal((await tools.call('snapshot', { query: value })).isError, true)
+  }
+  assert.equal(page.commands.length, 0)
+  assert.match(text(await tools.call('snapshot', { query: 'Go', from: 3 })), /No matches/)
+  const found = text(await tools.call('snapshot', { query: 'GO', from: 2 }))
+  const [, ref] = found.match(/\* 2 - button "Go" \[ref=(e\d+)\]/)
+  text(await tools.call('click', { ref }))
+  assert.equal(page.sent('DOM.scrollIntoViewIfNeeded')[0].backendNodeId, 30)
+})
+
 test('only web addresses open', async () => {
   const agent = fakeAgent()
   const tools = createBrowserTools(agent)

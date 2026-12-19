@@ -24,7 +24,7 @@
 //                   would (a search for anything that isn't one)
 //   describeError(tab)  what went wrong loading the tab's page, or null
 // Nothing here reads Lit's saved passwords, addresses or cards.
-const { snapshot, linksOf } = require('./snapshot')
+const { snapshot, linksOf, MAX_QUERY } = require('./snapshot')
 
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
 const ref = { type: 'string', description: 'The element’s ref from the latest snapshot, such as e12.' }
@@ -50,8 +50,11 @@ const TOOLS = [
   },
   {
     name: 'snapshot',
-    description: 'Answers the current tab’s page as an accessibility tree: each element’s role, name and state, with a ref to click, type or press keys on. Refs hold until the next snapshot. A long page is cut; give `from` to read on.',
-    inputSchema: object({ from: { type: 'integer', minimum: 1, description: 'The line to start at, as a cut snapshot says. Leave it out for the top.' } }),
+    description: 'Answers the current tab’s page as an accessibility tree: each element’s role, name and state, with a ref to click, type or press keys on. Refs hold until the next snapshot. A long page is cut; give `from` to read on, or `query` to find words anywhere on it.',
+    inputSchema: object({
+      query: { type: 'string', minLength: 1, maxLength: MAX_QUERY, description: 'Words to find, as written but in any case, in each element’s role, name, state or value, a link’s address, or the page’s text. Marks matching lines with *, including nearby context and refs. Repeat the query with the suggested from line for more.' },
+      from: { type: 'integer', minimum: 1, description: 'The line to start at, as a cut snapshot or search says. Leave it out for the top.' },
+    }),
     annotations: { readOnlyHint: true },
   },
   {
@@ -313,13 +316,13 @@ function createBrowserTools(agent) {
   }
 
   // The tab's page as text, its refs kept for the actions that follow.
-  async function read(tab, note = '', from = 1) {
+  async function read(tab, note = '', from = 1, query = '') {
     const { page } = readable(tab)
     const [{ nodes }, { root }] = await Promise.all([
       cdp(page, 'Accessibility.getFullAXTree'),
       cdp(page, 'DOM.getDocument', { depth: -1 }),
     ])
-    const { text, refs } = snapshot(nodes, linksOf(root, root.baseURL || page.getURL()), from)
+    const { text, refs } = snapshot(nodes, linksOf(root, root.baseURL || page.getURL()), from, query)
     refsOf.set(page, refs)
     const error = agent.describeError(tab)
     return [
@@ -329,7 +332,7 @@ function createBrowserTools(agent) {
       `- Page Title: ${page.getTitle()}`,
       error && `- Error: ${error}`,
       '- Page Snapshot:',
-      '```yaml',
+      query ? '```text' : '```yaml',
       text,
       '```',
     ].filter(Boolean).join('\n')
@@ -463,9 +466,11 @@ function createBrowserTools(agent) {
       const stayed = Boolean(failed) && target !== from && !tab.page.isDestroyed() && tab.page.getURL() === from
       return reply(await read(tab, stayed ? 'The page didn’t change: the address had nothing to show, or downloaded a file.' : ''))
     },
-    async snapshot({ from }) {
+    async snapshot({ from, query }) {
       if (from !== undefined && !(Number.isInteger(from) && from >= 1)) throw new ToolError('`from` is a line number, 1 or more.')
-      return reply(await read(current(), '', from))
+      if (query !== undefined && !(typeof query === 'string' && query.trim())) throw new ToolError('Give nonblank text to find on the page as `query`.')
+      if (query?.length > MAX_QUERY) throw new ToolError(`\`query\` is ${MAX_QUERY} characters at most.`)
+      return reply(await read(current(), '', from, query))
     },
     async click({ ref: name }) {
       const tab = current()

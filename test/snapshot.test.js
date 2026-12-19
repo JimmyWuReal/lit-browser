@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { snapshot, linksOf, MAX_LENGTH } = require('../src/snapshot')
+const { snapshot, linksOf, MAX_LENGTH, MAX_SEARCH } = require('../src/snapshot')
 
 // Accessibility nodes as getFullAXTree answers them, from a short outline:
 // [role, name, { value, props, ignored, backend }, ...children]. Each gets
@@ -145,6 +145,103 @@ test('an empty page says so, and a long one is cut', () => {
   assert.ok(rest.text.length <= MAX_LENGTH + 200)
   const last = snapshot(tree(['RootWebArea', '', {}, ...rows]), new Map(), 2999)
   assert.equal(last.text, '# Lines 2999 to 3000 of 3000.\n- button "Button number 2998" [ref=e2999]\n- button "Button number 2999" [ref=e3000]')
+})
+
+// A shop's long list of products, one of them the last in stock, then a footer.
+function shop(count = 1500) {
+  const items = Array.from({ length: count }, (_, index) => ['listitem', '', {},
+    ['link', `Mug ${index}`, {}, ['StaticText', `Mug ${index}`]],
+    ['StaticText', `$${index}`],
+    ['button', index === count - 300 ? 'Add to cart (last one!)' : 'Add to cart'],
+  ])
+  return tree(['RootWebArea', 'Shop', {}, ['main', '', {}, ['list', 'Products', {}, ...items]], ['contentinfo', '', {}, ['StaticText', 'Contact us']]])
+}
+
+test('a search finds words far past the cut, with where they are and what is next to them', () => {
+  const nodes = shop()
+  const links = new Map([[nodes.find((node) => node.name?.value === 'Mug 1200').backendDOMNodeId, 'https://shop.example/mugs/1200']])
+  const whole = snapshot(nodes, links)
+  assert.doesNotMatch(whole.text, /last one/)
+  const { text, refs } = snapshot(nodes, links, 1, '  LAST   one ')
+  assert.match(text, /^# Matching lines from 1: 1 /)
+  assert.match(text, /list "Products"/)
+  assert.match(text, /link "Mug 1200" \[ref=e3604\]/)
+  assert.match(text, /\* 4807 +- button "Add to cart \(last one!\)" \[ref=e3605\]/)
+  assert.deepEqual(refs, whole.refs)
+  assert.match(snapshot(nodes, links, 4807).text, /^# Lines 4807 to \d+ of 6004\.\n +- button "Add to cart \(last one!\)"/)
+})
+
+test('a search matches roles, states, link addresses and quoted words as written, never as a pattern', () => {
+  const nodes = tree(['RootWebArea', '', {},
+    ['checkbox', 'Remember me', { props: { checked: 'true' } }],
+    ['link', 'Docs', {}, ['StaticText', 'Docs']],
+    ['button', 'Say "hi" (a.*b)'],
+    ['textbox', 'Email', { value: 'ada@example.com' }],
+  ])
+  const docs = nodes.find((node) => node.name?.value === 'Docs').backendDOMNodeId
+  const find = (query) => snapshot(nodes, new Map([[docs, 'https://docs.example/start']]), 1, query).text
+  for (const query of ['[checked]', 'docs.example', 'say "hi"', '(a.*b)', 'textbox', 'ada@']) {
+    assert.match(find(query), /^# Matching lines from 1: 1 /, query)
+  }
+  assert.match(find('a.*z'), /^# No matches/)
+  assert.match(find('ref=e1'), /^# No matches/)
+})
+
+test('a search finds words split between the pieces of a long text, once', () => {
+  const words = Array.from({ length: 200 }, (_, index) => `word${index}`).join(' ')
+  const nodes = tree(['RootWebArea', '', {}, ['paragraph', '', {}, ['StaticText', words]]])
+  const lines = snapshot(nodes).text.split('\n')
+  // Two words either side of where the first piece ends.
+  const [last] = lines[1].split(' ').slice(-1)
+  const [first] = lines[2].slice('  - text: '.length).split(' ')
+  const text = snapshot(nodes, new Map(), 1, `${last} ${first}`).text
+  assert.match(text, /^# Matching lines from 1: 1 /)
+  assert.ok(text.includes(lines[1]) && text.includes(lines[2]))
+  const unbroken = tree(['RootWebArea', '', {}, ['StaticText', 'x'.repeat(299) + '中文']])
+  assert.match(snapshot(unbroken, new Map(), 1, '中文').text, /\* 1 /)
+  assert.match(snapshot(unbroken, new Map(), 1, '中 文').text, /^# No matches/)
+})
+
+test('a search shows the matching part of long fields and caps even deep context', () => {
+  const long = 'x'.repeat(500)
+  let item = ['textbox', long + 'label', { value: long + 'value' }]
+  for (let i = 0; i < 100; i += 1) item = ['group', long, {}, item]
+  const nodes = tree(['RootWebArea', '', {}, item])
+  for (const query of ['label', 'value']) {
+    const { text } = snapshot(nodes, new Map(), 1, query)
+    assert.ok(text.length <= MAX_SEARCH)
+    assert.ok(text.includes(query))
+    assert.match(text, /\* 101 +- textbox .*\[ref=e101\]/)
+  }
+})
+
+test('paging a dense search reaches every match, each with its context', () => {
+  const rows = Array.from({ length: 600 }, (_, i) => ['button', 'Go ' + i + 'x'.repeat(i % 90)])
+  const nodes = tree(['RootWebArea', '', {}, ...rows])
+  const seen = new Set()
+  let from = 1
+  while (from) {
+    const { text } = snapshot(nodes, new Map(), from, 'go')
+    assert.ok(text.length <= MAX_SEARCH)
+    const hits = [...text.matchAll(/^\* (\d+) /gm)].map((match) => Number(match[1]))
+    assert.equal(hits[0], from)
+    for (const hit of hits) seen.add(hit)
+    const next = Number(text.match(/from: (\d+)/)?.[1])
+    if (next) {
+      assert.ok(next > from)
+      // The last match before the cut still has both lines after it.
+      assert.ok(hits.includes(next + 1))
+    }
+    from = next
+  }
+  assert.deepEqual([...seen], rows.map((_, i) => i + 1))
+  assert.match(snapshot(nodes, new Map(), 601, 'go').text, /^# No matches/)
+})
+
+test('an empty search is no search', () => {
+  const nodes = tree(['RootWebArea', '', {}, ['button', 'Go']])
+  assert.equal(snapshot(nodes, new Map(), 1, '  ').text, '- button "Go" [ref=e1]')
+  assert.equal(snapshot(tree(['RootWebArea', '']), new Map(), 1, 'go').text, '# The page has nothing to show yet.')
 })
 
 test('linksOf finds each link’s address, resolved against the page, in shadow roots too', () => {

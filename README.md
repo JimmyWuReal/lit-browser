@@ -292,11 +292,13 @@ An agent can’t use your other tabs or windows, private windows, Lit’s own pa
 | `tabs` | Lists the agent’s tabs; picks (`select`) or closes (`close`) one by its id, leaving its window’s last tab on a blank page so the window stays |
 | `open` | Opens a new tab on an address (or a search with the profile’s engine) and makes it current |
 | `navigate` | Loads an address in the current tab |
-| `snapshot` | The page as an accessibility tree, as Playwright MCP gives it: each element’s role, name and state, with a ref such as `e12`, and where each link goes; a long page is cut, and `from` reads on from a line |
+| `snapshot` | The page as an accessibility tree, as Playwright MCP gives it: each element’s role, name and state, with a ref such as `e12`, and where each link goes; a long page is cut, and `from` reads on from a line. Use `query` to search the whole outline |
 | `click` | Clicks an element, by ref, in its middle once it is in view; refused, saying what is in the way, if something covers it |
 | `type` | Replaces a field’s text, by ref, or picks the option of a select; `submit` presses Enter after (for a select, submits its form) |
 | `press` | Presses a key (`Enter`, `Shift+Tab`, `Meta+a`) on an element, by ref, or on whatever has focus |
 | `screenshot` | A PNG of what the current tab shows |
+
+For example, call `snapshot` with `{"query":"add to cart"}` to find buttons even beyond the cut. Lit looks for a literal phrase of up to 200 characters within a role, name, state, value, link address or run of page text, ignoring case and collapsing whitespace. It marks matching lines with `*` and includes nearby lines and ancestors as space allows (8,000 characters total for the outline). Line numbers refer to the full snapshot. Repeat the query with the suggested `from` line to get more matches, or omit `query` to read from that line in detail.
 
 `open`, `navigate` and the actions answer the page’s snapshot once a load they started has finished, and an action that opens a tab answers that tab’s. Refs hold until the next snapshot.
 
