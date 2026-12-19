@@ -85,7 +85,7 @@ test('a call cancelled while it runs gets no reply, and is told it was', async (
   let finish
   const seen = []
   const { receive, sent } = session({
-    call: (name, args, cancelled) => new Promise((resolve) => { finish = () => { seen.push(cancelled()); resolve({ content: [] }) } }),
+    call: (name, args, signal) => new Promise((resolve) => { finish = () => { seen.push(signal.aborted); resolve({ content: [] }) } }),
   })
   await receive(JSON.stringify({ jsonrpc: '2.0', ...initialize() }))
   const before = sent.length
@@ -102,6 +102,25 @@ test('a call cancelled while it runs gets no reply, and is told it was', async (
   await later
   assert.deepEqual(seen, [true, false])
   assert.equal(sent.at(-1).id, 3)
+})
+
+test('a duplicate id never replaces a prompt’s cancellation signal', async () => {
+  let pending
+  const { receive, sent } = session({
+    call: (_name, _args, signal) => new Promise((resolve) => {
+      pending = signal
+      signal.addEventListener('abort', () => resolve({ content: [] }), { once: true })
+    }),
+  })
+  await receive(JSON.stringify({ jsonrpc: '2.0', ...initialize() }))
+  const request = JSON.stringify({ jsonrpc: '2.0', id: 'prompt', method: 'tools/call', params: { name: 'snapshot' } })
+  const first = receive(request)
+  const duplicate = receive(request)
+  assert.equal(sent.at(-1).error?.code, -32600)
+  await receive(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'prompt' } }))
+  assert.equal(pending.aborted, true)
+  await Promise.all([first, duplicate])
+  assert.equal(sent.length, 2)
 })
 
 test('a tool that throws answers an internal error', async () => {

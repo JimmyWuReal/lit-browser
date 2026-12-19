@@ -252,21 +252,31 @@ test('a call cancelled while it waits its turn never runs', async () => {
   fs.rmSync(folder, { recursive: true })
 })
 
-test('a call cancelled while the person is asked about it never runs', async () => {
-  let allow
-  const { agents, socket, windows, folder } = setUp(() => new Promise((resolve) => { allow = () => resolve(PROFILES[0]) }))
+test('cancelling admission dismisses the prompt without saving an answer or disconnecting', { timeout: 3000 }, async (t) => {
+  let started
+  const shown = new Promise((resolve) => { started = resolve })
+  const { agents, socket, asked, windows, folder } = setUp((_name, signal) => {
+    if (asked.length > 1) return PROFILES[1]
+    started(signal)
+    // A late answer must not grant access after cancellation.
+    return new Promise((resolve) => signal.addEventListener('abort', () => resolve(PROFILES[0]), { once: true }))
+  })
+  t.after(() => {
+    agents.enable(false)
+    fs.rmSync(folder, { recursive: true, force: true })
+  })
   agents.enable(true)
   await listening(agents)
   const client = await connect(socket)
-  client.connection.write(`${JSON.stringify({ jsonrpc: '2.0', id: 50, method: 'tools/call', params: { name: 'open', arguments: { url: 'https://example.com/' } } })}\n`)
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  client.connection.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 50 } })}\n`)
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  allow()
+  const send = (message) => client.connection.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
+  send({ id: 50, method: 'tools/call', params: { name: 'open', arguments: { url: 'https://example.com/' } } })
+  const signal = await shown
+  send({ method: 'notifications/cancelled', params: { requestId: 50 } })
   assert.ok(!(await client.call('tabs')).isError)
+  assert.equal(signal.aborted, true)
+  assert.deepEqual(asked, ['Claude Code', 'Claude Code'])
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder, 'agents.json'), 'utf8')), { 'claude-code': 'work' })
   assert.equal(windows.opened.length, 0)
-  agents.enable(false)
-  fs.rmSync(folder, { recursive: true })
 })
 
 test('a question about an agent that went closes, and the next is asked', async () => {

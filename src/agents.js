@@ -123,7 +123,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
   // Lets the agent in, as the profile it was let in as before, or as the
   // person answers; throws a refusal for the agent to read. `agent.key` is
   // the name it was let in by, which Stop forgets.
-  async function admit(agent) {
+  async function admit(agent, signal) {
     if (agent.profile && !agent.profile.deleted) return
     if (agent.profile) throw new Error('The Lit profile you were using was deleted.')
     const key = typeof agent.client.name === 'string' ? agent.client.name : ''
@@ -131,11 +131,11 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     // Asked in turn, unless an answer for the same harness came first.
     let profile = saved()
     if (!profile) {
-      const answer = asking.then(() => (agent.ended ? null : saved() || ask(agent.name, agent.gone.signal)))
+      const answer = asking.then(() => (signal.aborted ? null : saved() || ask(agent.name, signal)))
       asking = answer.catch(() => {})
       profile = await answer
     }
-    if (agent.ended) throw new Error('Lit stopped you.')
+    if (signal.aborted) return
     if (!profile || profile.deleted) throw new Error(`The person using Lit didn’t let ${agent.name} control it.`)
     agent.profile = profile
     agent.key = key
@@ -235,23 +235,26 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
         agent.client = client
         agent.name = nameOf(client)
       },
-      call(name, args, cancelled) {
+      call(name, args, cancellation) {
         const run = queue.then(async () => {
           if (agent.ended) return { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
+          const signal = AbortSignal.any([agent.gone.signal, cancellation])
+          const cancelled = { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
           // Cancelled while it waited its turn, it never runs.
-          if (cancelled()) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
+          if (signal.aborted) return cancelled
           // Calls queued behind a refusal get it too, without asking again.
           if (agent.refused) return { content: [{ type: 'text', text: agent.refused }], isError: true }
           try {
-            await admit(agent)
+            await admit(agent, signal)
           } catch (refusal) {
+            if (signal.aborted) return cancelled
             // Refused, it is let go once it has the answer.
             agent.refused = refusal.message
             setImmediate(() => end(agent))
             return { content: [{ type: 'text', text: refusal.message }], isError: true }
           }
           // Or while the person was asked.
-          if (cancelled()) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
+          if (signal.aborted) return cancelled
           return tools.call(name, args)
         })
         queue = run.catch(() => {})
