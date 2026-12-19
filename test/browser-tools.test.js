@@ -282,20 +282,26 @@ test('a debugger already attached still gets navigation guards and stays attache
   assert.equal(page.debugger.listenerCount('detach'), 0)
 })
 
-test('a read crossing a navigation cannot publish refs for the next document', async () => {
+test('a read crossing a navigation reads the page it went to, with refs of its own', async () => {
   const answers = {}
   const agent = fakeAgent(answers)
   const tools = createBrowserTools(agent)
   text(await tools.call('open', { url: 'https://example.com/' }))
   const { page } = agent.current()
+  // A click whose page redirects as it is read still answers as done.
+  let redirects = 1
   answers['DOM.getDocument'] = () => {
-    page.emit('did-navigate')
+    if (redirects-- > 0) page.emit('did-navigate')
     return FAKE_ANSWERS['DOM.getDocument']
   }
-  assert.equal((await tools.call('snapshot')).isError, true)
-  assert.equal((await tools.call('click', { ref: 'e2' })).isError, true)
-  delete answers['DOM.getDocument']
-  assert.match(text(await tools.call('snapshot')), /button "Go" \[ref=e5\]/)
+  assert.match(text(await tools.call('click', { ref: 'e2' })), /button "Go" \[ref=e5\]/)
+  assert.match((await tools.call('click', { ref: 'e2' })).content[0].text, /no e2/)
+  // A page that never settles is an error, and gives no refs.
+  redirects = Infinity
+  const unsettled = await tools.call('snapshot')
+  assert.equal(unsettled.isError, true)
+  assert.match(unsettled.content[0].text, /kept going to other pages/)
+  assert.match((await tools.call('click', { ref: 'e5' })).content[0].text, /no e5/)
 })
 
 test('navigation stops field preparation, focus and submission between commands', async () => {

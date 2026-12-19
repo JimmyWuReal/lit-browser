@@ -212,9 +212,9 @@ const PREPARE_FIELD = `function (text, submit) {
 
 // Run in the element a click is meant for, given what is at the point it
 // would land: null when that is it or inside it, 'gone' when the element
-// has left the page (as a page may swap it for another), else what is in the way,
-// as its tag with its id and classes, and nothing of its other attributes
-// or what is in it (a value there could be a password).
+// has left the page (as a page may swap it for another), else what is in
+// the way, as its tag with its id and classes, and nothing of its other
+// attributes or what is in it (a value there could be a password).
 const COVERED_BY = `function (hit) {
   if (!this.isConnected) return 'gone'
   for (let node = hit; node; node = node.parentNode || node.host) if (node === this) return null
@@ -225,11 +225,18 @@ const COVERED_BY = `function (hit) {
 }`
 
 function createBrowserTools(agent) {
-  // Chromium can reuse backend node ids in another document. Keep one
-  // ref table per document, but count up across all of this agent's tabs.
+  // Refs count up across all of the agent's tabs and are never given twice,
+  // so one names a single element of one document in one tab. Each page's
+  // current document is in `documents`, as { page, refs }, its refs being
+  // those of its latest snapshot (ref to backendDOMNodeId); another takes
+  // its place as the page goes somewhere else (whoever sent it), as
+  // Chromium gives the new document's nodes the same ids again.
   let lastRef = 0
   const documents = new WeakMap()
+  // The pages it listens to for that, to let go of (release), each with
+  // whether it was this that attached to the page's debugger.
   const watching = new Map()
+  // The page's document now, to pass to what reads it or acts on it.
   function documentOf(page) {
     if (released) throw new ToolError('Lit stopped you.')
     if (page.isDestroyed()) throw new ToolError('The tab closed.')
@@ -254,6 +261,7 @@ function createBrowserTools(agent) {
     return documents.get(page)
   }
 
+  // Input and reads are only ever for the document they were meant for.
   function check(document) {
     if (documents.get(document.page) !== document) throw new ToolError('The page changed before Lit could act on it. Take a new snapshot.')
   }
@@ -267,9 +275,9 @@ function createBrowserTools(agent) {
   // took the tab somewhere else while a tool was working in it.
   async function cdp(document, method, params = {}) {
     const { page } = document
-    check(document)
     if (released) throw new ToolError('Lit stopped you.')
     if (page.isDestroyed()) throw new ToolError('The tab closed.')
+    check(document)
     if (!page.debugger.isAttached()) {
       try {
         page.debugger.attach('1.3')
@@ -329,6 +337,7 @@ function createBrowserTools(agent) {
     return url
   }
 
+  // The backendDOMNodeId the document's latest snapshot gave `name`.
   function nodeOf(document, name) {
     if (typeof name !== 'string' || !name) throw new ToolError('Give the ref of an element, such as e12, from the latest snapshot.')
     const id = document.refs.get(name)
@@ -336,15 +345,30 @@ function createBrowserTools(agent) {
     return id
   }
 
-  // Discard both trees if the document changed while either was in flight.
+  // The page's accessibility and DOM trees, both of its one `document`. If
+  // it goes to another as they are read, as a redirect after a click does,
+  // they are read again from that one.
+  async function treesOf(page) {
+    for (let tries = 1; ; tries++) {
+      const document = documentOf(page)
+      try {
+        const [{ nodes }, { root }] = await Promise.all([
+          cdp(document, 'Accessibility.getFullAXTree'),
+          cdp(document, 'DOM.getDocument', { depth: -1 }),
+        ])
+        if (documents.get(page) === document) return { document, nodes, root }
+      } catch (error) {
+        if (released || page.isDestroyed() || documents.get(page) === document) throw error
+      }
+      if (tries === 3) throw new ToolError('The page kept going to other pages as Lit read it. Take a snapshot once it settles.')
+      if (!page.isDestroyed() && page.isLoadingMainFrame()) await loadEnd(page)
+    }
+  }
+
+  // The tab's page as text, its refs kept for the actions that follow.
   async function read(tab, note = '', from = 1) {
     const { page } = readable(tab)
-    const document = documentOf(page)
-    const [{ nodes }, { root }] = await Promise.all([
-      cdp(document, 'Accessibility.getFullAXTree'),
-      cdp(document, 'DOM.getDocument', { depth: -1 }),
-    ])
-    check(document)
+    const { document, nodes, root } = await treesOf(page)
     const names = new Map()
     for (const [ref, id] of document.refs) names.set(id, ref)
     const { text, refs } = snapshot(nodes, linksOf(root, root.baseURL || page.getURL()), from, (id) => {
@@ -398,6 +422,7 @@ function createBrowserTools(agent) {
   async function press(document, combo) {
     const { key, code, keyCode, text, modifiers, commands } = parseKey(combo)
     await cdp(document, 'Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, text, unmodifiedText: text, modifiers, commands })
+    // The key may have sent the page elsewhere, which gets none of it.
     if (documents.get(document.page) !== document) return
     await cdp(document, 'Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers })
   }
@@ -523,9 +548,7 @@ function createBrowserTools(agent) {
     },
     async screenshot() {
       const { page } = current()
-      const document = documentOf(page)
       const image = await page.capturePage()
-      check(document)
       onWeb(page)
       if (image.isEmpty()) throw new ToolError('The tab has nothing on show to capture yet.')
       // At the page's own size, not the screen's pixels.
