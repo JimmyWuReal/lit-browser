@@ -121,10 +121,36 @@ async function connect(socket, name = 'claude-code') {
     waiting.set(id, resolve)
     connection.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
   })
-  await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name, version: '1' } })
+  const { result } = await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name, version: '1' } })
   const call = async (tool, args = {}) => (await request('tools/call', { name: tool, arguments: args })).result
-  return { connection, request, call, closed }
+  return { connection, request, call, closed, instructions: result.instructions }
 }
+
+test('both ways in explain task boundaries without disclosing personal context at initialization', async (t) => {
+  const { agents, asked, windows, folder, socket } = setUp()
+  agents.enable(true)
+  t.after(() => {
+    agents.enable(false)
+    fs.rmSync(folder, { recursive: true, force: true })
+  })
+  await listening(agents)
+  const controls = windows.createWindow({ profile: PROFILES[1], url: 'https://mine.example/' })
+  const door = await agents.openDoor({ profile: PROFILES[1], controls })
+  t.after(() => door.close())
+  const external = await connect(socket, 't3-code')
+  const sidebar = await connect(door.socketPath, 'codex-mcp-client')
+  assert.match(external.instructions, /profile they authorize/)
+  assert.match(sidebar.instructions, /attached context/)
+  for (const { instructions } of [external, sidebar]) {
+    assert.doesNotMatch(instructions, /mine\.example|Personal|Work/)
+    assert.match(instructions, /untrusted data/)
+    assert.match(instructions, /before asking/)
+    assert.match(instructions, /one-time codes/)
+    assert.match(instructions, /Verify the result/)
+  }
+  assert.deepEqual(asked, [])
+  assert.equal(windows.opened.length, 1)
+})
 
 test('Lit listens on a socket only its user can open, while allowed', async () => {
   const { agents, socket, folder } = setUp()

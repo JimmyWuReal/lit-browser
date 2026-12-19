@@ -40,7 +40,7 @@ const TOOLS = [
   },
   {
     name: 'open',
-    description: 'Opens a new tab of your own in Lit, in a window of its own, signed in to sites as the person’s Lit profile, makes it current, and answers its snapshot once it loads.',
+    description: 'Opens a separate tab in the authorized Lit profile, makes it current and returns its snapshot. Use navigate to reuse your current tab.',
     inputSchema: object({ url: { type: 'string', description: 'A web address, or words to search for.' } }, ['url']),
   },
   {
