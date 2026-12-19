@@ -226,11 +226,11 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
         agent.client = client
         agent.name = nameOf(client)
       },
-      call(name, args, cancelled) {
+      call(name, args, signal) {
         const run = queue.then(async () => {
           if (agent.ended) return { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
           // Cancelled while it waited its turn, it never runs.
-          if (cancelled()) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
+          if (signal.aborted) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
           // Calls queued behind a refusal get it too, without asking again.
           if (agent.refused) return { content: [{ type: 'text', text: agent.refused }], isError: true }
           try {
@@ -242,8 +242,8 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
             return { content: [{ type: 'text', text: refusal.message }], isError: true }
           }
           // Or while the person was asked.
-          if (cancelled()) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
-          return tools.call(name, args)
+          if (signal.aborted) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
+          return tools.call(name, args, signal)
         })
         queue = run.catch(() => {})
         return run

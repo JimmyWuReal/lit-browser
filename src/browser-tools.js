@@ -24,6 +24,7 @@
 //                   would (a search for anything that isn't one)
 //   describeError(tab)  what went wrong loading the tab's page, or null
 // Nothing here reads Lit's saved passwords, addresses or cards.
+const { setTimeout: delay } = require('node:timers/promises')
 const { snapshot, linksOf } = require('./snapshot')
 
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
@@ -52,6 +53,18 @@ const TOOLS = [
     name: 'snapshot',
     description: 'Answers the current tab’s page as an accessibility tree: each element’s role, name and state, with a ref to click, type or press keys on. Refs hold until the next snapshot. A long page is cut; give `from` to read on.',
     inputSchema: object({ from: { type: 'integer', minimum: 1, description: 'The line to start at, as a cut snapshot says. Leave it out for the top.' } }),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'wait_for',
+    description: 'Waits in the current tab and returns a fresh snapshot. Give exactly one condition. Matches are literal and case-sensitive. Text uses main-document innerText with whitespace collapsed.',
+    inputSchema: object({
+      text: { type: 'string', description: 'Rendered text to appear.' },
+      textGone: { type: 'string', description: 'Rendered text to disappear.' },
+      urlContains: { type: 'string', description: 'Substring of the target URL.' },
+      urlChanged: { type: 'boolean', description: 'True to wait for a different URL from when the wait starts.' },
+      timeoutMs: { type: 'integer', minimum: 1, maximum: 30000, default: 5000 },
+    }),
     annotations: { readOnlyHint: true },
   },
   {
@@ -227,6 +240,7 @@ function createBrowserTools(agent) {
   const attached = new Set()
   const refsOf = new WeakMap()
   // Once released, a tool still running sends nothing more.
+  const disconnected = new AbortController()
   let released = false
 
   // A DevTools protocol command to the page. The first attaches, and makes
@@ -313,12 +327,13 @@ function createBrowserTools(agent) {
   }
 
   // The tab's page as text, its refs kept for the actions that follow.
-  async function read(tab, note = '', from = 1) {
+  async function read(tab, note = '', from = 1, stable) {
     const { page } = readable(tab)
     const [{ nodes }, { root }] = await Promise.all([
       cdp(page, 'Accessibility.getFullAXTree'),
       cdp(page, 'DOM.getDocument', { depth: -1 }),
     ])
+    if (stable && !stable()) return null
     const { text, refs } = snapshot(nodes, linksOf(root, root.baseURL || page.getURL()), from)
     refsOf.set(page, refs)
     const error = agent.describeError(tab)
@@ -427,7 +442,86 @@ function createBrowserTools(agent) {
 
   const reply = (text) => ({ content: [{ type: 'text', text }] })
 
+  // Poll only the requested value. A page can replace innerText's getter
+  // in its own world, so check in ours and return just the boolean.
+  async function waitFor(args, signal) {
+    const { timeoutMs = 5000 } = args
+    const keys = Object.keys(args).filter((key) => key !== 'timeoutMs')
+    const [key] = keys
+    const value = args[key]
+    if (keys.length !== 1 || !(key === 'urlChanged' ? value === true :
+      ['text', 'textGone', 'urlContains'].includes(key) && typeof value === 'string' && value.trim())) {
+      throw new ToolError('Give exactly one of text, textGone, urlContains (nonempty strings), or urlChanged: true.')
+    }
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) throw new ToolError('timeoutMs must be an integer from 1 to 30000.')
+    const tab = current()
+    const { page } = tab
+    const start = page.getURL()
+    const needle = typeof value === 'string' && value.trim().replace(/\s+/g, ' ')
+    const code = `document.readyState === 'loading' ? null :
+      (document.documentElement.getClientRects().length > 0 &&
+       document.documentElement.innerText.replace(/\\s+/g, ' ').includes(${JSON.stringify(needle)}))`
+    const timedOut = new ToolError(`Timed out after ${timeoutMs} ms waiting for ${key} ${JSON.stringify(value).slice(0, 120)}.`)
+    const deadline = performance.now() + timeoutMs
+    const stop = new AbortController()
+    const done = AbortSignal.any([stop.signal, disconnected.signal, ...(signal ? [signal] : [])])
+    const closed = () => stop.abort(new ToolError('The tab closed.'))
+    let revision = 0
+    const changed = () => { revision++ }
+    page.on('destroyed', closed)
+    page.on('did-navigate', changed)
+    page.on('did-navigate-in-page', changed)
+    const timer = setTimeout(() => stop.abort(timedOut), timeoutMs)
+    const interrupted = new Promise((_, reject) => {
+      done.addEventListener('abort', () => reject(stop.signal.reason ?? new ToolError('Cancelled.')), { once: true })
+    })
+
+    // A navigation can replace the document even at the same URL. Discard
+    // both the match and its refs if that happens during a probe or read.
+    function check() {
+      if (done.aborted) throw stop.signal.reason ?? new ToolError('Cancelled.')
+      if (performance.now() >= deadline) throw timedOut
+      if (current().page !== page) throw new ToolError('The current tab changed.')
+    }
+    async function poll() {
+      for (;;) {
+        check()
+        const before = revision
+        const url = page.getURL()
+        const stable = () => {
+          check()
+          return before === revision && url === page.getURL() && !page.isLoadingMainFrame()
+        }
+        try {
+          let match = false
+          if (!page.isLoadingMainFrame()) {
+            if (key === 'urlChanged') match = url !== start
+            else if (key === 'urlContains') match = url.includes(value)
+            else match = await page.executeJavaScriptInIsolatedWorld(1005, [{ code }]) === (key === 'text')
+          }
+          if (match && stable()) {
+            const result = await read(tab, '', 1, stable)
+            if (result) return reply(result)
+          }
+        } catch (error) {
+          if (stable()) throw error
+        }
+        await delay(200, undefined, { signal: done })
+      }
+    }
+    try {
+      return await Promise.race([poll(), interrupted])
+    } finally {
+      clearTimeout(timer)
+      page.removeListener('destroyed', closed)
+      page.removeListener('did-navigate', changed)
+      page.removeListener('did-navigate-in-page', changed)
+      stop.abort()
+    }
+  }
+
   const handlers = {
+    wait_for: waitFor,
     async tabs({ select, close }) {
       if (select !== undefined && !agent.select(select)) throw new ToolError(`You have no tab ${select}.`)
       const closed = close === undefined ? null : await agent.close(close)
@@ -504,13 +598,13 @@ function createBrowserTools(agent) {
   // Runs tool `name`, answering an MCP tool result: { content, isError? }.
   // Released, it does nothing, and a tool still running answers nothing it
   // found.
-  async function call(name, args) {
+  async function call(name, args, signal) {
     const stopped = { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
     if (released) return stopped
     const handler = Object.hasOwn(handlers, name) ? handlers[name] : null
     if (!handler) return { content: [{ type: 'text', text: `Lit has no tool ${name}.` }], isError: true }
     try {
-      const result = await handler(args && typeof args === 'object' ? args : {})
+      const result = await handler(args && typeof args === 'object' ? args : {}, signal)
       return released ? stopped : result
     } catch (error) {
       if (released) return stopped
@@ -521,6 +615,7 @@ function createBrowserTools(agent) {
   // Lets go of every page it attached to, as the agent stops, for good.
   function release() {
     released = true
+    disconnected.abort()
     for (const page of attached) {
       try {
         if (!page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach()

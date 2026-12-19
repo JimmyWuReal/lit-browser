@@ -1812,6 +1812,36 @@ test('with two profiles, the Dock icon and New Window open the profile picker, w
   await closeWindow(plain)
 })
 
+test('wait_for follows rendered text and URL changes in a hidden tab', async (win) => {
+  const { createBrowserTools } = require('../src/browser-tools')
+  const tab = await visit(win, 'Updating')
+  const updating = await pageAt(tab.url)
+  const tools = createBrowserTools({ current: () => ({ id: tab.id, page: updating }), describeError: () => null })
+  try {
+    // A hidden page updates without an action. Its own getter can't
+    // counterfeit a match, nor can the hidden text left in the DOM.
+    await updating.executeJavaScript(`
+      Object.defineProperty(HTMLElement.prototype, 'innerText', { get: () => 'Counterfeit' })
+      const statusLine = document.createElement('button')
+      document.body.append(statusLine)
+      setTimeout(() => { statusLine.textContent = 'Order   ready' }, 350)
+    `)
+    const ready = textOf(await tools.call('wait_for', { text: 'Order ready' }))
+    assert.ok(refOf(ready, 'button "Order ready"'))
+    await updating.executeJavaScript('setTimeout(() => { statusLine.hidden = true }, 350)')
+    assert.doesNotMatch(textOf(await tools.call('wait_for', { textGone: 'Order ready' })), /Order ready/)
+    const missing = await tools.call('wait_for', { text: 'Order ready', timeoutMs: 250 })
+    assert.equal(missing.isError, true)
+    assert.match(missing.content[0].text, /Timed out after 250 ms/)
+    await updating.executeJavaScript("setTimeout(() => { location.hash = 'saved' }, 350)")
+    assert.match(textOf(await tools.call('wait_for', { urlChanged: true })), /#saved/)
+    await updating.executeJavaScript("setTimeout(() => { location.href = '/page/Arrived' }, 350)")
+    assert.match(textOf(await tools.call('wait_for', { urlContains: '/page/Arrived' })), /Page Title: Arrived/)
+  } finally {
+    tools.release()
+  }
+})
+
 test('an agent drives tabs of its own through the MCP bridge, until Stop lets it go', async (win) => {
   const socket = path.join(userData, 'agent.sock')
   // Off by default: nothing listens, and the bridge says why.
@@ -1837,7 +1867,7 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(result.serverInfo.name, 'lit')
     client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
     const { result: { tools } } = await client.request('tools/list')
-    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'type', 'press', 'screenshot'])
     assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
 
     // The first tool asks the person; the page opens in a window of the
@@ -1910,7 +1940,9 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     // latest snapshot.
     const reloaded = textOf(await client.call('navigate', { url: `${base}/agent` }))
     assert.match(reloaded, /Count: 0/)
-    const pressed = textOf(await client.call('press', { ref: refOf(reloaded, 'textbox "Name"'), key: 'Enter' }))
+    const counted = textOf(await client.call('wait_for', { text: 'Count: 0' }))
+    assert.match(counted, /Count: 0/)
+    const pressed = textOf(await client.call('press', { ref: refOf(counted, 'textbox "Name"'), key: 'Enter' }))
     assert.match(pressed, /- Page URL: .*\/page\/Greeted\?name=old/)
     const stale = await client.call('click', { ref: 'e999' })
     assert.equal(stale.isError, true)

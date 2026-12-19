@@ -97,7 +97,7 @@ const text = (result) => {
 }
 
 test('the tools are described for MCP, each with an object schema', () => {
-  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'type', 'press', 'screenshot'])
   for (const tool of TOOLS) {
     assert.equal(tool.inputSchema.type, 'object')
     assert.ok(tool.description.length > 20)
@@ -413,4 +413,88 @@ test('parseKey turns a key and its modifiers into a key event', () => {
   assert.throws(() => parseKey('Hyper+a'), /isn’t a modifier/)
   assert.throws(() => parseKey('Explode'), /isn’t a key/)
   assert.throws(() => parseKey(''), /key to press/)
+})
+
+test('wait_for requires one literal condition and a bounded integer timeout', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  const { page } = agent.open('https://example.com/')
+  for (const args of [{}, { text: ' ' }, { textGone: 1 }, { urlChanged: false }, { urlContains: '' },
+    { text: 'x', textGone: 'y' }, { text: 'x', script: 'alert()' },
+    ...[0, -1, 30001, 1.2, '100', null].map((timeoutMs) => ({ text: 'x', timeoutMs }))]) {
+    const result = await tools.call('wait_for', args)
+    assert.equal(result.isError, true)
+    assert.match(result.content[0].text, /exactly one|timeoutMs/)
+  }
+  assert.deepEqual(page.commands, [])
+})
+
+test('wait_for does no snapshot work until a match and retries across a document change', async () => {
+  let reads = 0
+  const agent = fakeAgent({
+    'Accessibility.getFullAXTree': () => {
+      if (++reads === 1) page.emit('did-navigate')
+      return FAKE_ANSWERS['Accessibility.getFullAXTree']
+    },
+  })
+  const tools = createBrowserTools(agent)
+  const { page } = agent.open('https://example.com/')
+  let probes = 0
+  page.executeJavaScriptInIsolatedWorld = async () => {
+    if (++probes === 1) return false
+    assert.equal(reads, probes - 2)
+    return true
+  }
+  const result = text(await tools.call('wait_for', { text: 'Hello' }))
+  assert.match(result, /button "Go" \[ref=e2\]/)
+  assert.equal(reads, 2)
+  assert.equal(page.listenerCount('did-navigate-in-page'), 0)
+})
+
+test('wait_for bounds even a stalled snapshot and never installs its late refs', async () => {
+  const pending = Promise.withResolvers()
+  const agent = fakeAgent({ 'Accessibility.getFullAXTree': () => pending.promise })
+  const tools = createBrowserTools(agent)
+  const { page } = agent.open('https://example.com/')
+  const result = await tools.call('wait_for', { urlContains: 'example', timeoutMs: 50 })
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /Timed out after 50 ms waiting for urlContains "example"/)
+  assert.equal(page.sent('Accessibility.getFullAXTree').length, 1)
+  pending.resolve(FAKE_ANSWERS['Accessibility.getFullAXTree'])
+  await new Promise(setImmediate)
+  assert.match((await tools.call('click', { ref: 'e2' })).content[0].text, /no e2/)
+})
+
+test('wait_for stops even mid-probe on cancellation, disconnect or tab close', { timeout: 2000 }, async () => {
+  for (const reason of ['Cancelled', 'stopped', 'closed']) {
+    const agent = fakeAgent()
+    const tools = createBrowserTools(agent)
+    const { page } = agent.open('https://example.com/')
+    const pending = Promise.withResolvers()
+    page.executeJavaScriptInIsolatedWorld = () => pending.promise
+    const controller = new AbortController()
+    const result = tools.call('wait_for', { textGone: 'busy' }, controller.signal)
+    if (reason === 'Cancelled') controller.abort()
+    if (reason === 'stopped') tools.release()
+    if (reason === 'closed') page.emit('destroyed')
+    assert.match((await result).content[0].text, new RegExp(reason))
+    pending.resolve(false)
+    await new Promise(setImmediate)
+    assert.deepEqual(page.commands, [])
+    assert.equal(page.listenerCount('destroyed'), 0)
+    assert.equal(page.listenerCount('did-navigate'), 0)
+  }
+})
+
+test('wait_for refuses a tab that leaves the web during a probe', async () => {
+  const agent = fakeAgent()
+  const { page } = agent.open('https://example.com/')
+  page.executeJavaScriptInIsolatedWorld = async () => {
+    page.url = 'file:///private'
+    page.emit('did-navigate')
+    return true
+  }
+  const result = await createBrowserTools(agent).call('wait_for', { text: 'Hello' })
+  assert.match(result.content[0].text, /isn’t on the web/)
+  assert.deepEqual(page.commands, [])
 })
