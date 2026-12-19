@@ -166,10 +166,12 @@ function createUserScripts({ ses, router, folder, tabOf, tabDetails }) {
   })
 
   // Isolated worlds, numbered for Electron, one per extension and worldId.
+  // Keep 1000–1999 for Lit's own checks, video, page text and translation.
+  const firstUserWorld = 2000
   const worldNumbers = new Map()
   const worldNumber = (id, worldId = '') => {
     const key = `${id}\n${worldId}`
-    if (!worldNumbers.has(key)) worldNumbers.set(key, 1000 + worldNumbers.size)
+    if (!worldNumbers.has(key)) worldNumbers.set(key, firstUserWorld + worldNumbers.size)
     return worldNumbers.get(key)
   }
   const world = (id, worldId = '') => stateOf(id).worlds.get(worldId) || stateOf(id).worlds.get('') || {}

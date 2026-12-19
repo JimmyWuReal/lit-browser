@@ -1011,6 +1011,13 @@
 
     const controls = {
       choice(setting) {
+        if (setting.dropdown) {
+          const select = el('select', 'select')
+          select.setAttribute('aria-label', setting.label)
+          for (const option of setting.options) select.add(new Option(option.label, option.value))
+          select.addEventListener('change', () => save(setting.key, select.value))
+          return { element: select, draw() { select.value = state.values[setting.key] } }
+        }
         return segmented(
           setting.label,
           setting.options.map((option) => option.label),

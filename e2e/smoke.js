@@ -711,6 +711,103 @@ test('the + button adds its tab at the end, while ⌘T follows Settings', async 
   }
 })
 
+test('Translate Page asks first, skips fields, and restores only unchanged translations', async (win) => {
+  const tab = await visit(win, 'Translate')
+  const page = await pageAt(tab.url)
+  await page.executeJavaScript(`document.documentElement.lang = 'fr-CA'; document.body.innerHTML = '<p> Bonjour <b>Paris</b></p><textarea>Draft</textarea><div contenteditable>Secret</div><code>Code</code><div hidden>Hidden</div><div translate="no">Name</div>'`)
+  const original = global.fetch
+  const sent = []
+  global.fetch = async (url, options) => {
+    if (!String(url).startsWith('https://translate.googleapis.com/')) return original(url, options)
+    sent.push(options.body.getAll('q'))
+    assert.equal(new URL(url).searchParams.get('sl'), 'fr')
+    return Response.json(['Hello', '<Paris>'])
+  }
+  const prompt = (text) => waitForActive(win, (tab) => tab.prompt?.allow?.text === text, text)
+  const answer = (tab, choice) => lit(win, 'answerPermission', tab.id, tab.prompt.id, tab.prompt.kinds, choice)
+  try {
+    clickMenu('Translate Page…', win)
+    const asking = await prompt('Translate to English')
+    assert.deepEqual(sent, [])
+    await answer(asking, 'allow')
+    const done = await prompt('Show Original')
+    assert.deepEqual(sent, [['Bonjour', 'Paris']])
+    assert.equal(await page.executeJavaScript('document.querySelector("p").innerHTML'), ' Hello <b>&lt;Paris&gt;</b>')
+    await answer(done, null)
+    await waitForActive(win, (tab) => !tab.prompt, 'dismissed')
+    await page.executeJavaScript(`
+      const paragraph = document.querySelector('p')
+      const wrapper = document.createElement('span')
+      wrapper.append(paragraph.firstChild)
+      paragraph.prepend(wrapper)
+      paragraph.querySelector('b').firstChild.data = 'Updated'
+      paragraph.remove()
+    `)
+    clickMenu('Translate Page…', win)
+    await answer(await prompt('Show Original'), 'allow')
+    await waitFor(async () => await page.executeJavaScript('paragraph.textContent') === ' Bonjour Updated', 'original text in a detached panel')
+    assert.equal(await page.executeJavaScript('document.body.prepend(paragraph); paragraph.innerHTML'), '<span> Bonjour </span><b>Updated</b>')
+    clickMenu('Translate Page…', win)
+    await answer(await prompt('Translate to English'), 'allow')
+    const translated = await prompt('Show Original')
+    await page.executeJavaScript("history.pushState(null, '', '#section')")
+    const section = await waitForActive(win, (tab) => tab.url.endsWith('#section'), 'section jump')
+    assert.equal(section.prompt.id, translated.prompt.id)
+    await page.executeJavaScript("history.pushState(null, '', '?article=next')")
+    await waitForActive(win, (tab) => !tab.prompt, 'translation cleared on query change')
+    await waitFor(async () => await page.executeJavaScript('paragraph.textContent') === ' Bonjour Updated', 'original text after route change')
+    clickMenu('Translate Page…', win)
+    await answer(await prompt('Translate to English'), 'allow')
+    await prompt('Show Original')
+    assert.equal(await page.executeJavaScript(`
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+      document.querySelector("p").innerHTML
+    `), '<span> Bonjour </span><b>Updated</b>')
+    await visit(win, 'TranslateAgain')
+    clickMenu('Translate Page…', win)
+    const stale = await prompt('Translate to English')
+    await visit(win, 'Elsewhere')
+    await answer(stale, 'allow')
+    assert.equal(sent.length, 3)
+  } finally {
+    global.fetch = original
+  }
+})
+
+test('cancelling a translation aborts the request and leaves the page intact', async (win) => {
+  const tab = await visit(win, 'Cancel')
+  const page = await pageAt(tab.url)
+  await page.executeJavaScript('document.body.textContent = "Bonjour"')
+  const original = global.fetch
+  let signal
+  global.fetch = (url, options) => {
+    if (!String(url).startsWith('https://translate.googleapis.com/')) return original(url, options)
+    signal = options.signal
+    return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+  }
+  try {
+    clickMenu('Translate Page…', win)
+    const ask = await waitForActive(win, (tab) => tab.prompt, 'translation consent')
+    await lit(win, 'answerPermission', tab.id, ask.prompt.id, ask.prompt.kinds, 'allow')
+    await waitFor(() => signal, 'translation request')
+    const working = await waitForActive(win, (tab) => tab.prompt?.allow?.text === 'Cancel', 'cancel button')
+    await lit(win, 'answerPermission', tab.id, working.prompt.id, working.prompt.kinds, 'allow')
+    await waitForActive(win, (tab) => !tab.prompt, 'cancelled translation')
+    assert.equal(signal.aborted, true)
+    signal = null
+    clickMenu('Translate Page…', win)
+    const again = await waitForActive(win, (tab) => tab.prompt, 'translation consent again')
+    await lit(win, 'answerPermission', tab.id, again.prompt.id, again.prompt.kinds, 'allow')
+    await waitFor(() => signal, 'second request')
+    await page.executeJavaScript("history.replaceState(null, '', '/next')")
+    await waitForActive(win, (tab) => !tab.prompt, 'translation cancelled on path change')
+    assert.equal(signal.aborted, true)
+    assert.equal(await page.executeJavaScript('document.body.textContent'), 'Bonjour')
+  } finally {
+    global.fetch = original
+  }
+})
+
 test('an address typed loads its page, which History then suggests', async (win) => {
   const tab = await visit(win, 'Alpha')
   assert.equal(tab.url, `${base}/page/Alpha`)
@@ -1596,7 +1693,13 @@ test('an extension blocks with its rules, runs user scripts, and has its shortcu
 chrome.commands.onCommand.addListener((name) => chrome.action.setBadgeText({ text: name === 'mark' ? 'C' : '?' }))
 Promise.all([
   chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [2], addRules: [{ id: 2, action: { type: 'block' }, condition: { urlFilter: '/script/dynamic', resourceTypes: ['xmlhttprequest'] } }] }),
-  chrome.userScripts.configureWorld({ messaging: true }).then(() => chrome.userScripts.unregister()).then(() => chrome.userScripts.register([{ id: 'mark', matches: ['http://127.0.0.1/*'], js: [{ code: "chrome.runtime.sendMessage('hello').then((answer) => { document.documentElement.dataset.userScript = answer })" }] }])),
+  chrome.userScripts.configureWorld({ messaging: true }).then(() => chrome.userScripts.unregister()).then(() => chrome.userScripts.register([
+    { id: 'mark', matches: ['http://127.0.0.1/*'], js: [{ code: "chrome.runtime.sendMessage('hello').then((answer) => { document.documentElement.dataset.userScript = answer })" }] },
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: 'world' + i, worldId: 'world' + i, matches: ['http://127.0.0.1/*'],
+      js: [{ code: "globalThis.userScriptRan = true; document.documentElement.dataset.worlds = Number(document.documentElement.dataset.worlds || 0) + 1" }],
+    })),
+  ])),
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }),
 ]).then(() => chrome.action.setTitle({ title: 'ready' }), (error) => chrome.action.setTitle({ title: 'failed: ' + error.message }))`,
     'panel.html': '<!doctype html><title>Lit Blocker Panel</title>',
@@ -1617,6 +1720,11 @@ Promise.all([
     assert.ok(!served.includes('/script/static') && !served.includes('/script/dynamic') && served.includes('/script/fine'))
     // Its user script ran in the page and heard back from it.
     assert.equal(await waitFor(() => page.executeJavaScript('document.documentElement.dataset.userScript'), 'the user script'), 'hello back')
+    // None of the named worlds shares Lit's checks, video, page text or translation globals.
+    await waitFor(() => page.executeJavaScript('document.documentElement.dataset.worlds === "4"'), 'four named worlds')
+    for (const world of [1001, 1002, 1003, 1004]) {
+      assert.equal(await page.executeJavaScriptInIsolatedWorld(world, [{ code: 'globalThis.userScriptRan' }]), undefined)
+    }
     // Its shortcut, in the menu, reaches it.
     clickMenu('Lit Blocker: Mark', win)
     assert.equal((await waitFor(async () => (await button())?.badge, 'the shortcut')), 'C')

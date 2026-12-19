@@ -184,6 +184,7 @@ function createAppMenu({ appName, controlsOf, openWindows, profiles, currentProf
             ? [hidden('Zoom In', 'CmdOrCtrl+Plus', inFocused((c) => c.zoomBy(1)))]
             : []),
           { type: 'separator' },
+          { label: 'Translate Page…', accelerator: key('translate'), click: inFocused((c) => { c.closePopup(); c.translatePage() }) },
           { label: 'Picture in Picture', accelerator: key('pictureInPicture'), click: inFocused(togglePictureInPicture) },
           { type: 'separator' },
           // Private windows have none (see newView in createWindow).

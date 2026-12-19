@@ -77,6 +77,7 @@ const autofill = require('./autofill')
 const pdf = require('./pdf')
 const permissions = require('./permissions')
 const pip = require('./pip')
+const translation = require('./translation')
 const promptQueue = require('./prompts')
 const signIn = require('./signin')
 const zoom = require('./zoom')
@@ -244,6 +245,7 @@ class Tab {
       const history = page.navigationHistory
       this.title = history.getEntryAtIndex(history.getActiveIndex())?.title || ''
       this.favicon = null
+      this.clearTranslation()
       this.pageId = nextPageId++
       host.mediaPages.delete(page)
       // A new page has nothing typed into it (page-edited).
@@ -284,7 +286,16 @@ class Tab {
     // from a page that couldn't load or crashed is never one of these, even
     // to the same page: Chromium loads that again.
     page.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-      if (isMainFrame) this.committed(url, true)
+      if (isMainFrame) {
+        // A route change can replace the article without replacing the
+        // document. A jump to a section still belongs to the same article.
+        const job = this.translation
+        if (job) {
+          if (job.url.split('#')[0] === url.split('#')[0]) job.url = url
+          else this.clearTranslation({ restore: true })
+        }
+        this.committed(url, true)
+      }
       // A frame's moves are in the back/forward list too.
       host.sync()
     })
@@ -375,6 +386,7 @@ class Tab {
     // sleep leaves its tab asleep instead.
     page.on('destroyed', () => {
       if (this.page !== page) return
+      this.clearTranslation()
       if (this.sleeping && !this.closedByUser) this.fellAsleep()
       else host.removeTab(this)
     })
@@ -474,6 +486,7 @@ class Tab {
     this.settle()
     this.visit = null
     this.error = error
+    this.clearTranslation()
     this.find = null
     this.restoring = false
     this.startedByPage = false
@@ -970,6 +983,62 @@ class Tab {
     this.host.show(this)
   }
 
+  clearTranslation({ restore = false } = {}) {
+    const job = this.translation
+    if (!job) return
+    job.controller.abort()
+    this.translation = null
+    if (restore && job.stage !== 'ask') translation.restore(this.page, job.id).catch(() => {})
+  }
+
+  translatePage() {
+    if (this.asleep || this.error || this.pdf || this.leaving || this.page.isDestroyed()) return
+    const url = this.page.getURL()
+    if (!/^https?:/.test(url)) return
+    if (!this.translation) {
+      const target = this.host.profile.settings.translationLanguage
+      this.translation = { id: nextPromptId++, url, target, controller: new AbortController() }
+      this.translationPrompt('ask', 'Send page text to Google Translate?', 'Translate to ' + translation.languages[target])
+    } else if (!this.translation.prompt) {
+      this.translationPrompt('done', 'Translated to ' + translation.languages[this.translation.target], 'Show Original')
+    }
+    this.leaveFullScreen()
+    this.host.sync()
+  }
+
+  translationPrompt(stage, site, action) {
+    this.translation.stage = stage
+    this.translation.prompt = {
+      id: nextPromptId++, kinds: ['translation'], site, says: '',
+      allow: action ? { text: action, label: action } : null,
+    }
+  }
+
+  async answerTranslation(choice) {
+    const job = this.translation
+    if (job.stage === 'done' && choice !== 'allow') {
+      job.prompt = null
+    } else if (job.stage === 'ask' && choice === 'allow' && !this.leaving && this.page.getURL() === job.url) {
+      this.translationPrompt('working', 'Translating to ' + translation.languages[job.target] + '…', 'Cancel')
+      this.host.sync()
+      try {
+        const applied = await translation.apply(this.page, job)
+        if (this.translation !== job) return
+        if (applied === 'large') this.translationPrompt('large', 'This page is too large to translate')
+        else if (applied === 'unchanged') this.translationPrompt('unchanged', 'Translation left the text unchanged')
+        else if (applied) this.translationPrompt('done', 'Translated to ' + translation.languages[job.target], 'Show Original')
+        else this.translationPrompt('empty', 'No page text to translate')
+      } catch {
+        if (this.translation !== job) return
+        this.translationPrompt('error', 'Couldn’t translate this page', 'Try Again')
+      }
+    } else {
+      this.clearTranslation({ restore: true })
+      if (job.stage === 'error' && choice === 'allow') this.translatePage()
+    }
+    this.host.sync()
+  }
+
   // Permission prompts: the tab's requests wait in `prompts`, one in the
   // toolbar at a time (see src/prompts.js).
   askPermission(site, kinds, callback) {
@@ -989,9 +1058,9 @@ class Tab {
   }
 
   // What the toolbar shows: its oldest request, else its offer to save a
-  // password, else to save an address or card, or undefined.
+  // password, address or card. Translation waits behind all of these.
   shownPrompt() {
-    return promptQueue.shown(this, (prompt) => this.asking(prompt))
+    return promptQueue.shown(this, (prompt) => this.asking(prompt)) || this.translation?.prompt
   }
 
   // Refuses its waiting requests, without saving anything; and sharing.
@@ -1007,8 +1076,10 @@ class Tab {
   // other it settles; dismissing (null) refuses only this request, so the
   // site can ask again. `kinds` is what the row showed; an answer to a row
   // that has since changed is ignored. An offer to save a password, an
-  // address or a card is answered here too.
+  // address or a card, and the translation bar are answered here too.
   answerPrompt(promptId, kinds, choice) {
+    const translating = this.translation?.prompt
+    if (translating && translating.id === promptId && this.shownPrompt() === translating) return this.answerTranslation(choice)
     if (this.offer && !this.prompts.length && !this.signIns.length && this.offer.id === promptId) return this.answerOffer(choice)
     if (this.fillOffer && !this.offer && !this.prompts.length && !this.signIns.length && this.fillOffer.id === promptId) return this.answerFillOffer(choice)
     const [prompt] = this.prompts

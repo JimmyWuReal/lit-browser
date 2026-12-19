@@ -837,7 +837,7 @@ function createWindows({
         canGoForward: contents.navigationHistory.canGoForward(),
         engineName: engineOf(profile.settings.searchEngine).name,
         askWhereToSave: askWhereToSave(ses, profile),
-        keys: Object.fromEntries(['reload', 'back', 'forward', 'print', 'pictureInPicture', 'askAgent'].map((command) => [command, profile.settings[`shortcuts.${command}`]])),
+        keys: Object.fromEntries(['reload', 'back', 'forward', 'print', 'translate', 'pictureInPicture', 'askAgent'].map((command) => [command, profile.settings[`shortcuts.${command}`]])),
         inSubframe: Boolean(params.frame && params.frame !== contents.mainFrame),
         isPrivate,
         extensionItems: isPage && !isPrivate && tabOf(contents) ? profile.extensions.getContextMenuItems(contents, params) : [],
@@ -872,6 +872,12 @@ function createWindows({
           case 'back': return contents.navigationHistory.goBack()
           case 'forward': return contents.navigationHistory.goForward()
           case 'reload': return contents.reload()
+          case 'translate': {
+            const tab = tabOf(contents)
+            if (!tab || tab.pageId !== menuPageId || contents.getURL() !== params.pageURL) return
+            if (tab.id !== activeId) activate(tab.id, false)
+            return tab.translatePage()
+          }
           case 'print': return print(contents)
           case 'inspect': return contents.inspectElement(params.x, params.y)
           // The video right-clicked, in its frame.
@@ -1402,6 +1408,7 @@ function createWindows({
       // The active page, for back, forward and its developer tools.
       page: () => (active()?.started && !active().page.isDestroyed() ? active().page : null),
       // See togglePictureInPicture outside createWindow.
+      translatePage: () => active()?.translatePage(),
       togglePictureInPicture: () => active()?.togglePictureInPicture() ?? false,
       leavePictureInPicture: () => Promise.all(tabs.map((tab) => tab.leavePictureInPicture())),
       // Whether it failed, so there is nothing of it to print.
