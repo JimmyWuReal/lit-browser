@@ -12,6 +12,7 @@ const quickSearch = require('./quicksearch')
 const { SIDEBAR } = require('./tabs')
 const background = require('./background')
 const theme = require('./theme')
+const { WAITS, WAIT } = require('./questions')
 
 // Settings has two kinds of section, Profile and General. A Profile one
 // (`scope: 'profile'`) holds each profile's own values, and the popup says
@@ -513,6 +514,16 @@ const SECTIONS = [
           type: 'text',
           placeholder: 'Home folder',
           default: '',
+        },
+      ]),
+      ...group('Questions', [
+        {
+          key: 'agentQuestionWait',
+          label: 'Wait for answers',
+          description: 'How long Lit leaves a question from a sidebar or external agent open. The agent may cancel sooner.',
+          type: 'choice',
+          options: WAITS.map((value) => ({ value, label: `${value} minutes` })),
+          default: WAIT,
         },
       ]),
       ...group('Other agents', [

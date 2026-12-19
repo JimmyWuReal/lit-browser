@@ -40,6 +40,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { createSession, lines } = require('./mcp')
 const { TOOLS, createBrowserTools } = require('./browser-tools')
+const { ASK_TOOL } = require('./questions')
 const { toUrl } = require('./url')
 const errors = require('./errors')
 const settingsStore = require('./settings')
@@ -66,7 +67,7 @@ function nameOf(client) {
   return given ? given.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) : 'An agent'
 }
 
-function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '', warn = () => {} }) {
+function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, version = '', warn = () => {} }) {
   // Whether Lit should be listening (the setting), and the server, while it
   // is or is trying to.
   let wanted = false
@@ -218,7 +219,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     const session = createSession({
       serverInfo: { name: 'lit', title: 'Lit', version },
       instructions: door ? DOOR_INSTRUCTIONS : INSTRUCTIONS,
-      tools: TOOLS,
+      tools: [...TOOLS, ASK_TOOL],
       send(message) {
         if (!socket.destroyed) socket.write(`${JSON.stringify(message)}\n`)
       },
@@ -226,11 +227,11 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
         agent.client = client
         agent.name = nameOf(client)
       },
-      call(name, args, cancelled) {
+      call(name, args, signal) {
         const run = queue.then(async () => {
           if (agent.ended) return { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
           // Cancelled while it waited its turn, it never runs.
-          if (cancelled()) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
+          if (signal.aborted) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
           // Calls queued behind a refusal get it too, without asking again.
           if (agent.refused) return { content: [{ type: 'text', text: agent.refused }], isError: true }
           try {
@@ -242,7 +243,11 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
             return { content: [{ type: 'text', text: refusal.message }], isError: true }
           }
           // Or while the person was asked.
-          if (cancelled()) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
+          if (signal.aborted) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
+          if (name === ASK_TOOL.name) {
+            return askUser({ name: agent.name, profile: agent.profile, sidebar: agent.door, parent: agent.window?.win, args },
+              AbortSignal.any([signal, agent.gone.signal]))
+          }
           return tools.call(name, args)
         })
         queue = run.catch(() => {})

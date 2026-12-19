@@ -1837,11 +1837,20 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(result.serverInfo.name, 'lit')
     client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
     const { result: { tools } } = await client.request('tools/list')
-    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot', 'ask_user'])
     assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
 
-    // The first tool asks the person; the page opens in a window of the
-    // agent's own, its tab marked as the agent's.
+    // A question can be the first tool. Only the trusted window opens.
+    const answer = client.call('ask_user', { question: 'Which <b>branch</b>?', options: ['main', 'release'] })
+    const prompt = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/question.html')), 'the question')
+    await waitFor(() => prompt.executeJavaScript("document.querySelectorAll('#options button').length === 2"), 'the options')
+    assert.equal(await prompt.executeJavaScript("document.querySelector('h1').textContent"), 'Which <b>branch</b>?')
+    assert.equal(await prompt.executeJavaScript("document.querySelector('#agent').textContent"), 'Claude Code')
+    assert.equal(await win.webContents.executeJavaScript('window.lit.question.get().then(() => true, () => false)'), false)
+    await prompt.executeJavaScript("document.querySelector('#options button:last-child').click()")
+    assert.match(textOf(await answer), /release/)
+    assert.equal(litWindows().length, before.size)
+
     const opened = textOf(await client.call('open', { url: `${base}/agent` }))
     assert.equal(agentQuestions.length, 1)
     assert.equal(agentQuestions[0].message, 'Let Claude Code control Lit?')

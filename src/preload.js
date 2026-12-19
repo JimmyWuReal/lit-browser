@@ -394,6 +394,13 @@ contextBridge.exposeInMainWorld('lit', {
     close: () => ipcRenderer.send('palette-close'),
     onOpen: (callback) => on('palette-open', callback),
   },
+  // Only the asking window has listeners for these messages.
+  question: {
+    get: () => ipcRenderer.invoke('question-get'),
+    answer: (answer) => ipcRenderer.send('question-answer', answer),
+    cancel: () => ipcRenderer.send('question-cancel'),
+    size: (height) => ipcRenderer.send('question-size', height),
+  },
   // For the profile picker only (src/picker.html). State is { profiles,
   // lastId, show, error? } (see pickerState in main). Opening a profile
   // opens a new window of it, which closes the picker; adding one opens its

@@ -59,6 +59,7 @@ const { createSiteCookies } = require('./site-cookies')
 const { createWindows, PRELOAD } = require('./window')
 const { createAppMenu } = require('./app-menu')
 const { registerMessages } = require('./messages')
+const { createQuestions } = require('./questions')
 const { createAgents } = require('./agents')
 const { createAgentSetup } = require('./agent-setup')
 
@@ -759,6 +760,10 @@ const agents = createAgents({
   folder: () => app.getPath('userData'),
   profiles: () => profiles,
   ask: askAgent,
+  askUser: createQuestions({
+    BrowserWindow, preload: PRELOAD, windowColor,
+    colorOf: (profile) => profileStore.colorOf(profile.color).value,
+  }),
   createWindow: (options) => createWindow(options),
   isOpen: (controls) => openWindows.has(controls),
   version: app.getVersion(),
