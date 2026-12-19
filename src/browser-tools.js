@@ -45,7 +45,7 @@ const TOOLS = [
   },
   {
     name: 'navigate',
-    description: 'Give exactly one of `url` or `go`. Load an address in the current tab (opening one if needed), or go back, go forward or reload in place. Returns a fresh snapshot.',
+    description: 'Give exactly one of `url` or `go`. Load an address in the current tab (opening one if needed), or go back, forward or reload in it. Go back to return to search results or a list, rather than opening another tab. Answers the page’s snapshot once it loads.',
     inputSchema: object({
       url: { type: 'string', description: 'A web address, or words to search for.' },
       go: { type: 'string', enum: ['back', 'forward', 'reload'], description: 'Instead of `url`: back or forward one page in the current tab’s history, or reload its page.' },
@@ -441,9 +441,10 @@ function createBrowserTools(agent) {
     const entry = index >= 0 && list.getEntryAtIndex(index)
     if (!entry) throw new ToolError(go === 'reload' ? 'This tab has no page to reload.' : `This tab has no page to go ${go} to.`)
     if (!/^https?:/i.test(entry.url)) throw new ToolError('Agents can only go to, or reload, web pages (http and https).')
-    let reloaded = false
-    const navigated = () => { reloaded = true }
-    page.on('did-navigate', navigated)
+    // Whether it left for the page, which may yet fail to load.
+    let left = false
+    const leaving = (details) => { if (details.isMainFrame) left = true }
+    page.on('did-start-navigation', leaving)
     try {
       if (go === 'reload') page.reload()
       else list.goToIndex(index)
@@ -452,13 +453,13 @@ function createBrowserTools(agent) {
       await sleep(SETTLE_TIME)
       if (!page.isDestroyed() && page.isLoadingMainFrame()) await loadEnd(page)
     } finally {
-      page.removeListener('did-navigate', navigated)
+      page.removeListener('did-start-navigation', leaving)
     }
     if (page.isDestroyed()) throw new ToolError('The tab closed. Use tabs to pick another, or open one.')
     // Chromium reloads nothing when that would send a form again, and a page
     // can ask the person before it is left, and stay.
     const note = page.isLoadingMainFrame() ? 'The page is still loading. Take another snapshot in a while.'
-      : go === 'reload' ? (reloaded ? '' : 'The page didn’t reload: it came from a form, which isn’t sent again, or it asked to stay.')
+      : go === 'reload' ? (left ? '' : 'The page didn’t reload: it came from a form, which isn’t sent again, or it asked to stay.')
         : list.getActiveIndex() === index ? '' : `The page didn’t go ${go}: it asked to stay, or there was nothing to show.`
     return read(tab, note)
   }

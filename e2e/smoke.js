@@ -2025,6 +2025,11 @@ test('an agent goes back, forward and reloads in its tab, only on the web', asyn
     dialog.showMessageBoxSync = () => 0
     assert.match(await go('back'), /^- Tab: .*\n- Page URL: .*\/page\/Posted\n/)
 
+    // One that can't load says so, and not that it stayed.
+    await client.call('navigate', { url: `http://127.0.0.1:${closedPort}/` })
+    assert.match(await go('reload'), /^- Tab: .*\n- Page URL: .*\n- Page Title: .*\n- Error: /)
+    assert.match(await go('back'), /^- Tab: .*\n- Page URL: .*\/page\/Posted\n/)
+
     // Off the web, where only the person can have taken the tab, is refused.
     await page.loadURL('data:text/html,secret')
     for (const where of ['back', 'reload']) assert.equal((await client.call('navigate', { go: where })).isError, true)

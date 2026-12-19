@@ -45,10 +45,10 @@ class FakePage extends EventEmitter {
   go(url, sameDocument = false) {
     if (sameDocument) { this.url = url; return }
     this.loading = true
+    this.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false })
     setImmediate(() => {
       this.url = url
       this.loading = false
-      this.emit('did-navigate', {}, url)
       this.emit('did-stop-loading')
     })
   }
@@ -197,7 +197,7 @@ test('navigate steps through the current tab and reloads it in place', async () 
   assert.match(text(await go('reload')), /^The page didn’t reload: .*form/)
   page.navigationHistory.goToIndex = () => {}
   assert.match(text(await go('back')), /^The page didn’t go back: .*\n- Tab: 1\n- Page URL: https:\/\/two.example/)
-  assert.equal(page.listenerCount('did-stop-loading'), 0)
+  for (const event of ['did-start-navigation', 'did-stop-loading']) assert.equal(page.listenerCount(event), 0)
 })
 
 test('navigate refuses internal history entries before moving or reloading', async () => {
