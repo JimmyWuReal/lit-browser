@@ -23,7 +23,11 @@
 //   resolve(input)  the address typed `input` opens, as the address bar
 //                   would (a search for anything that isn't one)
 //   describeError(tab)  what went wrong loading the tab's page, or null
+//   name, profile, window  for request_login (src/agent-login.js): what the
+//                   person knows it by, its Lit profile and its window
 // Nothing here reads Lit's saved passwords, addresses or cards.
+const { requestLogin } = require('./agent-login')
+const { originOf } = require('./permissions')
 const { snapshot, linksOf } = require('./snapshot')
 
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
@@ -81,6 +85,11 @@ const TOOLS = [
     description: 'Answers a PNG image of what the current tab shows.',
     inputSchema: object({}),
     annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'request_login',
+    description: 'Asks the person to sign in themselves on the current tab’s page (a password, a one-time code, a passkey), and waits, up to 10 minutes, until they say they are done. Never ask for a password or code in chat, or type one yourself. You can’t do anything in Lit meanwhile, and refs no longer hold after: take a snapshot to see whether it worked. If they don’t finish, the tab becomes theirs.',
+    inputSchema: object({}),
   },
 ]
 
@@ -228,6 +237,10 @@ function createBrowserTools(agent) {
   const refsOf = new WeakMap()
   // Once released, a tool still running sends nothing more.
   let released = false
+  // The tab the person is signing in on (request_login), while the agent is
+  // paused for it, and how many times it has been.
+  let signingIn = null
+  let pauses = 0
 
   // A DevTools protocol command to the page. The first attaches, and makes
   // the page act as if it has focus, as its window may not. The page must
@@ -490,6 +503,26 @@ function createBrowserTools(agent) {
         await press(tab.page, key)
       }))
     },
+    // Lit lets go of every page before the person types anything, and reads
+    // nothing after: the agent has to ask for that.
+    async request_login(_args, signal) {
+      const tab = current()
+      if (!originOf(tab.page.getURL())) throw new ToolError('Open the page to sign in on first.')
+      signingIn = tab
+      pauses++
+      detach()
+      try {
+        const outcome = await requestLogin(agent, tab, signal)
+        if (outcome === 'cancelled') throw new ToolError('The person didn’t sign in, and kept that tab. Don’t ask for their password or code another way.')
+        if (outcome === 'late') throw new ToolError('The person didn’t say they were done in time, so that tab is now theirs.')
+        if (outcome === 'closed') throw new ToolError('The tab closed before the person said they were done.')
+        // Resumed as what they typed was being sent: the page it leads to.
+        if (!tab.page.isDestroyed() && tab.page.isLoadingMainFrame()) await loadEnd(tab.page)
+      } finally {
+        signingIn = null
+      }
+      return reply('The person says they are done signing in. Take a snapshot to see the page now; earlier refs no longer hold.')
+    },
     async screenshot() {
       const { page } = current()
       const image = await page.capturePage()
@@ -504,13 +537,14 @@ function createBrowserTools(agent) {
   // Runs tool `name`, answering an MCP tool result: { content, isError? }.
   // Released, it does nothing, and a tool still running answers nothing it
   // found.
-  async function call(name, args) {
+  async function call(name, args, signal) {
     const stopped = { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
     if (released) return stopped
+    if (signingIn) return { ...reply('The person is still signing in, at your request. Wait until they are done.'), isError: true }
     const handler = Object.hasOwn(handlers, name) ? handlers[name] : null
     if (!handler) return { content: [{ type: 'text', text: `Lit has no tool ${name}.` }], isError: true }
     try {
-      const result = await handler(args && typeof args === 'object' ? args : {})
+      const result = await handler(args && typeof args === 'object' ? args : {}, signal)
       return released ? stopped : result
     } catch (error) {
       if (released) return stopped
@@ -521,7 +555,13 @@ function createBrowserTools(agent) {
   // Lets go of every page it attached to, as the agent stops, for good.
   function release() {
     released = true
+    signingIn?.login?.cancel()
+    detach()
+  }
+
+  function detach() {
     for (const page of attached) {
+      refsOf.delete(page)
       try {
         if (!page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach()
       } catch {}
@@ -529,7 +569,7 @@ function createBrowserTools(agent) {
     attached.clear()
   }
 
-  return { call, release }
+  return { call, release, paused: () => Boolean(signingIn), pauses: () => pauses }
 }
 
 module.exports = { TOOLS, createBrowserTools, parseKey, ToolError }

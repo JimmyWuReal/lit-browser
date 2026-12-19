@@ -1837,7 +1837,7 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(result.serverInfo.name, 'lit')
     client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
     const { result: { tools } } = await client.request('tools/list')
-    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot', 'request_login'])
     assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
 
     // The first tool asks the person; the page opens in a window of the
@@ -1865,8 +1865,27 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     await waitFor(async () => (await state(win)).tabs.some((tab) => tab.url === external), 'the link in the person’s window')
     assert.equal((await state(agentWindow)).tabs.length, 1)
 
+    // The person signs in themselves: a row in the toolbar asks, the agent is
+    // let go of the page, and it learns nothing of what was typed.
+    const askedIn = () => waitFor(async () => { const { tabs, activeId } = await state(agentWindow); return tabs.find((tab) => tab.id === activeId).prompt }, 'the request to sign in')
+    const answerIn = (button) => agentWindow.webContents.executeJavaScript(`document.getElementById('prompt-${button}').click()`)
+    const signIn = client.call('request_login')
+    const asks = await askedIn()
+    assert.equal(asks.site, base)
+    assert.equal(asks.says, 'Sign in for Claude Code · Personal profile')
+    const loginPage = await pageAt(`${base}/agent`)
+    assert.equal(loginPage.debugger.isAttached(), false)
+    await loginPage.executeJavaScript("document.querySelector('[name=name]').value = 'typedcode'")
+    assert.match((await client.call('snapshot')).content[0].text, /still signing in/)
+    await answerIn('allow')
+    const resumed = textOf(await signIn)
+    assert.match(resumed, /done signing in/)
+    assert.doesNotMatch(resumed, /typedcode|Page Snapshot/)
+    assert.equal((await client.call('click', { ref: refOf(opened, 'button "Add one"') })).isError, true)
+    await loginPage.executeJavaScript("document.querySelector('[name=name]').value = 'old'")
+    const fresh = textOf(await client.call('snapshot'))
     // Click, by ref.
-    const clicked = textOf(await client.call('click', { ref: refOf(opened, 'button "Add one"') }))
+    const clicked = textOf(await client.call('click', { ref: refOf(fresh, 'button "Add one"') }))
     assert.match(clicked, /Count: 1/)
     // Something over an element keeps the click from it.
     const covered = await client.call('click', { ref: refOf(clicked, 'button "Covered"') })
@@ -1947,6 +1966,14 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
       dialog.showMessageBoxSync = askSync
     }
     assert.deepEqual(leaveAnswers, ['Stay', 'Leave'])
+
+    // A sign-in cancelled leaves the tab the person's, out of its reach.
+    const canceled = client.call('request_login')
+    await askedIn()
+    await answerIn('block')
+    assert.match((await canceled).content[0].text, /kept that tab/)
+    assert.equal(textOf(await client.call('tabs')).split('\n').length, 1)
+    assert.equal((await state(agentWindow)).tabs.filter((tab) => tab.agent).length, 1)
 
     // Let in once, a harness isn't asked again.
     const again = agentClient()

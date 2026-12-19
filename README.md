@@ -297,8 +297,11 @@ An agent can’t use your other tabs or windows, private windows, Lit’s own pa
 | `type` | Replaces a field’s text, by ref, or picks the option of a select; `submit` presses Enter after (for a select, submits its form) |
 | `press` | Presses a key (`Enter`, `Shift+Tab`, `Meta+a`) on an element, by ref, or on whatever has focus |
 | `screenshot` | A PNG of what the current tab shows |
+| `request_login` | Asks you to sign in on the current tab’s page, and waits until you say you are done (see below) |
 
 `open`, `navigate` and the actions answer the page’s snapshot once a load they started has finished, and an action that opens a tab answers that tab’s. Refs hold until the next snapshot.
+
+When a site needs a password, a one-time code or a passkey, the agent asks with `request_login` and you sign in yourself, on the site’s own page in the agent’s tab, never in chat. Lit brings that tab up without taking the keyboard, and a row in its toolbar names the site (following the page if signing in leads to another), the agent and the profile. Meanwhile the agent is paused: Lit lets go of its pages, refuses its other tools, and tells it nothing of what you type. **Resume** gives the tab back once you are done, so leave any page that shows a code or recovery key first, as the agent can then read the page again. Lit takes no snapshot by itself and tells the agent only that you said you were done. **Cancel**, or ten minutes without an answer, leaves the tab, and any tab it opened meanwhile, as your own, out of the agent’s reach, and the agent goes on without it. Stop, or the agent disconnecting, ends the request too. Saved logins still don’t show in the agent’s tabs.
 
 ### Setting up an agent
 

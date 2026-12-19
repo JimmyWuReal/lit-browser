@@ -79,7 +79,7 @@ const VERBS = {
 const UNSHOWN = new Set(['ToolSearch'])
 const BROWSER_VERBS = {
   open: 'Opened', navigate: 'Went to', snapshot: 'Read the page', click: 'Clicked', type: 'Typed',
-  press: 'Pressed', screenshot: 'Took a screenshot', tabs: 'Looked at its tabs',
+  request_login: 'Asked you to sign in', press: 'Pressed', screenshot: 'Took a screenshot', tabs: 'Looked at its tabs',
 }
 const DETAILS = ['command', 'file_path', 'notebook_path', 'path', 'pattern', 'url', 'query', 'key', 'text', 'description']
 

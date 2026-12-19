@@ -1058,9 +1058,11 @@ class Tab {
   }
 
   // What the toolbar shows: its oldest request, else its offer to save a
-  // password, address or card. Translation waits behind all of these.
+  // password, address or card. Translation waits behind all of these, and
+  // all of them behind an agent asking the person to sign in (`login`, see
+  // src/agent-login.js).
   shownPrompt() {
-    return promptQueue.shown(this, (prompt) => this.asking(prompt)) || this.translation?.prompt
+    return this.login?.prompt() || promptQueue.shown(this, (prompt) => this.asking(prompt)) || this.translation?.prompt
   }
 
   // Refuses its waiting requests, without saving anything; and sharing.
@@ -1076,8 +1078,10 @@ class Tab {
   // other it settles; dismissing (null) refuses only this request, so the
   // site can ask again. `kinds` is what the row showed; an answer to a row
   // that has since changed is ignored. An offer to save a password, an
-  // address or a card, and the translation bar are answered here too.
+  // address or a card, the translation bar and an agent asking for a sign-in
+  // are answered here too.
   answerPrompt(promptId, kinds, choice) {
+    if (this.login) return this.login.answer(promptId, choice)
     const translating = this.translation?.prompt
     if (translating && translating.id === promptId && this.shownPrompt() === translating) return this.answerTranslation(choice)
     if (this.offer && !this.prompts.length && !this.signIns.length && this.offer.id === promptId) return this.answerOffer(choice)

@@ -2,6 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { TOOLS, createBrowserTools, parseKey } = require('../src/browser-tools')
+const { TIMEOUT } = require('../src/agent-login')
 
 // A stand-in page, with a DevTools protocol that answers from `answers`
 // (by method; a function gets the params) and keeps every command sent.
@@ -97,7 +98,7 @@ const text = (result) => {
 }
 
 test('the tools are described for MCP, each with an object schema', () => {
-  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot', 'request_login'])
   for (const tool of TOOLS) {
     assert.equal(tool.inputSchema.type, 'object')
     assert.ok(tool.description.length > 20)
@@ -413,4 +414,103 @@ test('parseKey turns a key and its modifiers into a key event', () => {
   assert.throws(() => parseKey('Hyper+a'), /isn’t a modifier/)
   assert.throws(() => parseKey('Explode'), /isn’t a key/)
   assert.throws(() => parseKey(''), /key to press/)
+})
+
+// An agent on a tab the window would show a sign-in request in, as the
+// person sees it: `tab.login`.
+function loginAgent() {
+  const agent = fakeAgent()
+  Object.assign(agent, { name: 'Codex', profile: { name: 'Work' }, window: { win: { showInactive() {} } } })
+  agent.tabs = () => agent.list.filter((tab) => tab.agent === agent)
+  agent.current = () => agent.tabs().find((tab) => tab === agent.now) ?? agent.tabs().at(-1) ?? null
+  const open = (url) => Object.assign(agent.open(url), { agent, host: { sync() {} }, pageId: 1 })
+  return { agent, open, tab: open('https://example.org/path?token=private'), tools: createBrowserTools(agent) }
+}
+const settled = () => new Promise(setImmediate)
+
+test('request_login pauses the agent, detached, until the person resumes', async () => {
+  const { agent, open, tab, tools } = loginAgent()
+  const other = open('https://other.example/')
+  await settled()
+  for (const each of [other, tab]) {
+    agent.select(each.id)
+    text(await tools.call('snapshot'))
+  }
+  const sent = tab.page.commands.length
+  const pending = tools.call('request_login', {})
+  // Every page it had is let go of, not only this one.
+  assert.equal(tab.page.debugger.isAttached(), false)
+  assert.equal(other.page.debugger.isAttached(), false)
+  const asked = tab.login.prompt()
+  assert.equal(asked.site, 'https://example.org')
+  assert.equal(asked.says, 'Sign in for Codex · Work profile')
+  for (const name of ['snapshot', 'screenshot', 'tabs', 'request_login']) {
+    const refused = await tools.call(name, {})
+    assert.equal(refused.isError, true)
+    assert.match(refused.content[0].text, /still signing in/)
+  }
+  // Signing in leads to another site, which the row then names; a click
+  // begun over the first page doesn't answer.
+  Object.assign(tab, { url: 'https://accounts.example.net:8443/otp?code=private', pageId: 2 })
+  assert.equal(tab.login.prompt().site, 'https://accounts.example.net:8443')
+  tab.login.answer(asked.id, 'allow')
+  assert.ok(tab.login)
+  // Resumed as the page sends what was typed, it answers once that is done.
+  tab.page.loading = true
+  tab.login.answer(tab.login.prompt().id, 'allow')
+  await settled()
+  assert.equal(tools.paused(), true)
+  tab.page.loading = false
+  tab.page.emit('did-stop-loading')
+  const reply = text(await pending)
+  assert.match(reply, /done signing in/)
+  assert.doesNotMatch(reply, /private|example/)
+  // Nothing was read, and the refs from before are gone.
+  assert.equal(tab.page.commands.length, sent)
+  assert.match((await tools.call('click', { ref: 'e2' })).content[0].text, /no e2/)
+  assert.match(text(await tools.call('snapshot')), /ref=e1/)
+})
+
+for (const [ending, says] of [['cancel', /didn’t sign in/], ['abort', /didn’t sign in/], ['late', /in time/], ['closed', /closed/]]) {
+  test(`a sign-in that ends otherwise (${ending}) keeps the tab from the agent`, async (t) => {
+    const { agent, open, tab, tools } = loginAgent()
+    const other = open('https://other.example/')
+    agent.select(tab.id)
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const controller = new AbortController()
+    const pending = tools.call('request_login', {}, controller.signal)
+    const popup = open('https://accounts.example.net/')
+    if (ending === 'cancel') tab.login.answer(tab.login.prompt().id, 'block')
+    if (ending === 'abort') controller.abort()
+    if (ending === 'late') t.mock.timers.tick(TIMEOUT)
+    if (ending === 'closed') tab.page.emit('destroyed')
+    const answer = await pending
+    assert.equal(answer.isError, true)
+    assert.match(answer.content[0].text, says)
+    assert.equal(tab.login, null)
+    assert.equal(tab.page.listenerCount('destroyed'), 0)
+    // Nor the one its page opened meanwhile; the agent goes on in its other.
+    assert.deepEqual([tab.agent, popup.agent, other.agent], [null, null, agent])
+    t.mock.timers.reset()
+    assert.match(text(await tools.call('snapshot')), /other\.example/)
+    assert.deepEqual(tab.page.commands, [])
+  })
+}
+
+test('an agent let go while the person signs in leaves nothing asking', async () => {
+  const { tab, tools } = loginAgent()
+  const pending = tools.call('request_login', {})
+  tools.release()
+  assert.match((await pending).content[0].text, /stopped you/)
+  assert.equal(tab.login, null)
+  assert.equal(tab.agent, null)
+})
+
+test('only a web page can be signed in on', async () => {
+  const { agent, tab, tools } = loginAgent()
+  tab.page.url = 'about:blank'
+  assert.equal((await tools.call('request_login', {})).isError, true)
+  assert.equal(tab.login, undefined)
+  assert.equal(tools.paused(), false)
+  assert.equal(tab.agent, agent)
 })

@@ -226,11 +226,14 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
         agent.client = client
         agent.name = nameOf(client)
       },
-      call(name, args, cancelled) {
+      call(name, args, signal) {
+        // Answered at once, not kept until the person has signed in.
+        if (tools.paused()) return tools.call(name, args)
+        const pauses = tools.pauses()
         const run = queue.then(async () => {
           if (agent.ended) return { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
           // Cancelled while it waited its turn, it never runs.
-          if (cancelled()) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
+          if (signal.aborted) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
           // Calls queued behind a refusal get it too, without asking again.
           if (agent.refused) return { content: [{ type: 'text', text: agent.refused }], isError: true }
           try {
@@ -242,8 +245,11 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
             return { content: [{ type: 'text', text: refusal.message }], isError: true }
           }
           // Or while the person was asked.
-          if (cancelled()) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
-          return tools.call(name, args)
+          if (signal.aborted) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
+          // Sent before the person was asked to sign in, it would act on, or
+          // read, a page the agent hasn't seen.
+          if (pauses !== tools.pauses()) return { content: [{ type: 'text', text: 'Not done: the person was signing in. Take a snapshot first.' }], isError: true }
+          return tools.call(name, args, signal)
         })
         queue = run.catch(() => {})
         return run
