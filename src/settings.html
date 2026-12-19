@@ -683,6 +683,21 @@
     .import-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 14px; box-shadow: inset 0 1px 0 var(--rule); }
     .import-box .toggle:disabled { opacity: .35; cursor: default; }
 
+    /* Setting up an agent: which one, what to copy and where it goes. */
+    .agent-setup { display: grid; gap: 12px; }
+    .agent-setup pre {
+      margin: 0;
+      padding: 12px;
+      border-radius: 10px;
+      background: var(--hover);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-height: 150px;
+      overflow: auto;
+      user-select: text;
+      font: 12px/1.5 'DM Mono', ui-monospace, monospace;
+    }
+
     /* A select, drawn like the outline button with a chevron. */
     .select {
       height: 32px;
@@ -2108,6 +2123,48 @@
       })
       refresh()
       return { key: 'cookies', error, element, refresh, draw() {} }
+    }
+
+    // How to add Lit to other coding agents (src/agent-clients.js): pick one
+    // to see where its setup goes, and copy it.
+    lists.agentSetup = () => {
+      const element = el('div', 'agent-setup')
+      const head = el('div', 'control-row')
+      const text = el('div', 'control-text')
+      const guide = el('span')
+      const error = el('span', 'error')
+      error.setAttribute('role', 'alert')
+      text.append(el('strong', '', 'Connect an agent'), guide, error)
+      const select = el('select', 'select')
+      select.setAttribute('aria-label', 'Agent to connect')
+      for (const { name } of state.agentClients) select.add(new Option(name))
+      head.append(text, select)
+      const snippet = el('pre')
+      snippet.tabIndex = 0
+      snippet.setAttribute('aria-label', 'Setup to copy')
+      const foot = el('div', 'control-row')
+      const note = el('div', 'control-text')
+      note.append(el('span', '', 'Turn on Allow agents to control Lit and keep Lit open, then reconnect the agent if it was already running. The first time it uses Lit, Lit asks whether to allow it, and as which profile: it browses signed in to what that profile is.'))
+      const copy = el('button', 'outline-button', 'Copy')
+      copy.type = 'button'
+      copy.setAttribute('aria-label', 'Copy setup')
+      foot.append(note, copy)
+      element.append(head, snippet, foot)
+
+      const client = () => state.agentClients[select.selectedIndex]
+      function show() {
+        guide.textContent = client().guide
+        snippet.textContent = client().snippet
+        snippet.scrollTop = 0
+      }
+      select.addEventListener('change', show)
+      copy.addEventListener('click', async () => {
+        if (!(await settings.copyAgentSetup(client().name))) return
+        copy.textContent = 'Copied'
+        setTimeout(() => { copy.textContent = 'Copy' }, 1500)
+      })
+      show()
+      return { key: 'agentSetup', group: 'Other agents', error, element, draw() {} }
     }
 
     // Whether Lit is the default browser, and the button that asks macOS to

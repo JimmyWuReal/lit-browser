@@ -20,7 +20,8 @@
 //   downloadsOf, downloadsState, removeDownloads (src/download-list.js);
 //   makeDefaultBrowser (src/default-browser.js); importSources, importFrom,
 //   openDiskAccess (src/browser-import.js); stopAgents(controls), which
-//   lets go of the agents working in a window (src/agents.js).
+//   lets go of the agents working in a window (src/agents.js);
+//   agentClients(), how to add Lit to other agents (src/agent-clients.js).
 // - pageAccent: the accent in plain colors, for web pages (src/theme.js).
 const { clipboard, shell } = require('electron')
 const { SPLIT_MOST } = require('./tabs')
@@ -48,7 +49,7 @@ function registerMessages({
   downloadsOf, downloadsState, removeDownloads,
   makeDefaultBrowser,
   importSources, importFrom, openDiskAccess,
-  stopAgents,
+  stopAgents, agentClients,
   pageAccent,
 }) {
   // Toolbar messages, each checked against the window that sent it.
@@ -276,6 +277,14 @@ function registerMessages({
     const { password, error } = await readPassword(c.profile, id)
     if (password !== undefined) clipboard.writeText(password)
     return error ? { error } : { copied: password !== undefined }
+  }))
+
+  // How to add Lit to another agent (src/agent-clients.js); answers whether
+  // it was copied.
+  ipcMain.handle('agent-setup-copy', fromSettings((_c, name) => {
+    const client = agentClients().find((each) => each.name === name)
+    if (client) clipboard.writeText(client.snippet)
+    return Boolean(client)
   }))
 
   ipcMain.handle('cookies-get', fromSettings((c) => cookiesState(c.profile)))

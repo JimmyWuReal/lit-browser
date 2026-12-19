@@ -59,6 +59,7 @@ const { createSiteCookies } = require('./site-cookies')
 const { createWindows, PRELOAD } = require('./window')
 const { createAppMenu } = require('./app-menu')
 const { registerMessages } = require('./messages')
+const { agentClients } = require('./agent-clients')
 const { createAgents } = require('./agents')
 const { createAgentSetup } = require('./agent-setup')
 
@@ -506,7 +507,7 @@ function settingsState(profile, error) {
   }
   // Each image setting's preview (only the new tab background so far).
   const previews = { newTabBackground: backgroundOf(profile).preview }
-  return { sections: settingsStore.SECTIONS, values: settings, labels, previews, sitePermissions: permissions.list(sitePermissions), passwords: passwords.list(profile.passwords), autofill: autofill.list(profile.autofill), extensions: extensionsOf(profile), quickSearchSites: quickSearch.forSettings(profile.quickSearch), profileId: profile.id, profiles: profileList.profiles, profileColors: profileStore.COLORS, defaultBrowser: defaultBrowser(), ...(error && { error }) }
+  return { sections: settingsStore.SECTIONS, values: settings, labels, previews, sitePermissions: permissions.list(sitePermissions), passwords: passwords.list(profile.passwords), autofill: autofill.list(profile.autofill), extensions: extensionsOf(profile), quickSearchSites: quickSearch.forSettings(profile.quickSearch), profileId: profile.id, profiles: profileList.profiles, profileColors: profileStore.COLORS, defaultBrowser: defaultBrowser(), agentClients: clientsNow(), ...(error && { error }) }
 }
 
 // Whether Lit is the default browser (src/default-browser.js).
@@ -693,6 +694,9 @@ function agentBridge() {
   return { command: process.execPath, args: [script] }
 }
 
+// How to add this Lit to other agents, for Settings (src/agent-clients.js).
+const clientsNow = () => agentClients(agentBridge(), agents.socketPath())
+
 // Opens a window (src/window.js). `key`, `tabs`, `activeIndex`, `bounds`,
 // `maximized`, `fullScreen` and `split` reopen a closed window, `url` opens
 // in its first tab, `profile` is the one it browses as, and `isPrivate`
@@ -783,6 +787,7 @@ registerMessages({
   makeDefaultBrowser,
   importSources, importFrom, openDiskAccess,
   stopAgents: (controls) => agents.stopIn(controls),
+  agentClients: clientsNow,
   pageAccent,
 })
 
