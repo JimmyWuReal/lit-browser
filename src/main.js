@@ -856,8 +856,8 @@ app.whenReady().then(async () => {
   // Like other Mac browsers, Lit keeps running with no windows open;
   // clicking the Dock icon opens a fresh one, or the profile picker.
   // Registered after the first window so a launch-time activate cannot open
-  // a second.
-  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) newWindow() })
+  // a second. An agent's question (src/questions.js) isn't one to browse in.
+  app.on('activate', () => { if (!openWindows.size && !picker) newWindow() })
 })
 
 // The session is saved as the quit begins, before windows start closing.
