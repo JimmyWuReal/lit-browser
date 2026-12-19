@@ -37,12 +37,11 @@ function collect(id, url) {
     let changed = false
     for (const [index, entry] of entries.entries()) {
       const { node, original, translated } = entry
-      if (!node.isConnected) continue
-      // Sites can wrap or move text after translation. Follow the same node
+      // Sites can move or detach text after translation. Follow the same node
       // on restore, but leave any text the site has since changed alone.
       if (!results) {
         if (node.data === translated) node.data = original
-      } else if (node.data === original && node.parentElement === entry.parent && !entry.parent.isContentEditable) {
+      } else if (node.isConnected && node.data === original && node.parentElement === entry.parent && !entry.parent.isContentEditable) {
         if (results[index] === original.trim()) continue
         entry.translated = original.replace(original.trim(), () => results[index])
         node.data = entry.translated

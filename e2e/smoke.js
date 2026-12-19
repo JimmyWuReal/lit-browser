@@ -741,10 +741,12 @@ test('Translate Page asks first, skips fields, and restores only unchanged trans
       wrapper.append(paragraph.firstChild)
       paragraph.prepend(wrapper)
       paragraph.querySelector('b').firstChild.data = 'Updated'
+      paragraph.remove()
     `)
     clickMenu('Translate Page…', win)
     await answer(await prompt('Show Original'), 'allow')
-    await waitFor(async () => await page.executeJavaScript('document.querySelector("p").innerHTML') === '<span> Bonjour </span><b>Updated</b>', 'original text')
+    await waitFor(async () => await page.executeJavaScript('paragraph.textContent') === ' Bonjour Updated', 'original text in a detached panel')
+    assert.equal(await page.executeJavaScript('document.body.prepend(paragraph); paragraph.innerHTML'), '<span> Bonjour </span><b>Updated</b>')
     clickMenu('Translate Page…', win)
     await answer(await prompt('Translate to English'), 'allow')
     await prompt('Show Original')
