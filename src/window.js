@@ -547,6 +547,19 @@ function createWindows({
       else focusAddress()
     }
 
+    // The person used an agent's tab, so cleaning up after the agent leaves
+    // it open (see closeTemporary in src/tab.js).
+    function claim(id) {
+      const tab = find(id)
+      if (tab?.agent) tab.claimed = true
+    }
+
+    // The person picked a tab, rather than an agent, or one closing.
+    function selectTab(id, focus) {
+      claim(id)
+      activate(id, focus)
+    }
+
     function activate(id, focus = true) {
       const tab = find(id)
       if (!tab) return
@@ -740,7 +753,7 @@ function createWindows({
         waiting.sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity))
         scheduleWake()
       }
-      const closesWindow = nextId === null && !waiting.length && !(profile.settings.keepLastWindow && openWindows.size === 1)
+      const closesWindow = nextId === null && !waiting.length && (tab.cleaningUp || !(profile.settings.keepLastWindow && openWindows.size === 1))
       if (tab.closedByUser && !tab.snooze && !isPrivate) rememberClosed(profile, closesWindow ? closedWindow([history], 0, Number(tab.pinned)) : { windowKey: key, index, history, pinned: tab.pinned })
       // A page gone while full screen never leaves it, so its window does here.
       if (!closesWindow) pageFullScreenDone(tab)
@@ -798,6 +811,7 @@ function createWindows({
     function navigate(input) {
       const tab = active()
       if (!tab || !input.trim()) return
+      claim(tab.id)
       hideSuggestions()
       tab.started = true
       // Gone somewhere on purpose, even before its new tab page has loaded.
@@ -1067,6 +1081,7 @@ function createWindows({
     function togglePin(id) {
       const tab = find(id)
       if (!tab) return
+      claim(id)
       tabs.splice(tabs.indexOf(tab), 1)
       tab.pinned = !tab.pinned
       tabs.splice(pinCount(), 0, tab)
@@ -1391,20 +1406,20 @@ function createWindows({
       },
       closeTab: (id = activeId, focus = true) => closeTab(id, focus),
       // Before another tab, or last (null).
-      moveTab: (id, beforeId) => arrange(moved(ids(), id, beforeId)),
+      moveTab(id, beforeId) { claim(id); arrange(moved(ids(), id, beforeId)) },
       // One place left (-1) or right (1).
-      nudgeTab: (id, direction) => arrange(nudged(ids(), id, direction)),
+      nudgeTab(id, direction) { claim(id); arrange(nudged(ids(), id, direction)) },
       reopenTab(history, index, pinned) {
         closePopup()
         addTab({ history, pinned, index: reopenIndex(index, tabs.length) })
       },
-      activate,
+      activate: selectTab,
       otherTabs,
       navigate,
       search,
       focusAddress,
       step: (delta) => activate(step(ids(), activeId, delta)),
-      byNumber: (number) => activate(byNumber(ids(), number)),
+      byNumber: (number) => selectTab(byNumber(ids(), number)),
       // The active page, for back, forward and its developer tools.
       page: () => (active()?.started && !active().page.isDestroyed() ? active().page : null),
       // See togglePictureInPicture outside createWindow.
@@ -1413,9 +1428,9 @@ function createWindows({
       leavePictureInPicture: () => Promise.all(tabs.map((tab) => tab.leavePictureInPicture())),
       // Whether it failed, so there is nothing of it to print.
       failed: () => Boolean(active()?.error),
-      reload: (ignoreCache) => active()?.reload(ignoreCache),
+      reload(ignoreCache) { claim(activeId); active()?.reload(ignoreCache) },
       stop: () => active()?.stop(),
-      stepPage: (delta, newTab) => active()?.stepPage(delta, newTab),
+      stepPage(delta, newTab) { claim(activeId); active()?.stepPage(delta, newTab) },
       showStepMenu: (delta, at) => active()?.showStepMenu(delta, at),
       // The page came back while its error page or sign-in prompt had focus,
       // or asks to sign in again already.
@@ -1540,13 +1555,16 @@ function createWindows({
       // their pages opened, less any closing; whether a page is one of an
       // agent's; whether an agent works here in a window of its own (not one
       // from the agent sidebar, which works in the person's window); how
-      // many tabs the window has; a new one, on `url`, made
-      // active without taking focus; loading `url` in one; and, once the
-      // agent is gone, its tabs left as plain ones.
+      // many tabs the window has; showing one, or a new one on `url`,
+      // without taking focus; loading `url` in one; and, once the agent has
+      // finished or gone, its tabs made plain ones. Given `keep`, the ids of
+      // those to leave open, it cleans up the others (the Close temporary
+      // agent tabs setting).
       agentTabs: (agent) => tabs.filter((tab) => tab.agent === agent && !tab.closedByUser),
       isAgentPage: (contents) => Boolean(tabOf(contents)?.agent),
       hasAgents: () => [...agentsHere].some((agent) => !agent.door),
       tabCount: () => tabs.length,
+      selectAgentTab: (id) => activate(id, false),
       openAgentTab(agent, url) {
         agentsHere.add(agent)
         return addTab({ url, agent, focus: false })
@@ -1560,9 +1578,19 @@ function createWindows({
         if (tab.id === activeId) show(tab, false)
         return tab.page.loadURL(url)
       },
-      releaseAgent(agent) {
+      releaseAgent(agent, keep) {
         agentsHere.delete(agent)
-        for (const tab of tabs) if (tab.agent === agent) tab.agent = null
+        const owned = tabs.filter((tab) => tab.agent === agent)
+        for (const tab of owned) tab.agent = null
+        if (keep && profile.settings.closeAgentTabs && !isQuitting()) {
+          // The window an agent shares with the person, or one with snoozed
+          // tabs, keeps its tab on show if it has no other. An agent's own
+          // window closes with its last tab.
+          const hostTab = (agent.door || waiting.length) && owned.length === tabs.length ? active() : null
+          for (const tab of owned) {
+            if (tab !== hostTab && !keep.has(tab.id) && !inSplit(tab.id)) tab.closeTemporary()
+          }
+        }
         sync()
       },
       // An extension's button, clicked by its shortcut or action.openPopup.

@@ -14,7 +14,9 @@
 // those: never another tab, a private window, or the profile's saved
 // passwords, addresses and cards. Stop, in its window, disconnects it, and
 // any other connection from its harness, and forgets the answer, so it asks
-// again next time.
+// again next time. Its tabs are the person's once it finishes (the finish
+// tool) or goes: the Close temporary agent tabs setting closes those it left
+// behind, but never after Stop (see releaseAgent in src/window.js).
 //
 // createAgents takes:
 // - folder(): Lit's data folder.
@@ -32,7 +34,7 @@
 // one run, in a folder only Lit's user can open, whatever the setting.
 // Having been started by the person, it isn't asked about: it works in
 // that window, beside the chat, as its profile, in tabs marked as its own
-// until the run ends, under the same limits.
+// until it finishes or the run ends, under the same limits.
 const crypto = require('node:crypto')
 const fs = require('node:fs')
 const net = require('node:net')
@@ -151,7 +153,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     const mine = (id) => agent.tabs().find((tab) => tab.id === id)
     agent.select = (id) => {
       if (!mine(id)) return false
-      agent.window.activate(id, false)
+      agent.window.selectAgentTab(id)
       agent.last = id
       return true
     }
@@ -185,6 +187,19 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       tab.page.removeListener('will-prevent-unload', asked)
       return true
     }
+    // Done for now: its tabs become the person's, with its window if it has
+    // one of its own, and are cleaned up but for those in `keep`. Still
+    // connected, it opens another window for its next task.
+    const windowClosed = () => end(agent)
+    agent.finish = (keep) => {
+      if (!windowOpen()) return
+      const controls = agent.window
+      if (!door) {
+        controls.win.removeListener('closed', windowClosed)
+        agent.window = null
+      }
+      controls.releaseAgent(agent, keep)
+    }
     // Its first tab opens its window, without taking focus from where the
     // person is. Closing the window lets the agent go, as Stop does, though
     // it may come back without asking.
@@ -193,7 +208,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
       if (windowOpen()) tab = agent.window.openAgentTab(agent, url)
       else {
         agent.window = createWindow({ profile: agent.profile, url, agent, inactive: true })
-        agent.window.win.once('closed', () => end(agent))
+        agent.window.win.once('closed', windowClosed)
         ;[tab] = agent.window.agentTabs(agent)
       }
       agent.last = tab.id
@@ -234,7 +249,8 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
           // Calls queued behind a refusal get it too, without asking again.
           if (agent.refused) return { content: [{ type: 'text', text: agent.refused }], isError: true }
           try {
-            await admit(agent)
+            // Finishing only lets go, so it never brings up the question.
+            if (name !== 'finish') await admit(agent)
           } catch (refusal) {
             // Refused, it is let go once it has the answer.
             agent.refused = refusal.message
@@ -252,20 +268,28 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     socket.setEncoding('utf8')
     socket.on('data', lines(session.receive, () => end(agent)))
     socket.on('error', () => {})
-    socket.on('close', () => end(agent))
+    // Sidebar bridges can exit before the run reports failure or Stop.
+    // Revoke tool access now and let the run decide what to keep.
+    socket.on('close', () => door ? tools.release() : end(agent, false, true))
     live.add(agent)
     return agent
   }
 
-  // Disconnects the agent; its tabs stay, as the profile's own. Stopped by
-  // the person (`forget`), it is asked about again next time.
-  function end(agent, forget = false) {
+  // Disconnects the agent; its tabs become the person's. `finished`, as it
+  // left by itself, they are cleaned up, but for one the person has in front
+  // of them. Stopped by the person (`forget`), or let go otherwise, they all
+  // stay, and once stopped it is asked about again next time.
+  function end(agent, forget = false, finished = false) {
     if (agent.ended) return
     agent.ended = true
     agent.gone.abort()
     live.delete(agent)
     agent.release()
-    if (agent.window && isOpen(agent.window)) agent.window.releaseAgent(agent)
+    if (agent.window && isOpen(agent.window)) {
+      const watching = agent.door || agent.window.win.isFocused()
+      const keep = new Set(watching ? agent.tabs().map((tab) => tab.id).filter((id) => agent.window.isActive(id)) : [])
+      agent.window.releaseAgent(agent, finished ? keep : null)
+    }
     const { key } = agent
     if (forget && key && Object.hasOwn(allowedNow(), key)) {
       const { [key]: _gone, ...rest } = allowedNow()
@@ -343,18 +367,19 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
   // A door for one run of an agent the person started from the sidebar of
   // the window `controls`, in `profile`: a socket in a new folder only
   // Lit's user can open. Answers { socketPath, close() } once it listens;
-  // close() lets go of every agent come in by it and removes it.
+  // close(finished) lets go of every agent come in by it and removes it;
+  // `finished` if the run ended well, to clean up its tabs.
   async function openDoor({ profile, controls }) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-'))
     const at = path.join(dir, `${crypto.randomBytes(4).toString('hex')}.sock`)
     const inside = new Set()
     const door = net.createServer((socket) => inside.add(connect(socket, { profile, controls })))
     let closed = false
-    const close = () => {
+    const close = (finished = false) => {
       if (closed) return
       closed = true
       door.close()
-      for (const agent of inside) end(agent)
+      for (const agent of inside) end(agent, false, finished)
       try {
         fs.rmSync(dir, { recursive: true, force: true })
       } catch {}

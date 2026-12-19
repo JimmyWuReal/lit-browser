@@ -41,8 +41,8 @@ function fakeWindows() {
   function createWindow({ profile, url, agent, inactive }) {
     const tabs = [makeTab(url, agent)]
     const controls = {
-      win: new EventEmitter(),
-      profile, inactive, tabs, activeId: tabs[0].id, released: [],
+      win: Object.assign(new EventEmitter(), { focused: false, isFocused() { return this.focused } }),
+      profile, inactive, tabs, activeId: tabs[0].id, released: [], kept: [],
       agentTabs: (who) => tabs.filter((tab) => tab.agent === who),
       openAgentTab(who, address) {
         const tab = makeTab(address, who)
@@ -52,14 +52,17 @@ function fakeWindows() {
       },
       tabCount: () => tabs.length,
       isActive: (id) => id === controls.activeId,
+      selectAgentTab(id) { controls.activate(id) },
       activate(id) { controls.activeId = id },
       closeTab(id) {
         const [tab] = tabs.splice(tabs.findIndex((each) => each.id === id), 1)
         tab.page.emit('destroyed')
       },
       loadAgentTab(tab, address) { tab.url = address; return Promise.resolve() },
-      releaseAgent(who) {
+      // `kept` has the ids each clean-up is to leave open, or null for none.
+      releaseAgent(who, keep) {
         controls.released.push(who)
+        controls.kept.push(keep && [...keep])
         for (const tab of tabs) if (tab.agent === who) tab.agent = null
       },
     }
@@ -144,7 +147,7 @@ test('an agent is asked about on its first tool, then works in a window of its o
   await listening(agents)
   const client = await connect(socket)
   const { result } = await client.request('tools/list')
-  assert.equal(result.tools.length, 8)
+  assert.equal(result.tools.length, 9)
   assert.deepEqual(asked, [], 'Listing tools asks nothing')
   const opened = await client.call('open', { url: 'news' })
   assert.ok(!opened.isError, opened.content[0].text)
@@ -304,6 +307,7 @@ test('Stop in its window lets the agent go, and forgets it was allowed', async (
   assert.ok(!(await twin.call('tabs')).isError)
   agents.stopIn(windows.opened[0])
   await Promise.all([client.closed, twin.closed])
+  assert.deepEqual(windows.opened[0].kept, [null], 'Its tabs all stay')
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder, 'agents.json'), 'utf8')), { 'other-agent': 'default' })
   // The other agent, which has no window there, keeps working.
   assert.ok(!(await other.call('tabs')).isError)
@@ -409,6 +413,63 @@ test('closing its last tab leaves it blank, and keeps the agent', async () => {
   fs.rmSync(folder, { recursive: true })
 })
 
+test('finish hands its tabs and window over, and the agent can start again', async () => {
+  const { agents, asked, windows, socket, folder } = setUp()
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  await client.call('open', { url: 'https://one.example/' })
+  await client.call('open', { url: 'https://two.example/' })
+  const [first] = windows.opened
+  const { id } = first.tabs[0]
+  const done = await client.call('finish', { keep: [id] })
+  assert.ok(!done.isError, done.content[0].text)
+  assert.deepEqual(first.kept, [[id]])
+  assert.ok(first.tabs.every((tab) => tab.agent === null))
+  // Nothing there is the agent's any more; its next task has a new window.
+  assert.match((await client.call('tabs')).content[0].text, /no tabs/)
+  assert.equal((await client.call('tabs', { select: id })).isError, true)
+  await client.call('open', { url: 'https://three.example/' })
+  assert.equal(windows.opened.length, 2)
+  // Closing the window it handed over doesn't end it.
+  first.win.emit('closed')
+  assert.ok(!(await client.call('tabs')).isError)
+  assert.equal(asked.length, 1)
+  agents.enable(false)
+  await client.closed
+  assert.deepEqual(windows.opened[1].kept, [null], 'Turned off, its tabs stay')
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('finish asks the person nothing', async () => {
+  const { agents, asked, socket, folder } = setUp()
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  assert.ok(!(await client.call('finish')).isError)
+  assert.deepEqual(asked, [])
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('an agent disconnecting is cleaned up after, but for the tab the person has in front of them', async () => {
+  const { agents, windows, socket, folder } = setUp()
+  agents.enable(true)
+  await listening(agents)
+  for (const focused of [false, true]) {
+    const client = await connect(socket)
+    await client.call('open', { url: 'https://one.example/' })
+    await client.call('open', { url: 'https://two.example/' })
+    const controls = windows.opened.at(-1)
+    controls.win.focused = focused
+    client.connection.destroy()
+    while (!controls.kept.length) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.deepEqual(controls.kept, [focused ? [controls.tabs[1].id] : []])
+  }
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
 test('a deleted profile stops its agent', async () => {
   const profile = { id: 'gone', name: 'Gone', settings: { searchEngine: 'google' }, deleted: false }
   const { agents, socket, folder } = setUp(() => profile)
@@ -460,8 +521,27 @@ test('an agent started from the sidebar comes in by a door of its own, to its wi
   door.close()
   await client.closed
   assert.equal(controls.released.length, 1)
+  assert.deepEqual(controls.kept, [null], 'Not finished well, it keeps every tab')
   assert.equal(controls.tabs[1].agent, null)
   assert.equal(fs.existsSync(path.dirname(door.socketPath)), false)
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('a sidebar run that ended well is cleaned up after, but for its tab on show', async () => {
+  const { agents, windows, folder } = setUp()
+  const controls = windows.createWindow({ profile: PROFILES[0], url: 'https://mine.example/' })
+  controls.tabs[0].agent = null
+  const door = await agents.openDoor({ profile: PROFILES[0], controls })
+  const client = await connect(door.socketPath)
+  await client.call('open', { url: 'https://one.example/' })
+  await client.call('open', { url: 'https://two.example/' })
+  // The bridge can go before the run says how it ended, which decides.
+  client.connection.destroy()
+  await client.closed
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(controls.kept, [])
+  door.close(true)
+  assert.deepEqual(controls.kept, [[controls.tabs[2].id]])
   fs.rmSync(folder, { recursive: true })
 })
 

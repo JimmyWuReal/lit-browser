@@ -17,6 +17,10 @@
 //                   to keep the window, answering 'cleared'); answers,
 //                   once it has closed or its page stayed, false if there
 //                   is none
+//   finish(keep)    hands all its tabs to the person, closing those not in
+//                   `keep`, a Set of ids, unless the person uses them
+//   inputPage       set here: the page getting the agent's own input, to tell
+//                   it from the person's
 //   open(url)       a new tab of its own on `url`, made current; answers it
 //   navigate(tab, url)  loads `url` in the tab; answers a promise that
 //                   fails if it doesn't (as Electron's loadURL does)
@@ -81,6 +85,11 @@ const TOOLS = [
     description: 'Answers a PNG image of what the current tab shows.',
     inputSchema: object({}),
     annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'finish',
+    description: 'Call once you are done browsing. Your tabs become the person’s: those in `keep` stay open for them, and Lit closes the rest, unless the person is using them or turned that off. You can’t use them after; open starts anew.',
+    inputSchema: object({ keep: { type: 'array', items: { type: 'integer' }, description: 'The ids of the tabs to leave open, such as a result to look at or a form to send. Leave it out to keep none.' } }),
   },
 ]
 
@@ -252,7 +261,15 @@ function createBrowserTools(agent) {
     }
     try {
       onWeb(page)
-      const answer = await inTime(page.debugger.sendCommand(method, params))
+      // Electron also reports our own dispatched clicks and keys to Tab.
+      const input = method.startsWith('Input.')
+      if (input) agent.inputPage = page
+      let answer
+      try {
+        answer = await inTime(page.debugger.sendCommand(method, params))
+      } finally {
+        if (input) agent.inputPage = null
+      }
       onWeb(page)
       return answer
     } catch (error) {
@@ -428,6 +445,15 @@ function createBrowserTools(agent) {
   const reply = (text) => ({ content: [{ type: 'text', text }] })
 
   const handlers = {
+    finish(args) {
+      const { keep = [] } = args
+      if (Object.keys(args).some((key) => key !== 'keep') || !Array.isArray(keep) || !keep.every(Number.isSafeInteger)) throw new ToolError('Give keep as an array of tab IDs.')
+      const ids = new Set(agent.tabs().map((tab) => tab.id))
+      for (const id of keep) if (!ids.has(id)) throw new ToolError(`You have no tab ${id}.`)
+      detach()
+      agent.finish(new Set(keep))
+      return reply(keep.length ? `Your tabs are the person’s now, with ${keep.join(', ')} left open.` : 'Your tabs are the person’s now.')
+    },
     async tabs({ select, close }) {
       if (select !== undefined && !agent.select(select)) throw new ToolError(`You have no tab ${select}.`)
       const closed = close === undefined ? null : await agent.close(close)
@@ -521,6 +547,10 @@ function createBrowserTools(agent) {
   // Lets go of every page it attached to, as the agent stops, for good.
   function release() {
     released = true
+    detach()
+  }
+
+  function detach() {
     for (const page of attached) {
       try {
         if (!page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach()
