@@ -714,13 +714,14 @@ test('the + button adds its tab at the end, while ⌘T follows Settings', async 
 test('Translate Page asks first, skips fields, and restores only unchanged translations', async (win) => {
   const tab = await visit(win, 'Translate')
   const page = await pageAt(tab.url)
-  await page.executeJavaScript(`document.body.innerHTML = '<p> Bonjour <b>Paris</b></p><textarea>Draft</textarea><div contenteditable>Secret</div><code>Code</code><div hidden>Hidden</div><div translate="no">Name</div>'`)
+  await page.executeJavaScript(`document.documentElement.lang = 'fr-CA'; document.body.innerHTML = '<p> Bonjour <b>Paris</b></p><textarea>Draft</textarea><div contenteditable>Secret</div><code>Code</code><div hidden>Hidden</div><div translate="no">Name</div>'`)
   const original = global.fetch
   const sent = []
   global.fetch = async (url, options) => {
     if (!String(url).startsWith('https://translate.googleapis.com/')) return original(url, options)
     sent.push(options.body.getAll('q'))
-    return Response.json([['Hello', 'fr'], ['<Paris>', 'fr']])
+    assert.equal(new URL(url).searchParams.get('sl'), 'fr')
+    return Response.json(['Hello', '<Paris>'])
   }
   const prompt = (text) => waitForActive(win, (tab) => tab.prompt?.allow?.text === text, text)
   const answer = (tab, choice) => lit(win, 'answerPermission', tab.id, tab.prompt.id, tab.prompt.kinds, choice)
@@ -739,10 +740,18 @@ test('Translate Page asks first, skips fields, and restores only unchanged trans
     await answer(await prompt('Show Original'), 'allow')
     await waitFor(async () => await page.executeJavaScript('document.querySelector("p").innerHTML') === ' Bonjour <b>Updated</b>', 'original text')
     clickMenu('Translate Page…', win)
+    await answer(await prompt('Translate to English'), 'allow')
+    await prompt('Show Original')
+    assert.equal(await page.executeJavaScript(`
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+      document.querySelector("p").innerHTML
+    `), ' Bonjour <b>Updated</b>')
+    await visit(win, 'TranslateAgain')
+    clickMenu('Translate Page…', win)
     const stale = await prompt('Translate to English')
     await visit(win, 'Elsewhere')
     await answer(stale, 'allow')
-    assert.equal(sent.length, 1)
+    assert.equal(sent.length, 2)
   } finally {
     global.fetch = original
   }

@@ -11,7 +11,7 @@ const languages = {
 }
 
 function collect(id, url) {
-  if (location.href !== url || !document.body) return []
+  if (location.href !== url || !document.body) return null
   const entries = []
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   const range = document.createRange()
@@ -29,6 +29,9 @@ function collect(id, url) {
     entries.push({ node, original, parent })
   }
   // Never replace markup, or overwrite an edit the site made in the meantime.
+  // Back may restore the document itself, after the tab forgot the job.
+  const restore = () => globalThis.litTranslation?.(id)
+  addEventListener('pagehide', restore, { once: true })
   globalThis.litTranslation = (request, results) => {
     if (request !== id) return false
     let changed = false
@@ -36,36 +39,62 @@ function collect(id, url) {
       const { node, original, translated } = entry
       if (!node.isConnected || node.parentElement !== entry.parent || entry.parent.isContentEditable) continue
       if (results && node.data === original) {
+        if (results[index] === original.trim()) continue
         entry.translated = original.replace(original.trim(), () => results[index])
         node.data = entry.translated
         changed = true
       } else if (!results && node.data === translated) node.data = original
     }
-    if (!results) delete globalThis.litTranslation
+    if (!results || !changed) {
+      removeEventListener('pagehide', restore)
+      delete globalThis.litTranslation
+    }
     return changed
   }
-  return entries.map(({ original }) => original.trim())
+  return { texts: entries.map(({ original }) => original.trim()), lang: document.documentElement.lang }
+}
+
+async function request(batch, source, target, signal) {
+  const url = new URL('https://translate.googleapis.com/translate_a/t?client=gtx')
+  url.searchParams.set('sl', source)
+  url.searchParams.set('tl', target)
+  const body = new URLSearchParams()
+  for (const text of batch) body.append('q', text)
+  const response = await fetch(url.href, { method: 'POST', body, redirect: 'error', signal })
+  if (!response.ok) throw new Error('Translation failed')
+  const rows = await response.json()
+  if (!Array.isArray(rows) || rows.length !== batch.length) throw new Error('Missing translations')
+  return rows
+}
+
+// Short labels rarely identify their language reliably. Prefer the declared
+// language, otherwise ask once with a sample of the same eligible text.
+async function sourceLanguage(texts, lang, target, signal) {
+  let source = lang?.toLowerCase().split('-')[0]
+  if (!Object.hasOwn(languages, source) || source === target) {
+    if (texts.length === 1) return 'auto'
+    const [row] = await request([texts.join(' ').slice(0, 2000)], 'auto', target, signal)
+    source = Array.isArray(row) && row[1]
+  }
+  return source && source !== target ? source : 'auto'
 }
 
 // Repeated q fields keep text nodes separate, even when a translation
 // rearranges punctuation or line breaks. Apply only after every batch succeeds.
-async function translate(texts, target, signal) {
-  const url = 'https://translate.googleapis.com/translate_a/t?client=gtx&sl=auto&tl=' + target
+async function translate(texts, target, signal, lang) {
+  const source = await sourceLanguage(texts, lang, target, signal)
   // Split unusually long nodes without cutting a surrogate pair.
   const parts = texts.map((text) => text.match(/[\s\S]{1,4500}/gu))
   const translated = new Map()
   let batch = []
   let length = 0
   async function send() {
-    const body = new URLSearchParams()
-    for (const text of batch) body.append('q', text)
-    const response = await fetch(url, { method: 'POST', body, redirect: 'error', signal })
-    if (!response.ok) throw new Error('Translation failed')
-    const rows = await response.json()
-    if (!Array.isArray(rows) || rows.length !== batch.length) throw new Error('Missing translations')
+    const rows = await request(batch, source, target, signal)
     for (const [i, row] of rows.entries()) {
-      if (!Array.isArray(row) || typeof row[0] !== 'string' || !row[0].trim()) throw new Error('Invalid translation')
-      translated.set(batch[i], row[0])
+      // With sl=auto Google returns [text, language], otherwise just text.
+      const text = source === 'auto' && Array.isArray(row) ? row[0] : row
+      if (typeof text !== 'string' || !text.trim()) throw new Error('Invalid translation')
+      translated.set(batch[i], text)
     }
     batch = []
     length = 0
@@ -85,13 +114,14 @@ function run(page, code) {
 
 async function apply(page, { id, url, target, controller }) {
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60000)])
-  const texts = await run(page, `(${collect})(${id}, ${JSON.stringify(url)})`)
+  const snapshot = await run(page, `(${collect})(${id}, ${JSON.stringify(url)})`)
   signal.throwIfAborted()
-  if (texts === 'large') return 'large'
-  if (!texts.length) return false
-  const results = await translate(texts, target, signal)
+  if (snapshot === 'large') return 'large'
+  if (!snapshot?.texts.length) return false
+  const results = await translate(snapshot.texts, target, signal, snapshot.lang)
   signal.throwIfAborted()
-  return run(page, `globalThis.litTranslation?.(${id}, ${JSON.stringify(results)})`)
+  const changed = await run(page, `globalThis.litTranslation?.(${id}, ${JSON.stringify(results)})`)
+  return changed || 'unchanged'
 }
 
 function restore(page, id) {

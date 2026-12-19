@@ -1016,6 +1016,7 @@ class Tab {
         const applied = await translation.apply(this.page, job)
         if (this.translation !== job) return
         if (applied === 'large') this.translationPrompt('large', 'This page is too large to translate')
+        else if (applied === 'unchanged') this.translationPrompt('unchanged', 'Translation left the text unchanged')
         else if (applied) this.translationPrompt('done', 'Translated to ' + translation.languages[job.target], 'Show Original')
         else this.translationPrompt('empty', 'No page text to translate')
       } catch {
