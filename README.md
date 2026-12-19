@@ -295,6 +295,7 @@ An agent can’t use your other tabs or windows, private windows, Lit’s own pa
 | `snapshot` | The page as an accessibility tree, as Playwright MCP gives it: each element’s role, name and state, with a ref such as `e12`, and where each link goes; a long page is cut, and `from` reads on from a line |
 | `click` | Clicks an element, by ref, in its middle once it is in view; refused, saying what is in the way, if something covers it |
 | `type` | Replaces a field’s text, by ref, or picks the option of a select; `submit` presses Enter after (for a select, submits its form) |
+| `fill` | Replaces several non-secret text inputs or textareas in one call, e.g. `{"fields":[{"ref":"e2","text":"Ada"},{"ref":"e5","text":"Taipei"}]}`. Checks the fields first, fills in order without submitting, and returns one snapshot. On failure, check the reported progress and take a new snapshot before retrying. Earlier changes remain. |
 | `press` | Presses a key (`Enter`, `Shift+Tab`, `Meta+a`) on an element, by ref, or on whatever has focus |
 | `screenshot` | A PNG of what the current tab shows |
 

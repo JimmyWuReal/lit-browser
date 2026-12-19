@@ -227,6 +227,10 @@ const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <div style="position: relative"><button>Covered</button><div class="cover" style="position: absolute; inset: 0; background: white"><input type="password" value="coversecret" style="width: 0; padding: 0; border: 0"></div></div>
 <button onclick="document.documentElement.requestFullscreen()">Full screen</button>
 <button onclick="onbeforeunload = (event) => { event.preventDefault(); event.returnValue = '' }">Keep me</button>
+<input aria-label="Redirect" onfocus="document.querySelector('[name=name]').focus()">
+<textarea aria-label="Notes"></textarea>
+<input aria-label="Reject" oninput="this.value = ''">
+<input aria-label="API key">
 <div id="host"></div>
 <div contenteditable></div>
 <script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow field">'</script>
@@ -1837,7 +1841,7 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(result.serverInfo.name, 'lit')
     client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
     const { result: { tools } } = await client.request('tools/list')
-    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'fill', 'press', 'screenshot'])
     assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
 
     // The first tool asks the person; the page opens in a window of the
@@ -1864,6 +1868,37 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     app.emit('open-url', { preventDefault() {} }, external)
     await waitFor(async () => (await state(win)).tabs.some((tab) => tab.url === external), 'the link in the person’s window')
     assert.equal((await state(agentWindow)).tabs.length, 1)
+
+    // One bridge call, including a shadow field, with no form submission.
+    const field = (name, text) => ({ ref: refOf(opened, `textbox "${name}"`), text })
+    const nameField = field('Name', 'Ada')
+    const notes = field('Notes', 'two lines\nhere')
+    const shadow = field('Shadow field', 'deep')
+    for (const name of ['Secret', 'API key']) {
+      const denied = await client.call('fill', { fields: [nameField, field(name, 'dummy')] })
+      assert.equal(denied.isError, true)
+      assert.match(denied.content[0].text, /none .*0 of 2/)
+    }
+    assert.match(textOf(await client.call('snapshot')), /"Name".*: old/)
+    const fields = [nameField, notes, shadow]
+    const start = realNow()
+    const filled = textOf(await client.call('fill', { fields }))
+    const elapsed = realNow() - start
+    assert.match(filled, /"Name".*: Ada/)
+    assert.match(filled, /"Shadow field".*: deep/)
+    assert.match(filled, /two lines/)
+    assert.match(filled, /Page URL: .*\/agent/)
+    const separate = realNow()
+    for (const item of fields) textOf(await client.call('type', { ...item, text: 'reset' }))
+    console.log(`Three fields: fill ${elapsed}ms, separate type calls ${realNow() - separate}ms`)
+    for (const name of ['Redirect', 'Reject']) {
+      const stopped = await client.call('fill', { fields: [nameField, field(name, 'wrong'), shadow] })
+      assert.equal(stopped.isError, true)
+      assert.match(stopped.content[0].text, /1 of 3/)
+      const after = textOf(await client.call('snapshot'))
+      assert.match(after, /"Name".*: Ada/)
+      assert.match(after, /"Shadow field".*: reset/)
+    }
 
     // Click, by ref.
     const clicked = textOf(await client.call('click', { ref: refOf(opened, 'button "Add one"') }))

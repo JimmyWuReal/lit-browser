@@ -97,7 +97,7 @@ const text = (result) => {
 }
 
 test('the tools are described for MCP, each with an object schema', () => {
-  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'fill', 'press', 'screenshot'])
   for (const tool of TOOLS) {
     assert.equal(tool.inputSchema.type, 'object')
     assert.ok(tool.description.length > 20)
@@ -413,4 +413,56 @@ test('parseKey turns a key and its modifiers into a key event', () => {
   assert.throws(() => parseKey('Hyper+a'), /isn’t a modifier/)
   assert.throws(() => parseKey('Explode'), /isn’t a key/)
   assert.throws(() => parseKey(''), /key to press/)
+})
+
+test('fill checks every ref and field before editing, then reads just one snapshot', async () => {
+  let second = { text: 'Name' }
+  const agent = fakeAgent({
+    'Page.getFrameTree': { frameTree: { frame: { id: 'main' } } },
+    'Page.createIsolatedWorld': { executionContextId: 5 },
+    'Runtime.callFunctionOn': ({ objectId, arguments: args }) => ({
+      result: { value: args.length ? { ok: true } : { about: objectId === 'object-40' ? second : { text: 'City' } } },
+    }),
+  })
+  const tools = createBrowserTools(agent)
+  const { page } = agent.open('https://example.com')
+  text(await tools.call('snapshot'))
+  const first = { ref: 'e2', text: 'Taipei' }
+  const fields = [first, { ref: 'e3', text: '' }]
+  for (const bad of [[], [first, first], [first, null], [first, { ref: 'e99', text: '' }]]) {
+    assert.equal((await tools.call('fill', { fields: bad })).isError, true)
+  }
+  for (second of [{ autocomplete: 'one-time-code' }, { type: 'password' }, { autocomplete: 'cc-number' }, { text: 'CVV' }, { text: 'API key' }]) {
+    assert.match((await tools.call('fill', { fields })).content[0].text, /Leave out secret/)
+  }
+  assert.equal(page.sent('DOM.focus').length, 0)
+  second = { text: 'Name' }
+  text(await tools.call('fill', { fields }))
+  assert.equal(page.sent('Accessibility.getFullAXTree').length, 2)
+  assert.deepEqual(page.sent('DOM.focus'), [{ backendNodeId: 30 }, { backendNodeId: 40 }])
+  assert.equal(page.sent('Input.dispatchKeyEvent').length, 0)
+  assert.equal(page.listenerCount('did-start-navigation'), 0)
+})
+
+test('fill stops on navigation during focus before sending the next value', async () => {
+  const writes = []
+  const agent = fakeAgent({
+    'Page.getFrameTree': { frameTree: { frame: { id: 'main' } } },
+    'Page.createIsolatedWorld': { executionContextId: 5 },
+    'DOM.focus': ({ backendNodeId }) => {
+      if (backendNodeId === 40) page.emit('did-start-navigation', { isMainFrame: true })
+    },
+    'Runtime.callFunctionOn': ({ arguments: args }) => {
+      if (args.length) writes.push(args[1].value)
+      return { result: { value: args.length ? { ok: true } : { about: { text: 'City' } } } }
+    },
+  })
+  const tools = createBrowserTools(agent)
+  const { page } = agent.open('https://example.com')
+  text(await tools.call('snapshot'))
+  const result = await tools.call('fill', { fields: [{ ref: 'e2', text: 'first' }, { ref: 'e3', text: 'second' }] })
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /Stopped at e3.*page changed.*e2 .*1 of 2/)
+  assert.deepEqual(writes, ['first'])
+  assert.equal(page.sent('Runtime.releaseObjectGroup').length, 1)
 })

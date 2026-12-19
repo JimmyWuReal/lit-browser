@@ -144,7 +144,7 @@ test('an agent is asked about on its first tool, then works in a window of its o
   await listening(agents)
   const client = await connect(socket)
   const { result } = await client.request('tools/list')
-  assert.equal(result.tools.length, 8)
+  assert.equal(result.tools.length, 9)
   assert.deepEqual(asked, [], 'Listing tools asks nothing')
   const opened = await client.call('open', { url: 'news' })
   assert.ok(!opened.isError, opened.content[0].text)
