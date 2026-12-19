@@ -749,6 +749,15 @@ test('Translate Page asks first, skips fields, and restores only unchanged trans
     assert.equal(await page.executeJavaScript('document.body.prepend(paragraph); paragraph.innerHTML'), '<span> Bonjour </span><b>Updated</b>')
     clickMenu('Translate Page…', win)
     await answer(await prompt('Translate to English'), 'allow')
+    const translated = await prompt('Show Original')
+    await page.executeJavaScript("history.pushState(null, '', '#section')")
+    const section = await waitForActive(win, (tab) => tab.url.endsWith('#section'), 'section jump')
+    assert.equal(section.prompt.id, translated.prompt.id)
+    await page.executeJavaScript("history.pushState(null, '', '?article=next')")
+    await waitForActive(win, (tab) => !tab.prompt, 'translation cleared on query change')
+    await waitFor(async () => await page.executeJavaScript('paragraph.textContent') === ' Bonjour Updated', 'original text after route change')
+    clickMenu('Translate Page…', win)
+    await answer(await prompt('Translate to English'), 'allow')
     await prompt('Show Original')
     assert.equal(await page.executeJavaScript(`
       window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
@@ -759,7 +768,7 @@ test('Translate Page asks first, skips fields, and restores only unchanged trans
     const stale = await prompt('Translate to English')
     await visit(win, 'Elsewhere')
     await answer(stale, 'allow')
-    assert.equal(sent.length, 2)
+    assert.equal(sent.length, 3)
   } finally {
     global.fetch = original
   }
@@ -784,6 +793,14 @@ test('cancelling a translation aborts the request and leaves the page intact', a
     const working = await waitForActive(win, (tab) => tab.prompt?.allow?.text === 'Cancel', 'cancel button')
     await lit(win, 'answerPermission', tab.id, working.prompt.id, working.prompt.kinds, 'allow')
     await waitForActive(win, (tab) => !tab.prompt, 'cancelled translation')
+    assert.equal(signal.aborted, true)
+    signal = null
+    clickMenu('Translate Page…', win)
+    const again = await waitForActive(win, (tab) => tab.prompt, 'translation consent again')
+    await lit(win, 'answerPermission', tab.id, again.prompt.id, again.prompt.kinds, 'allow')
+    await waitFor(() => signal, 'second request')
+    await page.executeJavaScript("history.replaceState(null, '', '/next')")
+    await waitForActive(win, (tab) => !tab.prompt, 'translation cancelled on path change')
     assert.equal(signal.aborted, true)
     assert.equal(await page.executeJavaScript('document.body.textContent'), 'Bonjour')
   } finally {

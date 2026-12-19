@@ -287,7 +287,13 @@ class Tab {
     // to the same page: Chromium loads that again.
     page.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (isMainFrame) {
-        if (this.translation?.stage === 'ask' && this.translation.url !== url) this.clearTranslation()
+        // A route change can replace the article without replacing the
+        // document. A jump to a section still belongs to the same article.
+        const job = this.translation
+        if (job) {
+          if (job.url.split('#')[0] === url.split('#')[0]) job.url = url
+          else this.clearTranslation({ restore: true })
+        }
         this.committed(url, true)
       }
       // A frame's moves are in the back/forward list too.
@@ -977,9 +983,12 @@ class Tab {
     this.host.show(this)
   }
 
-  clearTranslation() {
-    this.translation?.controller.abort()
+  clearTranslation({ restore = false } = {}) {
+    const job = this.translation
+    if (!job) return
+    job.controller.abort()
     this.translation = null
+    if (restore && job.stage !== 'ask') translation.restore(this.page, job.id).catch(() => {})
   }
 
   translatePage() {
@@ -1024,8 +1033,7 @@ class Tab {
         this.translationPrompt('error', 'Couldn’t translate this page', 'Try Again')
       }
     } else {
-      this.clearTranslation()
-      if (job.stage !== 'ask') translation.restore(this.page, job.id).catch(() => {})
+      this.clearTranslation({ restore: true })
       if (job.stage === 'error' && choice === 'allow') this.translatePage()
     }
     this.host.sync()
