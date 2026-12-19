@@ -25,7 +25,7 @@
     textarea { resize: none; display: block; width: 100%; background: transparent; padding: 10px 16px; border-radius: 20px; }
     p { margin: 10px 0 16px; color: var(--soft); font-size: 12px; }
     form { display: flex; align-items: center; gap: 8px; }
-    small { color: var(--faint); margin-right: auto; }
+    #cancel { margin-left: auto; }
     #send:enabled { background: var(--accent); color: var(--on-accent); font-weight: 600; }
     #send:disabled { opacity: .5; }
   </style>
@@ -40,9 +40,9 @@
     </section>
     <footer>
       <textarea rows="2" aria-label="Your answer" dir="auto" spellcheck="false"></textarea>
-      <p>Your answer goes to the agent. Never share passwords, verification codes, API keys or other secrets.</p>
+      <p>Your answer goes to the agent. Never share passwords, verification codes, API keys or other secrets. <span id="limit"></span></p>
       <form>
-        <small></small>
+        <button type="button" id="stop" title="Disconnects the agent, which must ask to use Lit again" hidden>Stop Agent</button>
         <button type="button" id="cancel">Cancel</button>
         <button id="send" disabled>Send ↵</button>
       </form>
@@ -54,6 +54,7 @@
     const input = find('textarea')
     const send = find('#send')
     find('#cancel').onclick = () => api.cancel()
+    find('#stop').onclick = () => api.stop()
     input.oninput = () => { send.disabled = !input.value.trim() }
     find('form').onsubmit = (event) => {
       event.preventDefault()
@@ -82,7 +83,8 @@
       })
       input.maxLength = maxAnswer
       input.placeholder = options.length ? 'Or type your own answer…' : 'Type your answer…'
-      find('small').textContent = `Time limit · ${minutes} min`
+      find('#stop').hidden = sidebar
+      find('#limit').textContent = `Closes after ${minutes} minutes.`
       // Once they click the window or come to it, they can type at once.
       // Enter there sends nothing while it is empty.
       input.focus()

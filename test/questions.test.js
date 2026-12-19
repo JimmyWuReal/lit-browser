@@ -76,6 +76,14 @@ test('Cancel, ⌘W and the agent going each close the question unanswered', asyn
   }
 })
 
+test('Stop Agent is for external agents, as the sidebar has its own', () => {
+  const { ask, stop } = fakeWindows()
+  let stopped = 0
+  for (const sidebar of [true, false]) ask({ sidebar, stop: () => stopped++ }).win.webContents.ipc.emit('question-stop', {})
+  assert.equal(stopped, 1)
+  stop.abort()
+})
+
 test('a question shows over the agent’s window, unless that is minimized', async () => {
   const { ask, stop } = fakeWindows()
   const parent = (minimized) => ({ isDestroyed: () => false, isMinimized: () => minimized })

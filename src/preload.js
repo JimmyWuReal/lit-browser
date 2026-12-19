@@ -403,6 +403,8 @@ contextBridge.exposeInMainWorld('lit', {
     get: () => ipcRenderer.invoke('question-get'),
     answer: (answer) => ipcRenderer.send('question-answer', answer),
     cancel: () => ipcRenderer.send('question-cancel'),
+    // Stops the agent, unless it is the sidebar's.
+    stop: () => ipcRenderer.send('question-stop'),
     size: (height) => ipcRenderer.send('question-size', height),
   },
   // For the profile picker only (src/picker.html). State is { profiles,

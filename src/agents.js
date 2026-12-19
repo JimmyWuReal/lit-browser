@@ -117,8 +117,9 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
 
   // Lets the agent in, as the profile it was let in as before, or as the
   // person answers; throws a refusal for the agent to read. `agent.key` is
-  // the name it was let in by, which Stop forgets.
-  async function admit(agent) {
+  // the name it was let in by, which Stop forgets. The question closes as
+  // `signal` aborts.
+  async function admit(agent, signal) {
     if (agent.profile && !agent.profile.deleted) return
     if (agent.profile) throw new Error('The Lit profile you were using was deleted.')
     const key = typeof agent.client.name === 'string' ? agent.client.name : ''
@@ -126,7 +127,7 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
     // Asked in turn, unless an answer for the same harness came first.
     let profile = saved()
     if (!profile) {
-      const answer = asking.then(() => (agent.ended ? null : saved() || ask(agent.name, agent.gone.signal)))
+      const answer = asking.then(() => (signal.aborted ? null : saved() || ask(agent.name, signal)))
       asking = answer.catch(() => {})
       profile = await answer
     }
@@ -231,6 +232,8 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
         agent.name = nameOf(client)
       },
       call(name, args, signal) {
+        // Cancelled, or the agent went.
+        const over = AbortSignal.any([signal, agent.gone.signal])
         const run = queue.then(async () => {
           if (agent.ended) return { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
           // Cancelled while it waited its turn, it never runs.
@@ -238,8 +241,10 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
           // Calls queued behind a refusal get it too, without asking again.
           if (agent.refused) return { content: [{ type: 'text', text: agent.refused }], isError: true }
           try {
-            await admit(agent)
+            await admit(agent, over)
           } catch (refusal) {
+            // Taken back by the agent, not refused by the person.
+            if (signal.aborted) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
             // Refused, it is let go once it has the answer.
             agent.refused = refusal.message
             setImmediate(() => end(agent))
@@ -248,8 +253,8 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
           // Or while the person was asked.
           if (signal.aborted) return { content: [{ type: 'text', text: 'Cancelled.' }], isError: true }
           if (name === ASK_TOOL.name) {
-            return askUser({ name: agent.name, profile: agent.profile, sidebar: agent.door, parent: agent.window?.win, args },
-              AbortSignal.any([signal, agent.gone.signal]))
+            // Before its first tab, an agent has no window with Stop in it.
+            return askUser({ name: agent.name, profile: agent.profile, sidebar: agent.door, parent: agent.window?.win, stop: () => stop([agent]), args }, over)
           }
           return tools.call(name, args)
         })
@@ -282,14 +287,14 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
     agent.socket.destroy()
   }
 
-  // Stop, in the window `controls`: every agent working there, and every
-  // other connection let in by the same name, which would otherwise go on
-  // as allowed.
-  function stopIn(controls) {
-    const here = [...live].filter((agent) => agent.window === controls)
+  // Stops the agents `here`, and every other connection let in by the same
+  // name, which would otherwise go on as allowed.
+  function stop(here) {
     const keys = new Set(here.map((agent) => agent.key).filter(Boolean))
     for (const agent of [...live]) if (here.includes(agent) || keys.has(agent.key)) end(agent, true)
   }
+  // Stop, in the window `controls`: every agent working there.
+  const stopIn = (controls) => stop([...live].filter((agent) => agent.window === controls))
 
   // Listens while `on`, else stops listening and lets every agent go. A
   // socket file left by a Lit that crashed is replaced; one another Lit

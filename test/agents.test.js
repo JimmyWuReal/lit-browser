@@ -243,6 +243,27 @@ test('a call cancelled while the person is asked about it never runs', async () 
   fs.rmSync(folder, { recursive: true })
 })
 
+test('cancelling a first call closes the question about the agent, which can ask again', async () => {
+  let signal
+  const { agents, asked, socket, folder } = setUp((_name, gone) => {
+    if (signal) return PROFILES[0]
+    signal = gone
+    return new Promise((resolve) => gone.addEventListener('abort', () => resolve(null)))
+  })
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  client.call('ask_user', { question: 'Which?' })
+  while (!signal) await new Promise((resolve) => setTimeout(resolve, 5))
+  client.connection.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 } })}\n`)
+  // Not refused: its next call asks the person again.
+  assert.ok(!(await client.call('tabs')).isError)
+  assert.ok(signal.aborted)
+  assert.equal(asked.length, 2)
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
 test('a question about an agent that went closes, and the next is asked', async () => {
   const signals = []
   // The person never answers about Claude Code, whose question closes as
@@ -533,4 +554,25 @@ test('ask_user before browsing ends with MCP cancellation, disconnect or sidebar
   assert.equal(sidebar.profile, PROFILES[1])
   door.close()
   assert.ok(sidebar.signal.aborted)
+})
+
+test('Stop from a question, before a window, lets the agent go and forgets it', async () => {
+  let shown
+  const { agents, folder, socket, windows, asked } = setUp(undefined, (question) => {
+    shown(question)
+    return new Promise(() => {})
+  })
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  const question = new Promise((resolve) => { shown = resolve })
+  client.call('ask_user', { question: 'Which?' })
+  ;(await question).stop()
+  await client.closed
+  assert.equal(windows.opened.length, 0)
+  const again = await connect(socket)
+  await again.call('tabs')
+  assert.deepEqual(asked, ['Claude Code', 'Claude Code'])
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
 })

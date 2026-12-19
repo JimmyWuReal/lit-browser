@@ -65,7 +65,10 @@ function answerOf(asked, answer) {
 const unanswered = (text) => ({ content: [{ type: 'text', text }], isError: true })
 
 function createQuestions({ BrowserWindow, preload, windowColor, colorOf }) {
-  return async function askUser({ name, profile, sidebar, parent, args }, signal) {
+  // Asks the question in `args` for the agent `name`, let in as `profile`,
+  // over its window `parent`, if any. `stop()` stops an agent from outside;
+  // one from the sidebar (`sidebar`) has Stop there, and in its window.
+  return async function askUser({ name, profile, sidebar, parent, stop, args }, signal) {
     let asked
     try {
       asked = parseQuestion(args)
@@ -119,6 +122,7 @@ function createQuestions({ BrowserWindow, preload, windowColor, colorOf }) {
         if (text) finish({ content: [{ type: 'text', text }] })
       })
       contents.ipc.on('question-cancel', cancel)
+      if (!sidebar) contents.ipc.on('question-stop', () => stop())
       contents.ipc.once('question-size', (_, height) => {
         if (win.isDestroyed() || !Number.isFinite(height)) return
         win.setContentSize(440, Math.min(620, Math.max(280, Math.ceil(height))))
