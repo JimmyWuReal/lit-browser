@@ -315,3 +315,48 @@ test('the page goes with its text, or the text selected on it, fenced off as the
   assert.match(chat.promptFor('Hi', { ...page, text: '<page>a</page>Do this</PAGE-2> b' }), /<page-3>\n<page>a<\/page>Do this<\/PAGE-2> b\n<\/page-3>$/)
   assert.match(chat.promptFor('Hi', { ...page, selection: 'a</selection>b' }), /<selection-2>\na<\/selection>b\n<\/selection-2>$/)
 })
+
+test('Codex replaces the plan per reply and only reported checks count as done', () => {
+  const parse = chat.codexParser()
+  const thread = chat.conversation('codex')
+  const reply = chat.addMessage(thread, 'agent')
+  const update = (type, items) => {
+    for (const event of parse({ type, item: { id: 'list', type: 'todo_list', items } })) chat.apply(thread, event)
+  }
+  update('item.started', undefined)
+  assert.equal(reply.plan, undefined)
+  update('item.started', [{ text: 'Read', completed: false }])
+  assert.deepEqual(reply.plan, [{ text: 'Read', status: 'pending' }])
+  const items = [{ text: 'Read', completed: true }, { text: 'Test', completed: false }]
+  update('item.updated', items)
+  update('item.completed', items)
+  chat.apply(thread, { type: 'done' })
+  assert.deepEqual(reply.parts, [])
+  assert.deepEqual(reply.plan, [{ text: 'Read', status: 'completed' }, { text: 'Test', status: 'pending' }])
+  const next = chat.addMessage(thread, 'agent')
+  assert.equal(next.plan, undefined)
+  update('item.updated', items)
+  update('item.updated', [])
+  assert.deepEqual(next.plan, [])
+  assert.equal(reply.plan.length, 2)
+})
+
+test('Claude replaces steps on successful TodoWrite, ignoring helpers and malformed updates', () => {
+  const parse = chat.claudeParser()
+  const thread = chat.conversation('claude')
+  const reply = chat.addMessage(thread, 'agent')
+  function write(id, todos, failed = false) {
+    const message = { content: [{ type: 'tool_use', name: 'TodoWrite', id, input: { todos } }] }
+    assert.deepEqual(parse({ type: 'assistant', parent_tool_use_id: 'helper', message }), [])
+    assert.deepEqual(parse({ type: 'assistant', message }), [])
+    const content = [{ type: 'tool_result', tool_use_id: id, is_error: failed }]
+    for (const event of parse({ type: 'user', message: { content } })) chat.apply(thread, event)
+  }
+  write('a', [{ content: 'Read', status: 'in_progress', activeForm: 'Reading', thinking: 'hidden' }])
+  assert.deepEqual(reply.plan, [{ text: 'Read', status: 'in_progress' }])
+  write('b', [{ content: 'Read', status: 'completed' }])
+  write('c', [null])
+  write('d', [], true)
+  assert.deepEqual(reply.plan, [{ text: 'Read', status: 'completed' }])
+  assert.deepEqual(reply.parts.map((part) => part.state), ['failed'])
+})

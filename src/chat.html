@@ -124,6 +124,15 @@
     .text pre code { padding: 0; background: none; }
     .text blockquote { padding-left: 10px; color: var(--soft); box-shadow: inset 2px 0 0 var(--line); }
 
+    .plan { font-size: 12px; color: var(--soft); overflow-wrap: anywhere; }
+    .plan summary { cursor: pointer; font-weight: 500; }
+    .plan ol { margin: 4px 0 0; padding: 0; list-style: none; }
+    .plan li { display: flex; gap: 7px; line-height: 1.6; }
+    .plan li span { flex: 0 0 14px; text-align: center; }
+    .plan .completed { color: var(--muted); }
+    .plan [aria-current] { font-weight: 500; color: var(--strong); }
+    .plan [aria-current] span { color: var(--accent); }
+
     /* A tool call: what the agent did, quietly, its state at the left. */
     .tool { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: 12px; }
     .tool-state { display: grid; place-items: center; flex: 0 0 auto; width: 14px; height: 14px; }
@@ -626,6 +635,27 @@
       return row
     }
 
+    function drawPlan(steps, running) {
+      const plan = el('details', 'plan')
+      const done = steps.filter((step) => step.status === 'completed').length
+      plan.open = done < steps.length
+      plan.append(el('summary', '', `Plan · ${done} of ${steps.length} done`))
+      const list = el('ol')
+      for (const { text, status } of steps) {
+        const current = running && status === 'in_progress'
+        const row = el('li')
+        const completed = status === 'completed'
+        if (completed) row.className = 'completed'
+        if (current) row.setAttribute('aria-current', 'step')
+        const mark = el('span', '', completed ? '✓' : current ? '●' : '○')
+        mark.setAttribute('aria-label', completed ? 'Done' : current ? 'In progress' : 'Pending')
+        row.append(mark, text)
+        list.append(row)
+      }
+      plan.append(list)
+      return plan
+    }
+
     function drawMessage(message, last) {
       const root = el('li', `message is-${message.role}`)
       if (message.role === 'user') {
@@ -654,7 +684,8 @@
           block.append(node)
         }
       }
-      if (last && state.running && !message.parts.some((part) => part.kind === 'text')) root.append(el('div', 'thinking', 'Thinking…'))
+      if (message.plan?.length) root.append(drawPlan(message.plan, last && state.running))
+      else if (last && state.running && !message.parts.some((part) => part.kind === 'text')) root.append(el('div', 'thinking', 'Thinking…'))
       if (message.error) root.append(el('div', 'error', message.error))
       if (message.stopped) root.append(el('div', 'note', 'Stopped.'))
       return root
@@ -750,6 +781,14 @@
         const previous = drawnMessages.get(message.id)
         if (previous?.drawn === drawn) return
         const root = drawMessage(message, last)
+        // Keep a manual disclosure choice while the reply streams.
+        const plan = root.querySelector('.plan')
+        const oldPlan = previous?.root.querySelector('.plan')
+        if (plan && oldPlan && oldPlan.dataset.manual) {
+          plan.open = oldPlan.open
+          plan.dataset.manual = 'true'
+        }
+        plan?.querySelector('summary').addEventListener('click', () => { plan.dataset.manual = 'true' })
         if (previous) previous.root.replaceWith(root)
         else {
           // Comes in from below, the first time only.

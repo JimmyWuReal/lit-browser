@@ -73,7 +73,7 @@ function argsFor(agent, { session = null, lit = null, model = '' } = {}) {
 const VERBS = {
   Bash: 'Ran', Read: 'Read', Write: 'Wrote', Edit: 'Edited', MultiEdit: 'Edited', NotebookEdit: 'Edited',
   Glob: 'Searched files', Grep: 'Searched files', LS: 'Listed', WebFetch: 'Fetched', WebSearch: 'Searched the web',
-  Task: 'Asked a helper', Agent: 'Asked a helper', TodoWrite: 'Updated its plan',
+  Task: 'Asked a helper', Agent: 'Asked a helper',
 }
 // Claude Code's own housekeeping, which shows nothing worth a line.
 const UNSHOWN = new Set(['ToolSearch'])
@@ -106,9 +106,17 @@ function shellCommand(command) {
 //   { type: 'delta', id, text }    more of a block, as it streams
 //   { type: 'tool', id, label, detail, state }   a tool call, its state
 //                                  'running', 'done' or 'failed'
+//   { type: 'plan', steps }       the whole list, replacing the previous one
 //   { type: 'error', message }     what went wrong, said once
 //   { type: 'done' }               the reply is over
 // A parser answers a list of them for each event.
+function plan(items, read) {
+  if (!Array.isArray(items)) return []
+  const steps = items.map(read)
+  if (!steps.every(({ text, status }) => typeof text === 'string' && text.trim() && ['pending', 'in_progress', 'completed'].includes(status))) return []
+  return [{ type: 'plan', steps }]
+}
+
 function claudeParser() {
   // The message streaming now, and those whose text streamed, whose
   // complete copy then adds nothing.
@@ -118,6 +126,8 @@ function claudeParser() {
   let blocks = 0
   // Calls not shown, whose results aren't either.
   const unshown = new Set()
+  // Only show a TodoWrite once Claude confirms it succeeded.
+  const writes = new Map()
   return (event) => {
     if (event.type === 'system' && event.subtype === 'init' && event.session_id) return [{ type: 'session', id: event.session_id }]
     if (event.type === 'stream_event') {
@@ -134,6 +144,10 @@ function claudeParser() {
     if (event.type === 'assistant') {
       const { id, content = [] } = event.message ?? {}
       return content.flatMap((block) => {
+        if (block.type === 'tool_use' && block.name === 'TodoWrite') {
+          writes.set(block.id, plan(block.input?.todos, (todo) => ({ text: todo?.content, status: todo?.status })))
+          return []
+        }
         if (block.type === 'tool_use' && UNSHOWN.has(block.name)) unshown.add(block.id)
         else if (block.type === 'tool_use') return [{ type: 'tool', id: block.id, ...toolLabel(block.name, block.input), state: 'running' }]
         if (block.type === 'text' && !streamed.has(id) && block.text) return [{ type: 'text', id: `${id}:copy${++blocks}`, text: block.text }]
@@ -142,7 +156,17 @@ function claudeParser() {
     }
     if (event.type === 'user') {
       const content = Array.isArray(event.message?.content) ? event.message.content : []
-      return content.filter((block) => block.type === 'tool_result' && !unshown.has(block.tool_use_id)).map((block) => ({ type: 'tool', id: block.tool_use_id, state: block.is_error ? 'failed' : 'done' }))
+      return content.flatMap((block) => {
+        const id = block.tool_use_id
+        if (block.type !== 'tool_result' || unshown.has(id)) return []
+        const update = writes.get(id)
+        if (update) {
+          writes.delete(id)
+          if (!block.is_error) return update
+          return [{ type: 'tool', id, label: 'Update plan', state: 'failed' }]
+        }
+        return [{ type: 'tool', id, state: block.is_error ? 'failed' : 'done' }]
+      })
     }
     if (event.type === 'result') {
       const failed = event.is_error || (event.subtype && event.subtype !== 'success')
@@ -181,7 +205,10 @@ function codexParser() {
       case 'web_search':
         return [{ type: 'tool', id: item.id, label: 'Searched the web', detail: item.query ?? '', state }]
       case 'todo_list':
-        return [{ type: 'tool', id: item.id, label: 'Updated its plan', detail: '', state }]
+        return plan(item.items, (step) => ({
+          text: step?.text,
+          status: step?.completed === true ? 'completed' : step?.completed === false ? 'pending' : null,
+        }))
       // Its warnings (deprecated settings and the like) come as error items
       // in a turn that goes on; reasoning is its own.
       default:
@@ -302,6 +329,8 @@ function apply(chat, event) {
     const block = part('text', event.id)
     if (!block) message.parts.push({ kind: 'text', id: event.id, text: event.text })
     else block.text = event.type === 'text' ? event.text : block.text + event.text
+  } else if (event.type === 'plan') {
+    message.plan = event.steps
   } else if (event.type === 'tool') {
     const call = part('tool', event.id)
     // A call's state with nothing said of the call itself is left out.
