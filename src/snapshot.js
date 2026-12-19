@@ -69,11 +69,15 @@ function attributes(node) {
 // backendDOMNodeId to its address (see linksOf). Answers { text, refs },
 // `refs` mapping each ref to its element's backendDOMNodeId. A long page is
 // cut at MAX_LENGTH, saying where to go on `from` (a line number); refs
-// are the whole page's, wherever it starts.
-function snapshot(nodes, links = new Map(), from = 1) {
+// are the whole page's, wherever it starts. `refFor(backendDOMNodeId)`
+// names each element (src/browser-tools.js keeps an element's ref from one
+// snapshot to the next); by default they count up from e1.
+function snapshot(nodes, links = new Map(), from = 1, refFor = null) {
   const byId = new Map(nodes.map((node) => [node.nodeId, node]))
   const root = nodes.find((node) => !node.parentId) ?? nodes[0]
   const refs = new Map()
+  let count = 0
+  const refOf = refFor ?? (() => `e${++count}`)
 
   // A node as items: { text } for the page's words, or { node, children }.
   function itemsOf(node) {
@@ -129,7 +133,7 @@ function snapshot(nodes, links = new Map(), from = 1) {
       const href = links.get(node.backendDOMNodeId)
       let ref = ''
       if (node.backendDOMNodeId !== undefined) {
-        ref = `e${refs.size + 1}`
+        ref = refOf(node.backendDOMNodeId)
         refs.set(ref, node.backendDOMNodeId)
       }
       const head = [role, name && JSON.stringify(clip(name, MAX_NAME)), ...attributes(node), ref && `[ref=${ref}]`].filter(Boolean).join(' ')

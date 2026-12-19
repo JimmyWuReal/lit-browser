@@ -246,6 +246,76 @@ test('an action that opens a tab answers the new tab’s snapshot', async () => 
   assert.match(reply, /- Page URL: https:\/\/popup\.example\//)
 })
 
+test('refs follow nodes through reordering and never transfer to replacements or other tabs', async () => {
+  const tree = structuredClone(FAKE_ANSWERS['Accessibility.getFullAXTree'])
+  const agent = fakeAgent({ 'Accessibility.getFullAXTree': tree })
+  const tools = createBrowserTools(agent)
+  const url = 'https://example.com/'
+  text(await tools.call('open', { url }))
+  tree.nodes[0].childIds.reverse()
+  tree.nodes[2].backendDOMNodeId = 31
+  const refreshed = text(await tools.call('snapshot'))
+  assert.match(refreshed, /textbox "Name" \[ref=e3\]/)
+  assert.match(refreshed, /button "Go" \[ref=e4\]/)
+  assert.equal((await tools.call('click', { ref: 'e2' })).isError, true)
+  text(await tools.call('open', { url }))
+  assert.equal((await tools.call('type', { ref: 'e3', text: 'private' })).isError, true)
+  assert.equal((await tools.call('press', { ref: 'e4', key: 'Enter' })).isError, true)
+  for (const { page } of agent.list) assert.deepEqual(page.sent('DOM.scrollIntoViewIfNeeded'), [])
+  text(await tools.call('tabs', { select: 1 }))
+  assert.equal(text(await tools.call('snapshot')), refreshed)
+})
+
+test('a debugger already attached still gets navigation guards and stays attached on release', async () => {
+  const agent = fakeAgent()
+  const { page } = agent.open('https://example.com/')
+  page.debugger.attach()
+  const tools = createBrowserTools(agent)
+  text(await tools.call('snapshot'))
+  page.emit('did-navigate-in-page')
+  assert.match(text(await tools.call('snapshot')), /button "Go" \[ref=e2\]/)
+  page.emit('did-navigate')
+  assert.equal((await tools.call('click', { ref: 'e2' })).isError, true)
+  tools.release()
+  assert.equal(page.debugger.isAttached(), true)
+  assert.equal(page.listenerCount('did-navigate'), 0)
+  assert.equal(page.debugger.listenerCount('detach'), 0)
+})
+
+test('a read crossing a navigation cannot publish refs for the next document', async () => {
+  const answers = {}
+  const agent = fakeAgent(answers)
+  const tools = createBrowserTools(agent)
+  text(await tools.call('open', { url: 'https://example.com/' }))
+  const { page } = agent.current()
+  answers['DOM.getDocument'] = () => {
+    page.emit('did-navigate')
+    return FAKE_ANSWERS['DOM.getDocument']
+  }
+  assert.equal((await tools.call('snapshot')).isError, true)
+  assert.equal((await tools.call('click', { ref: 'e2' })).isError, true)
+  delete answers['DOM.getDocument']
+  assert.match(text(await tools.call('snapshot')), /button "Go" \[ref=e5\]/)
+})
+
+test('navigation stops field preparation, focus and submission between commands', async () => {
+  for (const [during, tool, blocked] of [
+    ['DOM.resolveNode', 'type', 'Runtime.callFunctionOn'],
+    ['DOM.scrollIntoViewIfNeeded', 'press', 'DOM.focus'],
+    ['Input.insertText', 'type', 'Input.dispatchKeyEvent'],
+  ]) {
+    const agent = fakeAgent({ [during]: (params) => {
+      agent.current().page.emit('did-navigate')
+      return FAKE_ANSWERS[during]?.(params) ?? {}
+    } })
+    const tools = createBrowserTools(agent)
+    text(await tools.call('open', { url: 'https://example.com/' }))
+    const result = await tools.call(tool, { ref: 'e3', text: 'Ada', submit: true, key: 'Enter' })
+    assert.equal(result.isError, true, during)
+    assert.deepEqual(agent.current().page.sent(blocked), [])
+  }
+})
+
 test('refs go as the page goes to another document, before or during an action', async () => {
   const agent = fakeAgent()
   const tools = createBrowserTools(agent)
@@ -254,14 +324,14 @@ test('refs go as the page goes to another document, before or during an action',
   page.emit('did-navigate')
   assert.match((await tools.call('click', { ref: 'e2' })).content[0].text, /no e2/)
   // Gone while the click is aimed: the button never goes down.
-  await tools.call('snapshot')
+  assert.match(text(await tools.call('snapshot')), /button "Go" \[ref=e5\]/)
   page.debugger.sendCommand = new Proxy(page.debugger.sendCommand, {
     apply(target, self, args) {
       if (args[0] === 'DOM.getNodeForLocation') page.emit('did-navigate')
       return Reflect.apply(target, self, args)
     },
   })
-  const result = await tools.call('click', { ref: 'e2' })
+  const result = await tools.call('click', { ref: 'e5' })
   assert.match(result.content[0].text, /page changed before Lit could act/)
   assert.deepEqual(page.sent('Input.dispatchMouseEvent').map(({ type }) => type), ['mouseMoved'])
 })
@@ -279,7 +349,7 @@ test('an action that closes its tab answers the snapshot of the one now current'
       return Reflect.apply(target, self, args)
     },
   })
-  const reply = text(await tools.call('click', { ref: 'e2' }))
+  const reply = text(await tools.call('click', { ref: 'e5' }))
   assert.match(reply, /^That tab closed; 1 is now current\./)
 })
 

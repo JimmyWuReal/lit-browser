@@ -1910,6 +1910,16 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     // latest snapshot.
     const reloaded = textOf(await client.call('navigate', { url: `${base}/agent` }))
     assert.match(reloaded, /Count: 0/)
+    const oldButton = refOf(reloaded, 'button "Add one"')
+    assert.notEqual(oldButton, refOf(stayed, 'button "Add one"'))
+    await fullPage.executeJavaScript(`{
+      const button = [...document.querySelectorAll('button')].find(b => b.textContent === 'Add one')
+      button.replaceWith(button.cloneNode(true))
+    }`)
+    const refreshed = textOf(await client.call('snapshot'))
+    assert.notEqual(refOf(refreshed, 'button "Add one"'), oldButton)
+    assert.equal(refOf(refreshed, 'textbox "Name"'), refOf(reloaded, 'textbox "Name"'))
+    assert.equal((await client.call('click', { ref: oldButton })).isError, true)
     const pressed = textOf(await client.call('press', { ref: refOf(reloaded, 'textbox "Name"'), key: 'Enter' }))
     assert.match(pressed, /- Page URL: .*\/page\/Greeted\?name=old/)
     const stale = await client.call('click', { ref: 'e999' })

@@ -27,7 +27,7 @@
 const { snapshot, linksOf } = require('./snapshot')
 
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
-const ref = { type: 'string', description: 'The element’s ref from the latest snapshot, such as e12.' }
+const ref = { type: 'string', description: 'The element’s ref from the current tab’s latest snapshot, such as e12.' }
 
 const TOOLS = [
   {
@@ -50,7 +50,7 @@ const TOOLS = [
   },
   {
     name: 'snapshot',
-    description: 'Answers the current tab’s page as an accessibility tree: each element’s role, name and state, with a ref to click, type or press keys on. Refs hold until the next snapshot. A long page is cut; give `from` to read on.',
+    description: 'Answers the current tab’s page as an accessibility tree: each element’s role, name and state, with a ref to click, type or press keys on. An element keeps its ref in later snapshots while it stays on the page; a ref missing from the latest snapshot, or from another tab, is refused. A long page is cut; give `from` to read on.',
     inputSchema: object({ from: { type: 'integer', minimum: 1, description: 'The line to start at, as a cut snapshot says. Leave it out for the top.' } }),
     annotations: { readOnlyHint: true },
   },
@@ -176,6 +176,7 @@ function loadEnd(page, ms = LOAD_TIME) {
 // text; a field is focused and what is in it selected, for the text to
 // replace. Answers { selected } or { ready }, or { error } saying why not.
 const PREPARE_FIELD = `function (text, submit) {
+  if (!this.isConnected) return { error: 'That element is no longer on the page. Take a new snapshot.' }
   if (this.tagName === 'SELECT') {
     const wanted = text.trim().toLowerCase()
     const option = [...this.options].find((each) => each.label.trim().toLowerCase() === wanted || each.value.toLowerCase() === wanted)
@@ -210,10 +211,12 @@ const PREPARE_FIELD = `function (text, submit) {
 }`
 
 // Run in the element a click is meant for, given what is at the point it
-// would land: null when that is it or inside it, else what is in the way,
+// would land: null when that is it or inside it, 'gone' when the element
+// has left the page (as a page may swap it for another), else what is in the way,
 // as its tag with its id and classes, and nothing of its other attributes
 // or what is in it (a value there could be a password).
 const COVERED_BY = `function (hit) {
+  if (!this.isConnected) return 'gone'
   for (let node = hit; node; node = node.parentNode || node.host) if (node === this) return null
   const element = hit && (hit.nodeType === 1 ? hit : hit.parentElement)
   if (!element) return 'something else'
@@ -222,10 +225,39 @@ const COVERED_BY = `function (hit) {
 }`
 
 function createBrowserTools(agent) {
-  // The pages it has attached to, to let go of (release), and each page's
-  // refs from its latest snapshot.
-  const attached = new Set()
-  const refsOf = new WeakMap()
+  // Chromium can reuse backend node ids in another document. Keep one
+  // ref table per document, but count up across all of this agent's tabs.
+  let lastRef = 0
+  const documents = new WeakMap()
+  const watching = new Map()
+  function documentOf(page) {
+    if (released) throw new ToolError('Lit stopped you.')
+    if (page.isDestroyed()) throw new ToolError('The tab closed.')
+    if (!watching.has(page)) {
+      const debuggerEvents = page.debugger
+      const forget = () => documents.delete(page)
+      const stop = () => {
+        forget()
+        watching.delete(page)
+        page.removeListener('did-navigate', forget)
+        page.removeListener('render-process-gone', forget)
+        page.removeListener('destroyed', stop)
+        debuggerEvents.removeListener('detach', stop)
+      }
+      page.on('did-navigate', forget)
+      page.on('render-process-gone', forget)
+      page.once('destroyed', stop)
+      debuggerEvents.once('detach', stop)
+      watching.set(page, { stop, attached: false })
+    }
+    if (!documents.has(page)) documents.set(page, { page, refs: new Map() })
+    return documents.get(page)
+  }
+
+  function check(document) {
+    if (documents.get(document.page) !== document) throw new ToolError('The page changed before Lit could act on it. Take a new snapshot.')
+  }
+
   // Once released, a tool still running sends nothing more.
   let released = false
 
@@ -233,7 +265,9 @@ function createBrowserTools(agent) {
   // the page act as if it has focus, as its window may not. The page must
   // be on the web as it is sent and still as it answers, in case the person
   // took the tab somewhere else while a tool was working in it.
-  async function cdp(page, method, params = {}) {
+  async function cdp(document, method, params = {}) {
+    const { page } = document
+    check(document)
     if (released) throw new ToolError('Lit stopped you.')
     if (page.isDestroyed()) throw new ToolError('The tab closed.')
     if (!page.debugger.isAttached()) {
@@ -242,22 +276,18 @@ function createBrowserTools(agent) {
       } catch (error) {
         throw new ToolError(`Lit can’t control this tab: ${error.message}`)
       }
-      attached.add(page)
-      // Refs name the document they were read from; another, as the page
-      // goes somewhere else (whoever sent it), has none.
-      const forget = () => refsOf.delete(page)
-      page.on('did-navigate', forget)
-      page.debugger.once('detach', () => { attached.delete(page); forget(); page.removeListener('did-navigate', forget) })
+      watching.get(page).attached = true
       await inTime(page.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })).catch(() => {})
     }
     try {
+      check(document)
       onWeb(page)
       const answer = await inTime(page.debugger.sendCommand(method, params))
       onWeb(page)
       return answer
     } catch (error) {
       if (error instanceof ToolError) throw error
-      if (/no node|node .*not found|could not find node|cannot find context/i.test(error.message)) throw new ToolError('That element is no longer on the page. Take a new snapshot.')
+      if (/no node|node .*not found|could not find node|cannot find context|detached/i.test(error.message)) throw new ToolError('That element is no longer on the page. Take a new snapshot.')
       throw error
     }
   }
@@ -299,28 +329,29 @@ function createBrowserTools(agent) {
     return url
   }
 
-  // The backendDOMNodeId the latest snapshot gave `name`.
-  function nodeOf(page, name) {
+  function nodeOf(document, name) {
     if (typeof name !== 'string' || !name) throw new ToolError('Give the ref of an element, such as e12, from the latest snapshot.')
-    const id = refsOf.get(page)?.get(name)
+    const id = document.refs.get(name)
     if (id === undefined) throw new ToolError(`There is no ${name} in this tab’s latest snapshot. Take a snapshot and use a ref from it.`)
     return id
   }
-  // Just before input meant for an element by ref: the page must still be
-  // the document the ref was read from.
-  function stillThere(page) {
-    if (!refsOf.has(page)) throw new ToolError('The page changed before Lit could act on it. Take a new snapshot.')
-  }
 
-  // The tab's page as text, its refs kept for the actions that follow.
+  // Discard both trees if the document changed while either was in flight.
   async function read(tab, note = '', from = 1) {
     const { page } = readable(tab)
+    const document = documentOf(page)
     const [{ nodes }, { root }] = await Promise.all([
-      cdp(page, 'Accessibility.getFullAXTree'),
-      cdp(page, 'DOM.getDocument', { depth: -1 }),
+      cdp(document, 'Accessibility.getFullAXTree'),
+      cdp(document, 'DOM.getDocument', { depth: -1 }),
     ])
-    const { text, refs } = snapshot(nodes, linksOf(root, root.baseURL || page.getURL()), from)
-    refsOf.set(page, refs)
+    check(document)
+    const names = new Map()
+    for (const [ref, id] of document.refs) names.set(id, ref)
+    const { text, refs } = snapshot(nodes, linksOf(root, root.baseURL || page.getURL()), from, (id) => {
+      if (!names.has(id)) names.set(id, `e${++lastRef}`)
+      return names.get(id)
+    })
+    document.refs = refs
     const error = agent.describeError(tab)
     return [
       note,
@@ -364,65 +395,65 @@ function createBrowserTools(agent) {
     return read(now, now === opened ? `A new tab opened, ${now.id}, and is now current.` : `That tab closed; ${now.id} is now current.`)
   }
 
-  async function press(page, combo) {
+  async function press(document, combo) {
     const { key, code, keyCode, text, modifiers, commands } = parseKey(combo)
-    await cdp(page, 'Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, text, unmodifiedText: text, modifiers, commands })
-    await cdp(page, 'Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers })
+    await cdp(document, 'Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, text, unmodifiedText: text, modifiers, commands })
+    if (documents.get(document.page) !== document) return
+    await cdp(document, 'Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers })
   }
 
   // Chromium drops input sent to a page before it has drawn, so a page just
   // loaded, or scrolled, gets a frame or two first (but not forever: a page
   // out of sight may draw none).
-  async function painted(page) {
-    const frames = cdp(page, 'Runtime.evaluate', { expression: 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))', awaitPromise: true })
+  async function painted(document) {
+    const frames = cdp(document, 'Runtime.evaluate', { expression: 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))', awaitPromise: true })
     await Promise.race([frames.catch(() => {}), sleep(500)])
   }
 
-  async function focus(page, backendNodeId) {
-    await cdp(page, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
-    await cdp(page, 'DOM.focus', { backendNodeId })
+  async function focus(document, backendNodeId) {
+    await cdp(document, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
+    await cdp(document, 'DOM.focus', { backendNodeId })
   }
 
   // Clicks the element's middle, once it is in view, unless something else
   // is over it there as the button goes down (after the pointer moves
   // there, which can open a menu over it).
-  async function click(page, backendNodeId) {
-    await cdp(page, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
-    const { quads } = await cdp(page, 'DOM.getContentQuads', { backendNodeId })
-    const { cssLayoutViewport: view } = await cdp(page, 'Page.getLayoutMetrics')
+  async function click(document, backendNodeId) {
+    await cdp(document, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
+    const { quads } = await cdp(document, 'DOM.getContentQuads', { backendNodeId })
+    const { cssLayoutViewport: view } = await cdp(document, 'Page.getLayoutMetrics')
     const points = (quads ?? []).map((quad) => ({ x: (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y: (quad[1] + quad[3] + quad[5] + quad[7]) / 4 }))
     const point = points.find(({ x, y }) => x >= 0 && y >= 0 && (!view || (x < view.clientWidth && y < view.clientHeight))) ?? points[0]
     if (!point) throw new ToolError('That element takes up no room on the page, so it can’t be clicked.')
     const x = Math.round(point.x)
     const y = Math.round(point.y)
-    const mouse = (type) => cdp(page, 'Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 })
-    await painted(page)
+    const mouse = (type) => cdp(document, 'Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 })
+    await painted(document)
     await mouse('mouseMoved')
-    await painted(page)
-    const hit = await cdp(page, 'DOM.getNodeForLocation', { x, y, includeUserAgentShadowDOM: true }).catch(() => null)
+    await painted(document)
+    const hit = await cdp(document, 'DOM.getNodeForLocation', { x, y, includeUserAgentShadowDOM: true }).catch(() => null)
     if (!hit?.backendNodeId) throw new ToolError('Lit couldn’t tell what is at that element’s middle, so it didn’t click. Take a new snapshot.')
     if (hit.backendNodeId !== backendNodeId) {
-      const [target, over] = await Promise.all([backendNodeId, hit.backendNodeId].map((id) => cdp(page, 'DOM.resolveNode', { backendNodeId: id })))
-      const { result } = await cdp(page, 'Runtime.callFunctionOn', { objectId: target.object.objectId, functionDeclaration: COVERED_BY, arguments: [{ objectId: over.object.objectId }], returnByValue: true })
+      const [target, over] = await Promise.all([backendNodeId, hit.backendNodeId].map((id) => cdp(document, 'DOM.resolveNode', { backendNodeId: id })))
+      const { result } = await cdp(document, 'Runtime.callFunctionOn', { objectId: target.object.objectId, functionDeclaration: COVERED_BY, arguments: [{ objectId: over.object.objectId }], returnByValue: true })
+      if (result?.value === 'gone') throw new ToolError('That element is no longer on the page. Take a new snapshot.')
       if (result?.value) throw new ToolError(`Something else is over that element and would take the click: ${result.value}`)
     }
-    stillThere(page)
     await mouse('mousePressed')
-    await mouse('mouseReleased')
+    if (documents.get(document.page) === document) await mouse('mouseReleased')
   }
 
-  async function type(page, backendNodeId, text, submit) {
-    await cdp(page, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
-    const { object: element } = await cdp(page, 'DOM.resolveNode', { backendNodeId })
-    const { result, exceptionDetails } = await cdp(page, 'Runtime.callFunctionOn', { objectId: element.objectId, functionDeclaration: PREPARE_FIELD, arguments: [{ value: text }, { value: Boolean(submit) }], returnByValue: true })
+  async function type(document, backendNodeId, text, submit) {
+    await cdp(document, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
+    const { object: element } = await cdp(document, 'DOM.resolveNode', { backendNodeId })
+    const { result, exceptionDetails } = await cdp(document, 'Runtime.callFunctionOn', { objectId: element.objectId, functionDeclaration: PREPARE_FIELD, arguments: [{ value: text }, { value: Boolean(submit) }], returnByValue: true })
     const answer = result?.value
     if (exceptionDetails || !answer) throw new ToolError('That element can’t be typed into.')
     if (answer.error) throw new ToolError(answer.error)
     if (!answer.ready) return
-    stillThere(page)
-    if (text) await cdp(page, 'Input.insertText', { text })
-    else await press(page, 'Backspace')
-    if (submit) await press(page, 'Enter')
+    if (text) await cdp(document, 'Input.insertText', { text })
+    else await press(document, 'Backspace')
+    if (submit) await press(document, 'Enter')
   }
 
   const reply = (text) => ({ content: [{ type: 'text', text }] })
@@ -469,30 +500,32 @@ function createBrowserTools(agent) {
     },
     async click({ ref: name }) {
       const tab = current()
-      const node = nodeOf(tab.page, name)
-      return reply(await act(tab, () => click(tab.page, node)))
+      const document = documentOf(tab.page)
+      const node = nodeOf(document, name)
+      return reply(await act(tab, () => click(document, node)))
     },
     async type({ ref: name, text, submit = false }) {
       if (typeof text !== 'string') throw new ToolError('Give the text to type.')
       const tab = current()
-      const node = nodeOf(tab.page, name)
-      return reply(await act(tab, () => type(tab.page, node, text, submit === true)))
+      const document = documentOf(tab.page)
+      const node = nodeOf(document, name)
+      return reply(await act(tab, () => type(document, node, text, submit === true)))
     },
     async press({ key, ref: name }) {
       parseKey(key)
       const tab = current()
-      const node = name === undefined ? null : nodeOf(tab.page, name)
+      const document = documentOf(tab.page)
+      const node = name === undefined ? null : nodeOf(document, name)
       return reply(await act(tab, async () => {
-        if (node !== null) {
-          await focus(tab.page, node)
-          stillThere(tab.page)
-        }
-        await press(tab.page, key)
+        if (node !== null) await focus(document, node)
+        await press(document, key)
       }))
     },
     async screenshot() {
       const { page } = current()
+      const document = documentOf(page)
       const image = await page.capturePage()
+      check(document)
       onWeb(page)
       if (image.isEmpty()) throw new ToolError('The tab has nothing on show to capture yet.')
       // At the page's own size, not the screen's pixels.
@@ -521,12 +554,12 @@ function createBrowserTools(agent) {
   // Lets go of every page it attached to, as the agent stops, for good.
   function release() {
     released = true
-    for (const page of attached) {
+    for (const [page, { stop, attached }] of watching) {
+      stop()
       try {
-        if (!page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach()
+        if (attached && !page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach()
       } catch {}
     }
-    attached.clear()
   }
 
   return { call, release }
