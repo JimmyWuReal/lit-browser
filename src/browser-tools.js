@@ -1,9 +1,10 @@
 // The browser tools an agent drives Lit with: list, open and navigate its
 // tabs, read a page as a snapshot (src/snapshot.js), click, hover, scroll,
 // type and press keys on what the snapshot names by ref, and take a
-// screenshot. They drive each page in Lit's own process, through the DevTools protocol of its
-// WebContents (`webContents.debugger`), with no debugging port open to
-// anyone else; its input events reach a page even in a window out of sight.
+// screenshot. They drive each page in Lit's own process, through the
+// DevTools protocol of its WebContents (`webContents.debugger`), with no
+// debugging port open to anyone else; its input events reach a page even in
+// a window out of sight.
 //
 // TOOLS describes them, as MCP lists tools (see src/mcp.js), and
 // createBrowserTools(agent) runs them for one agent. They need nothing from
@@ -29,7 +30,9 @@ const { snapshot, linksOf } = require('./snapshot')
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
 const ref = { type: 'string', description: 'The element’s ref from the latest snapshot, such as e12.' }
 
+// How far one scroll may go, in CSS pixels.
 const MAX_SCROLL = 10_000
+
 const TOOLS = [
   {
     name: 'tabs',
@@ -67,11 +70,11 @@ const TOOLS = [
   },
   {
     name: 'scroll',
-    description: 'Scrolls the current tab’s page, or with `ref` a list or box inside it that scrolls on its own, as a mouse wheel over it would, and answers the page’s snapshot after.',
+    description: 'Scrolls the current tab’s page, or with `ref` the list or box inside it that holds that element and scrolls on its own, as a mouse wheel over it would, and answers the page’s snapshot after.',
     inputSchema: object({
       direction: { type: 'string', enum: ['down', 'up', 'right', 'left'], description: 'Which way to scroll. Down if left out.' },
-      distance: { type: 'integer', minimum: 1, maximum: MAX_SCROLL, description: 'How far, in CSS pixels. Leave it out for most of a screen (or of the element given).' },
-      ref: { ...ref, description: 'An element to scroll with the wheel over it, by its ref from the latest snapshot. Leave it out for the middle of the page.' },
+      distance: { type: 'integer', minimum: 1, maximum: MAX_SCROLL, description: 'How far, in CSS pixels. Leave it out for most of what shows of the page, or of the list or box.' },
+      ref: { ...ref, description: 'The list or box to scroll, or anything in it, by its ref from the latest snapshot. Leave it out to scroll at the middle of the page.' },
     }),
   },
   {
@@ -236,6 +239,18 @@ const COVERED_BY = `function (hit) {
   return '<' + element.localName + named.join('') + '>'
 }`
 
+// Run in the element a scroll is meant for: the box that scrolls it that
+// way (itself, or the nearest around it), as a list is often named apart
+// from the shorter box it scrolls in. With none but the page, or one that
+// scrolls in a way of its own (a map), the element itself.
+const SCROLLER = `function (across) {
+  for (let node = this; node; node = node.assignedSlot || node.parentNode || node.host) {
+    if (node.nodeType !== 1 || !/auto|scroll/.test(getComputedStyle(node)[across ? 'overflowX' : 'overflowY'])) continue
+    if (across ? node.scrollWidth > node.clientWidth : node.scrollHeight > node.clientHeight) return node
+  }
+  return this
+}`
+
 function createBrowserTools(agent) {
   // The pages it has attached to, to let go of (release), and each page's
   // refs from its latest snapshot.
@@ -398,9 +413,12 @@ function createBrowserTools(agent) {
     await cdp(page, 'DOM.focus', { backendNodeId })
   }
 
-  // Aim at a visible middle. Click moves first and checks again where the
-  // button will go down, since moving the pointer can open a menu. Hover
-  // checks before moving so the menu it opens doesn't count as a cover.
+  // Scrolls the element into view and answers the middle of what shows of
+  // it, { x, y, width, height }, unless something else is over it there and
+  // would take what is meant for it: `what`, the click, pointer or scroll.
+  // For a click the pointer moves there first, as that can open a menu over
+  // it; for the pointer it moves only after, as a menu that opens is what
+  // it is for.
   async function aim(page, backendNodeId, what) {
     await cdp(page, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
     await painted(page)
@@ -413,7 +431,7 @@ function createBrowserTools(agent) {
       const top = Math.max(0, Math.min(...ys))
       const width = Math.min(view.clientWidth, Math.max(...xs)) - left
       const height = Math.min(view.clientHeight, Math.max(...ys)) - top
-      return { x: Math.floor(left + width / 2), y: Math.floor(top + height / 2), width, height }
+      return { x: Math.round(left + width / 2), y: Math.round(top + height / 2), width, height }
     })
     const box = boxes.find(({ width, height }) => width > 0 && height > 0)
     if (!box) throw new ToolError('That element has no visible area on the page.')
@@ -444,19 +462,22 @@ function createBrowserTools(agent) {
     }
   }
 
-  // A wheel over the viewport centre, or over a nested scroller. Let
-  // Chromium handle scroll chaining and pages that intercept the wheel.
+  // Turns the wheel over the middle of the page, or of the box that scrolls
+  // the element given, leaving what scrolls to Chromium and the page.
   async function scroll(page, backendNodeId, direction, distance) {
+    const across = direction === 'left' || direction === 'right'
     let point
     if (backendNodeId === null) {
       await painted(page)
       const { cssLayoutViewport: { clientWidth: width, clientHeight: height } } = await cdp(page, 'Page.getLayoutMetrics')
-      point = { x: Math.floor(width / 2), y: Math.floor(height / 2), width, height }
+      point = { x: Math.round(width / 2), y: Math.round(height / 2), width, height }
     } else {
-      point = await aim(page, backendNodeId, 'scroll')
+      const { object } = await cdp(page, 'DOM.resolveNode', { backendNodeId })
+      const { result } = await cdp(page, 'Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: SCROLLER, arguments: [{ value: across }] })
+      const { node } = await cdp(page, 'DOM.describeNode', { objectId: result.objectId })
+      point = await aim(page, node.backendNodeId, 'scroll')
     }
     const { x, y, width, height } = point
-    const across = direction === 'left' || direction === 'right'
     const pixels = distance ?? Math.min(MAX_SCROLL, Math.max(1, Math.round(0.8 * (across ? width : height))))
     const delta = direction === 'up' || direction === 'left' ? -pixels : pixels
     await cdp(page, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: across ? delta : 0, deltaY: across ? 0 : delta })

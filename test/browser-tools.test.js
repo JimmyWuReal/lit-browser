@@ -51,7 +51,8 @@ const FAKE_ANSWERS = {
   'Page.getLayoutMetrics': { cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } },
   'DOM.getNodeForLocation': { backendNodeId: 30 },
   'DOM.resolveNode': ({ backendNodeId }) => ({ object: { objectId: `object-${backendNodeId}` } }),
-  'Runtime.callFunctionOn': { result: { value: { ready: true } } },
+  'DOM.describeNode': ({ objectId }) => ({ node: { backendNodeId: Number(objectId.split('-')[1]) } }),
+  'Runtime.callFunctionOn': ({ objectId }) => ({ result: { objectId, value: { ready: true } } }),
 }
 
 // An agent with tabs of stand-in pages; `open` loads at once.
@@ -205,6 +206,27 @@ test('scroll turns the wheel over the page or a ref and answers a snapshot', asy
     { type: 'mouseWheel', x: 400, y: 300, deltaX: -10000, deltaY: 0 },
     { type: 'mouseWheel', x: 20, y: 30, deltaX: 0, deltaY: -16 },
     { type: 'mouseWheel', x: 400, y: 300, deltaX: 1, deltaY: 0 },
+  ])
+})
+
+test('scroll by ref turns the wheel over the box that scrolls the element, by most of what shows of it', async () => {
+  // e3, whose middle is out of sight, is in a box (90) partly past the
+  // page's right edge.
+  const agent = fakeAgent({
+    'Runtime.callFunctionOn': ({ arguments: [{ value }] }) => ({ result: { objectId: value === undefined ? 'object-40' : 'object-90', value: null } }),
+    'DOM.getContentQuads': ({ backendNodeId }) => ({ quads: [backendNodeId === 90 ? [700, 100, 1000, 100, 1000, 300, 700, 300] : [700, -900, 1000, -900, 1000, 900, 700, 900]] }),
+  })
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  text(await tools.call('scroll', { ref: 'e3' }))
+  text(await tools.call('scroll', { ref: 'e3', direction: 'right' }))
+  // The way it scrolls says which box.
+  assert.deepEqual(page.sent('Runtime.callFunctionOn').filter(({ functionDeclaration }) => /overflowX/.test(functionDeclaration)).map((params) => params.arguments), [[{ value: false }], [{ value: true }]])
+  assert.deepEqual(page.sent('DOM.scrollIntoViewIfNeeded'), [{ backendNodeId: 90 }, { backendNodeId: 90 }])
+  assert.deepEqual(page.sent('Input.dispatchMouseEvent'), [
+    { type: 'mouseWheel', x: 750, y: 200, deltaX: 0, deltaY: 160 },
+    { type: 'mouseWheel', x: 750, y: 200, deltaX: 80, deltaY: 0 },
   ])
 })
 

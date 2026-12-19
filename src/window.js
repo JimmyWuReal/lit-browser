@@ -204,8 +204,9 @@ function createWindows({
     const canSwipe = (tab, delta) => {
       // Not again until the wheel events of the swipe that went stop: a
       // quick one goes before its momentum is over, and the rest reaches the
-      // page it went to.
-      if (!tab?.started || tab.swiped || !profile.settings.swipeNavigation || tab.page.isDestroyed()) return false
+      // page it went to. Nor in an agent's tab, where the wheel may be the
+      // agent's, scrolling sideways (see src/browser-tools.js).
+      if (!tab?.started || tab.swiped || tab.agent || !profile.settings.swipeNavigation || tab.page.isDestroyed()) return false
       const list = tab.page.navigationHistory
       return delta < 0 ? list.canGoBack() : list.canGoForward()
     }
