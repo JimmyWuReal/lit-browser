@@ -1970,6 +1970,16 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     await settings.executeJavaScript("window.lit.settings.set('allowAgents', false)")
     assert.equal(await returning.exited, 0)
     assert.equal(fs.existsSync(socket), false)
+
+    // With no agent running and the socket off, revoke from Settings.
+    await lit(win, 'openSettings')
+    await settings.executeJavaScript("showSection('agents')")
+    const grants = () => settings.executeJavaScript("document.querySelector('.agent-grants')?.innerText")
+    await waitFor(async () => (await grants())?.includes('Disconnected'), 'remembered agent')
+    assert.match(await grants(), /Claude Code · claude-code/)
+    await settings.executeJavaScript("document.querySelector('.agent-grants button').click()")
+    await waitFor(async () => (await grants())?.includes('No remembered agents.'), 'grant removed')
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(userData, 'agents.json'), 'utf8')), {})
   } finally {
     client.close()
     if (agentWindow) await closeWindow(agentWindow)

@@ -253,7 +253,7 @@ contextBridge.exposeInMainWorld('lit', {
 
   // For the Settings popup only; main ignores these from anywhere else.
   // State is { sections, values, labels, previews, sitePermissions, passwords, autofill, extensions, quickSearchSites,
-  // profileId, profiles, profileColors, defaultBrowser, error? } (see settingsState in main),
+  // profileId, profiles, profileColors, defaultBrowser, agentGrants, error? } (see settingsState in main),
   // for the window's profile, with the `section` to show as it opens, if any.
   settings: {
     get: () => ipcRenderer.invoke('settings-get'),
@@ -306,6 +306,9 @@ contextBridge.exposeInMainWorld('lit', {
     // Asks first.
     deleteProfile: (id) => ipcRenderer.invoke('profiles-delete', id),
     openProfile: (id) => ipcRenderer.send('profiles-open', id),
+    // Revoking a remembered agent updates state.agentGrants (items and
+    // any persistence warning) through onChanged.
+    revokeAgent: (id) => ipcRenderer.send('agents-revoke', id),
     // Asks macOS to make Lit the default browser; answers with the state.
     makeDefaultBrowser: () => ipcRenderer.invoke('default-browser-make'),
     // Import from other browsers: their profiles, with how much each holds

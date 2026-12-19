@@ -14,7 +14,9 @@
 // those: never another tab, a private window, or the profile's saved
 // passwords, addresses and cards. Stop, in its window, disconnects it, and
 // any other connection from its harness, and forgets the answer, so it asks
-// again next time.
+// again next time. Settings › Agents lists the harnesses let in, whether
+// one is connected now, and revokes any of them the same way, from any
+// window (grants and revoke).
 //
 // createAgents takes:
 // - folder(): Lit's data folder.
@@ -26,6 +28,7 @@
 //   whether one is still open.
 // - version: Lit's version, for the agent.
 // - warn(message, detail): tells the person something went wrong.
+// - changed(): refresh the remembered agents in Settings.
 //
 // An agent the person starts from a window's agent sidebar (src/chat.js)
 // comes in by a door of its own instead (openDoor): a socket made for that
@@ -58,15 +61,24 @@ const DOOR_INSTRUCTIONS = 'Lit is the web browser of the person you are chatting
 // know them by.
 const KNOWN_NAMES = { 'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex', codex: 'Codex', 't3-code': 'T3 Code', t3code: 'T3 Code' }
 
+// Text an agent gave, made fit to show: without control and invisible
+// formatting characters (which could reorder or hide what is shown), at
+// most `most` characters.
+const visible = (text, most) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim().slice(0, most)
+
 // The name to show for an agent, from its clientInfo: one of KNOWN_NAMES,
 // else the title or name it gives, else 'An agent'.
 function nameOf(client) {
-  const given = [KNOWN_NAMES[client?.name], client?.title, client?.name].find((each) => typeof each === 'string' && each.trim())
-  // eslint-disable-next-line no-control-regex
-  return given ? given.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) : 'An agent'
+  const known = typeof client?.name === 'string' && Object.hasOwn(KNOWN_NAMES, client.name) ? KNOWN_NAMES[client.name] : null
+  const given = [known, client?.title, client?.name].find((each) => typeof each === 'string' && visible(each, 60))
+  return given ? visible(given, 60) : 'An agent'
 }
 
-function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '', warn = () => {} }) {
+// An answer's id in Settings, from the name it was given by, which the
+// agent chose and may be long.
+const grantId = (key) => crypto.createHash('sha256').update(key, 'utf16le').digest('hex').slice(0, 24)
+
+function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '', warn = () => {}, changed = () => {} }) {
   // Whether Lit should be listening (the setting), and the server, while it
   // is or is trying to.
   let wanted = false
@@ -80,35 +92,46 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
   const socketPath = () => path.join(folder(), SOCKET)
 
   // Which profile each harness was let in as, by the name in its
-  // clientInfo, read on first use.
+  // clientInfo, read on first use; and what Settings should say if the file
+  // couldn't be read or saved, '' if it could.
   let allowed = null
+  let warning = ''
   const allowedFile = () => path.join(folder(), ALLOWED)
   function allowedNow() {
     if (allowed) return allowed
     try {
       const read = JSON.parse(fs.readFileSync(allowedFile(), 'utf8'))
-      allowed = read && typeof read === 'object' && !Array.isArray(read) ? read : {}
-    } catch {
+      if (!read || typeof read !== 'object' || Array.isArray(read)) throw new Error('Invalid grants')
+      allowed = read
+    } catch (error) {
+      if (error.code !== 'ENOENT') warning = 'Lit couldn’t read agents.json. Saved access may return after a restart.'
       allowed = {}
     }
     return allowed
   }
-  // Unsaved, the file goes, so it never keeps an answer since taken back
-  // (by Stop): every harness is asked again after Lit restarts. Answers
-  // whether what is on disk grants no more than `next`.
-  function setAllowed(next) {
+
+  // Keep the change in memory even if the disk is unwritable. If a
+  // revocation can't be saved, remove the file so old access can't return.
+  // Answers false if a revocation is still on disk.
+  function setAllowed(next, revoking = false) {
     allowed = next
     try {
       settingsStore.save(allowedFile(), next)
-      return true
+      warning = ''
     } catch {
-      try {
-        fs.rmSync(allowedFile(), { force: true })
-        return true
-      } catch {
-        return false
+      warning = 'Lit couldn’t save agents.json. Changes apply for now, but previous access may return after a restart.'
+      if (revoking) {
+        try {
+          fs.rmSync(allowedFile(), { force: true })
+          warning = 'Lit couldn’t save the change and removed agents.json. All agents will need permission again after a restart.'
+        } catch {
+          return false
+        }
       }
+    } finally {
+      changed()
     }
+    return true
   }
 
   // Lets the agent in, as the profile it was let in as before, or as the
@@ -131,6 +154,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     agent.profile = profile
     agent.key = key
     if (key && allowedNow()[key] !== profile.id) setAllowed({ ...allowedNow(), [key]: profile.id })
+    else if (key) changed()
   }
 
   // An agent, connected on `socket`: what browser-tools needs of it (see
@@ -267,11 +291,11 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     agent.release()
     if (agent.window && isOpen(agent.window)) agent.window.releaseAgent(agent)
     const { key } = agent
+    agent.socket.destroy()
     if (forget && key && Object.hasOwn(allowedNow(), key)) {
       const { [key]: _gone, ...rest } = allowedNow()
-      if (!setAllowed(rest)) warn(`Lit couldn’t forget that ${agent.name} was allowed`, `It is stopped for now, but after Lit restarts it can control Lit again without asking. Check that Lit can change ${allowedFile()}.`)
-    }
-    agent.socket.destroy()
+      if (!setAllowed(rest, true)) warn(`Lit couldn’t forget that ${agent.name} was allowed`, `It is stopped for now, but after Lit restarts it can control Lit again without asking. Check that Lit can change ${allowedFile()}.`)
+    } else if (key) changed()
   }
 
   // Stop, in the window `controls`: every agent working there, and every
@@ -282,6 +306,44 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     const keys = new Set(here.map((agent) => agent.key).filter(Boolean))
     for (const agent of [...live]) if (here.includes(agent) || keys.has(agent.key)) end(agent, true)
   }
+
+  // The harnesses let in, for Settings › Agents, by name. items: [{ id, name,
+  // client, profileId, connected }]. `name` is how it is known, `client`
+  // the name it gave (fit to show, '' when the same), `profileId` the
+  // profile it was let in as (which may since be deleted), `connected`
+  // whether any connection let in by it is on now. Never for an agent.
+  function grants() {
+    const saved = allowedNow()
+    const connected = new Set([...live].map((agent) => agent.key))
+    const items = Object.keys(saved)
+      .filter((key) => key && typeof saved[key] === 'string')
+      .map((key) => {
+        const name = nameOf({ name: key })
+        const given = visible(key, 80)
+        const id = grantId(key)
+        // Distinguish names that would otherwise look identical after clipping or cleaning.
+        const client = given === key ? given : `${given || '?'}… #${id.slice(0, 8)}`
+        return { id, name, client: client === name ? '' : client, profileId: saved[key], connected: connected.has(key) }
+      })
+      .sort((a, b) => a.name.localeCompare(b.name) || a.client.localeCompare(b.client))
+    return { items, warning }
+  }
+
+  // Remove matching grants together, including connections without a window.
+  function forgetWhere(matches) {
+    const saved = allowedNow()
+    const keys = new Set(Object.keys(saved).filter((key) => matches(key, saved[key])))
+    if (!keys.size) return
+    const next = { ...saved }
+    for (const key of keys) delete next[key]
+    setAllowed(next, true)
+    for (const agent of [...live]) if (keys.has(agent.key)) end(agent)
+  }
+
+  // Settings' Revoke, by a grant's id, and every grant to a profile as it is
+  // deleted.
+  const revoke = (id) => forgetWhere((key) => key && grantId(key) === id)
+  const forgetProfile = (id) => forgetWhere((key, profileId) => key && profileId === id)
 
   // Listens while `on`, else stops listening and lets every agent go. A
   // socket file left by a Lit that crashed is replaced; one another Lit
@@ -373,7 +435,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     return { socketPath: at, close }
   }
 
-  return { enable, stopIn, openDoor, socketPath, listening: () => Boolean(server?.listening) }
+  return { enable, stopIn, openDoor, grants, revoke, forgetProfile, socketPath, listening: () => Boolean(server?.listening) }
 }
 
 module.exports = { createAgents, nameOf, SOCKET }

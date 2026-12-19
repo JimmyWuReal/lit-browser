@@ -461,8 +461,8 @@
     .site-kind > span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; color: var(--sub); }
 
     /* Saved passwords, in the same boxes. */
-    .password-list { display: flex; flex-direction: column; gap: 14px; }
-    .password-list .control-text { flex: none; }
+    .agent-grants, .password-list { display: flex; flex-direction: column; gap: 14px; }
+    .agent-grants .control-text, .password-list .control-text { flex: none; }
     .secret { display: block; padding: 4px 14px 10px; overflow-wrap: anywhere; font: 400 12px/1.5 'DM Mono', ui-monospace, monospace; color: var(--text); user-select: text; }
     .secret:empty { display: none; }
 
@@ -1284,6 +1284,52 @@
           },
         }
       },
+    }
+
+    // Every agent remembered as allowed, for all profiles, with the profile it
+    // works as and whether it is connected, to revoke. Agents choose their own
+    // names, so those only ever go in as text, each in a <bdi>. Any trouble
+    // saving comes with the state, so it stays until a save works.
+    lists.agentGrants = () => {
+      const element = el('div', 'agent-grants')
+      const text = el('div', 'control-text')
+      const warning = el('span', 'error')
+      warning.setAttribute('role', 'alert')
+      text.append(el('strong', '', 'Remembered agents'), el('span', '', 'Across all profiles. Agents supply their own names. Revoke disconnects every session with that name and requires permission next time.'), warning)
+      const body = el('div', 'sites')
+      element.append(text, body)
+      let shown
+      return {
+        key: 'agentGrants', group: 'Other agents', element, error: warning,
+        draw() {
+          const { items, warning: message } = state.agentGrants
+          if (warning.textContent !== message) warning.textContent = message
+          const key = JSON.stringify([items, state.profiles])
+          if (shown === key) return
+          shown = key
+          const focused = body.contains(document.activeElement)
+          body.replaceChildren(...items.map(({ id, name, client, profileId, connected }) => {
+            const profile = state.profiles.find((item) => item.id === profileId)
+            const box = el('div', 'site')
+            const title = el('div', 'site-name')
+            title.append(el('bdi', '', name))
+            if (client) title.append(' · ', el('bdi', '', client))
+            title.title = title.textContent
+            const line = el('div', 'site-kind')
+            const detail = el('span')
+            detail.append(el('bdi', '', profile?.name ?? 'Deleted profile'), connected ? ' · Connected' : ' · Disconnected')
+            const button = el('button', 'outline-button', 'Revoke')
+            button.type = 'button'
+            button.setAttribute('aria-label', `Revoke access for ${title.textContent}`)
+            button.addEventListener('click', () => settings.revokeAgent(id))
+            line.append(detail, button)
+            box.append(title, line)
+            return box
+          }))
+          if (!items.length && !message) body.append(el('p', 'sites-empty', 'No remembered agents.'))
+          if (focused) document.getElementById('panel').focus()
+        },
+      }
     }
 
     // Every quick search site and its shortcuts with the chosen prefix, all
