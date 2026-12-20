@@ -49,6 +49,8 @@ const FAKE_ANSWERS = {
   'DOM.getDocument': { root: { nodeName: '#document', backendNodeId: 1, children: [] } },
   'DOM.getContentQuads': { quads: [[10, 20, 30, 20, 30, 40, 10, 40]] },
   'Page.getLayoutMetrics': { cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } },
+  'Page.getFrameTree': { frameTree: { frame: { id: 'main' } } },
+  'Page.createIsolatedWorld': { executionContextId: 7 },
   'DOM.resolveNode': ({ backendNodeId }) => ({ object: { objectId: `object-${backendNodeId}` } }),
   'Runtime.callFunctionOn': { result: { value: { ready: true } } },
 }
@@ -143,6 +145,8 @@ test('click lands in the middle of the element, by its ref', async () => {
   const { page } = agent.list[0]
   text(await tools.call('click', { ref: 'e2' }))
   assert.deepEqual(page.sent('DOM.scrollIntoViewIfNeeded'), [{ backendNodeId: 30 }])
+  // What it lands on is checked where the page's scripts can't interfere.
+  assert.deepEqual(page.sent('DOM.resolveNode'), [{ backendNodeId: 30, executionContextId: 7 }])
   assert.deepEqual(page.sent('Input.dispatchMouseEvent').map(({ type, x, y, button }) => [type, x, y, button]), [
     ['mouseMoved', 20, 30, 'none'],
     ['mousePressed', 20, 30, 'left'],

@@ -449,6 +449,16 @@ function createBrowserTools(agent) {
     await Promise.race([frames.catch(() => {}), sleep(500)])
   }
 
+  // The element, to run a function in (Runtime.callFunctionOn), by its
+  // objectId: in a world of Lit's own, whose answers the page's scripts
+  // can't change, as they could by redefining elementFromPoint.
+  async function elementOf(document, backendNodeId) {
+    const { frameTree } = await cdp(document, 'Page.getFrameTree')
+    const { executionContextId } = await cdp(document, 'Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'Lit agent tools' })
+    const { object } = await cdp(document, 'DOM.resolveNode', { backendNodeId, executionContextId })
+    return object.objectId
+  }
+
   // Refuses, saying `refusal`, unless the element still has focus.
   async function holdsFocus(document, objectId, refusal) {
     const { result } = await cdp(document, 'Runtime.callFunctionOn', { objectId, functionDeclaration: HOLDS_FOCUS, returnByValue: true })
@@ -458,8 +468,8 @@ function createBrowserTools(agent) {
   async function focus(document, backendNodeId) {
     await cdp(document, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
     await cdp(document, 'DOM.focus', { backendNodeId })
-    const { object: element } = await cdp(document, 'DOM.resolveNode', { backendNodeId })
-    await holdsFocus(document, element.objectId, 'The page moved focus off that element, so the key wasn’t pressed. Take a new snapshot.')
+    const objectId = await elementOf(document, backendNodeId)
+    await holdsFocus(document, objectId, 'The page moved focus off that element, so the key wasn’t pressed. Take a new snapshot.')
   }
 
   // Clicks the element's middle, once it is in view, unless something else
@@ -475,32 +485,33 @@ function createBrowserTools(agent) {
     const x = Math.round(point.x)
     const y = Math.round(point.y)
     const mouse = (type) => cdp(document, 'Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 })
-    const { object: element } = await cdp(document, 'DOM.resolveNode', { backendNodeId })
+    const objectId = await elementOf(document, backendNodeId)
     await painted(document)
     await mouse('mouseMoved')
     await painted(document)
-    const { result } = await cdp(document, 'Runtime.callFunctionOn', { objectId: element.objectId, functionDeclaration: AT_POINT, arguments: [{ value: x }, { value: y }], returnByValue: true })
+    const { result } = await cdp(document, 'Runtime.callFunctionOn', { objectId, functionDeclaration: AT_POINT, arguments: [{ value: x }, { value: y }], returnByValue: true })
     const { ready, gone, over } = result?.value ?? {}
     if (gone) throw new ToolError('That element is no longer on the page. Take a new snapshot.')
     if (over) throw new ToolError(`Something else is over that element and would take the click: ${over}`)
     if (!ready) throw new ToolError('Lit couldn’t tell what is at that element’s middle, so it didn’t click. Take a new snapshot.')
     await mouse('mousePressed')
+    // Wherever the press left the pointer, as a real mouse's button comes up.
     if (documents.get(document.page) === document) await mouse('mouseReleased')
   }
 
   async function type(document, backendNodeId, text, submit) {
     await cdp(document, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
-    const { object: element } = await cdp(document, 'DOM.resolveNode', { backendNodeId })
-    const { result, exceptionDetails } = await cdp(document, 'Runtime.callFunctionOn', { objectId: element.objectId, functionDeclaration: PREPARE_FIELD, arguments: [{ value: text }, { value: Boolean(submit) }], returnByValue: true })
+    const objectId = await elementOf(document, backendNodeId)
+    const { result, exceptionDetails } = await cdp(document, 'Runtime.callFunctionOn', { objectId, functionDeclaration: PREPARE_FIELD, arguments: [{ value: text }, { value: Boolean(submit) }], returnByValue: true })
     const answer = result?.value
     if (exceptionDetails || !answer) throw new ToolError('That element can’t be typed into.')
     if (answer.error) throw new ToolError(answer.error)
     if (!answer.ready) return
-    await holdsFocus(document, element.objectId, 'The page moved focus off that field, so nothing was typed. Take a new snapshot.')
+    await holdsFocus(document, objectId, 'The page moved focus off that field, so nothing was typed. Take a new snapshot.')
     if (text) await cdp(document, 'Input.insertText', { text })
     else await press(document, 'Backspace')
     if (!submit) return
-    await holdsFocus(document, element.objectId, 'The text was typed, but the page then moved focus off that field, so Enter wasn’t pressed to submit it. Take a new snapshot.')
+    await holdsFocus(document, objectId, 'The text was typed, but the page then moved focus off that field, so Enter wasn’t pressed to submit it. Take a new snapshot.')
     await press(document, 'Enter')
   }
 
