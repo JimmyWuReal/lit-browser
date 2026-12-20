@@ -157,6 +157,16 @@ const server = http.createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end('<!doctype html><title>Sign in by email</title><form action="/login"><input id="email" type="email" autocomplete="email"><button>Next</button></form>')
   }
+  // A menu that shows on hover, and a list taller than the box it scrolls
+  // in, on a page that scrolls too.
+  if (pathname === '/wheel') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end(`<!doctype html><title>Wheel</title>
+      <style>body { height: 300vh } button:not(:hover) + span { display: none }</style>
+      <button>Menu</button><span>Hover choices</span>
+      <div style="width: 140px; height: 100px; overflow: auto" onscroll="document.title = 'Rows ' + this.scrollTop">
+        <ul aria-label="Rows" style="margin: 0; height: 800px"><li>First</ul></div>`)
+  }
   if (pathname === '/agent') {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(AGENT_PAGE)
@@ -169,6 +179,18 @@ const server = http.createServer((request, response) => {
   if (pathname === '/read') {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(READ_PAGE)
+  }
+  // An answer that takes longer than a page takes to settle.
+  if (pathname === '/slow') return setTimeout(() => response.end('ok'), 500)
+  // A page whose image never comes, so it never finishes loading.
+  if (pathname === '/unfinished') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end('<!doctype html><title>Unfinished</title><p>Already here</p><img src="/never">')
+  }
+  if (pathname === '/never') return
+  if (pathname === '/fill') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end(FILL_PAGE)
   }
   // Nothing to show: a navigation here leaves the page where it was.
   if (pathname === '/nothing') {
@@ -226,11 +248,32 @@ const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <form action="/page/Greeted"><label>Name <input name="name" value="old"></label><input type="password" aria-label="Secret" value="hunter2secret"><label>Size <select name="size"><option>S</option><option>L</option></select></label><button name="via" value="send">Send</button></form>
 <div style="position: relative"><button>Covered</button><div class="cover" style="position: absolute; inset: 0; background: white"><input type="password" value="coversecret" style="width: 0; padding: 0; border: 0"></div></div>
 <button onclick="document.documentElement.requestFullscreen()">Full screen</button>
+<button onclick="count.textContent = 'Loading'; fetch('/slow').then(() => { count.textContent = 'Fetched' })">Fetch</button>
+<button onclick="count.textContent = 'Signing in'; fetch('/slow').then(() => { location.href = '/page/Later' })">Go later</button>
 <button onclick="onbeforeunload = (event) => { event.preventDefault(); event.returnValue = '' }">Keep me</button>
 <div id="host"></div>
 <div contenteditable></div>
 <script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow field">'</script>
 <script>window.clicks = 0</script>`
+const FILL_PAGE = `<!doctype html><title>Fill page</title>
+<form action="/page/Sent" onsubmit="window.sent = true">
+  <label>Name <input name="name" value="old" oninput="window.heard = this.value; history.replaceState(null, '', '?name=' + this.value)"></label>
+  <label>Email <input name="email" type="email"></label>
+  <label>Phone <input name="phone" type="tel" oninput="this.value = this.value.replace(/^(\\d{4})(\\d{3})(\\d{3})$/, '$1-$2-$3')"></label>
+  <label>Guests <input name="guests" type="number"></label>
+  <label>Arrival <input name="arrival" type="date"></label>
+  <label for="country">Country</label><select id="country" onchange="city.disabled = false; city.add(new Option('Taipei'))"><option>Choose</option><option value="TW">Taiwan</option></select>
+  <label>City <select id="city" disabled><option>Choose</option></select></label>
+  <label>Notes <textarea name="notes"></textarea></label>
+  <div id="host"></div>
+  <label>Password <input type="password"></label>
+  <label>API key <input name="apiKey"></label>
+  <label>Redirect <input onfocus="document.querySelector('[name=name]').focus()"></label>
+  <label>Reject <input oninput="this.value = ''"></label>
+  <label>Leave <input oninput="location.href = '/page/Left'"></label>
+  <button>Send</button>
+</form>
+<script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow field">'</script>`
 // A page for the agent sidebar to read: words hidden and shown, a field to
 // type in, a select, and what must never be sent (a password, a card's
 // number, a one-time code, fields the person can't see), a field in a
@@ -243,6 +286,10 @@ const READ_PAGE = `<!doctype html><title>Read me</title>
 <input type="password" aria-label="Secret" value="hunter2secret">
 <input aria-label="Card" autocomplete="cc-number" value="4111111111111111">
 <input aria-label="Code" autocomplete="one-time-code" value="987654">
+<input aria-label="2FA" value="twofactorsecret">
+<input aria-label="Login verification code" value="loginsecret">
+<button type="button">Pay <input name="cvv" value="661234"></button>
+<div><span><input maxlength="1" autocomplete="one-time-code" value="Q"></span><span><input maxlength="1" aria-label="Box 2" value="Z"></span></div>
 <input aria-label="Ghost" value="ghostvalue" style="visibility: hidden">
 <input aria-label="Faint" value="faintvalue" style="opacity: 0">
 <label>Card number <input id="plain-card" value="5555444433331111"></label>
@@ -1847,6 +1894,62 @@ test('with two profiles, the Dock icon and New Window open the profile picker, w
   await closeWindow(plain)
 })
 
+test('wait_for follows rendered text and URL changes in a hidden tab', async (win) => {
+  const { createBrowserTools } = require('../src/browser-tools')
+  const tab = await visit(win, 'Updating')
+  const updating = await pageAt(tab.url)
+  const tools = createBrowserTools({ current: () => ({ id: tab.id, page: updating }), describeError: () => null })
+  try {
+    // A hidden page updates without an action. Its own getter can't
+    // counterfeit a match, nor can the hidden text left in the DOM.
+    await updating.executeJavaScript(`
+      Object.defineProperty(HTMLElement.prototype, 'innerText', { get: () => 'Counterfeit' })
+      const statusLine = document.createElement('button')
+      document.body.append(statusLine)
+      setTimeout(() => { statusLine.textContent = 'Order   ready' }, 350)
+    `)
+    const ready = textOf(await tools.call('wait_for', { text: 'Order ready' }))
+    assert.ok(refOf(ready, 'button "Order ready"'))
+    await updating.executeJavaScript('setTimeout(() => { statusLine.hidden = true }, 350)')
+    assert.doesNotMatch(textOf(await tools.call('wait_for', { textGone: 'Order ready' })), /Order ready/)
+    const missing = await tools.call('wait_for', { text: 'Order ready', timeoutMs: 250 })
+    assert.equal(missing.isError, true)
+    assert.match(missing.content[0].text, /Timed out after 250 ms/)
+    await updating.executeJavaScript("setTimeout(() => { location.hash = 'saved' }, 350)")
+    assert.match(textOf(await tools.call('wait_for', { urlChanged: true })), /#saved/)
+    await updating.executeJavaScript("setTimeout(() => { location.href = '/page/Arrived' }, 350)")
+    assert.match(textOf(await tools.call('wait_for', { urlContains: '/page/Arrived' })), /Page Title: Arrived/)
+    // Text in shadow roots, which a snapshot shows: there, but not while it
+    // or the element it is in is hidden.
+    await updating.executeJavaScript(`
+      document.body.insertAdjacentHTML('beforeend', '<div id="outer"></div>')
+      const inner = outer.attachShadow({ mode: 'open' })
+      inner.innerHTML = '<style>.unseen { color: red }</style><p hidden>Not yet</p><div style="display: contents"><b>Deep</b> inside</div>'
+    `)
+    const deep = textOf(await tools.call('wait_for', { text: 'Deep inside' }))
+    assert.match(deep, /inside/)
+    for (const unseen of ['Not yet', '.unseen']) assert.equal((await tools.call('wait_for', { text: unseen, timeoutMs: 300 })).isError, true, unseen)
+    await updating.executeJavaScript('setTimeout(() => { outer.hidden = true }, 350)')
+    assert.doesNotMatch(textOf(await tools.call('wait_for', { textGone: 'Deep inside' })), /inside/)
+    // Across a load, on a page that never finishes its own.
+    await updating.executeJavaScript("setTimeout(() => { location.href = '/unfinished' }, 350); null")
+    assert.match(textOf(await tools.call('wait_for', { text: 'Already here' })), /- Page Title: Unfinished/)
+    assert.equal(updating.isLoadingMainFrame(), true)
+    // Let go while it waits, it stops at once and lets go of the page.
+    const left = tools.call('wait_for', { text: 'Never', timeoutMs: 30_000 })
+    await sleep(300)
+    assert.equal(updating.debugger.isAttached(), true)
+    const released = realNow()
+    tools.release()
+    assert.match((await left).content[0].text, /stopped you/)
+    assert.ok(realNow() - released < 1000, 'it stops at once')
+    await sleep(500)
+    assert.equal(updating.debugger.isAttached(), false)
+  } finally {
+    tools.release()
+  }
+})
+
 test('an agent drives tabs of its own through the MCP bridge, until Stop lets it go', async (win) => {
   const socket = path.join(userData, 'agent.sock')
   // Off by default: nothing listens, and the bridge says why.
@@ -1872,7 +1975,7 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(result.serverInfo.name, 'lit')
     client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
     const { result: { tools } } = await client.request('tools/list')
-    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot', 'request_login', 'finish', 'profile', 'ask_user'])
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'hover', 'scroll', 'type', 'fill', 'press', 'screenshot', 'request_login', 'finish', 'profile', 'ask_user'])
     assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
 
     // A question can be the first tool. Only the trusted window opens.
@@ -1959,10 +2062,34 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     const greeted = textOf(await client.call('type', { ref: refOf(picked, 'textbox "Name"'), text: 'Ada Lovelace', submit: true }))
     assert.match(greeted, /- Page Title: Greeted/)
     assert.match(greeted, /name=Ada\+Lovelace/)
+    // Hover reveals content. Wheel input over a ref reaches the inner
+    // list, while an untargeted wheel reaches the page at its centre.
+    const wheel = textOf(await client.call('navigate', { url: `${base}/wheel` }))
+    assert.doesNotMatch(wheel, /Hover choices/)
+    const hovered = textOf(await client.call('hover', { ref: refOf(wheel, 'button "Menu"') }))
+    assert.match(hovered, /Hover choices/)
+    const rows = textOf(await client.call('scroll', { ref: refOf(hovered, 'list "Rows"'), distance: 120 }))
+    assert.match(rows, /- Page Title: Rows 120/)
+    // Left to itself, most of the box, not of the list in it.
+    assert.match(textOf(await client.call('scroll', { ref: refOf(rows, 'list "Rows"') })), /- Page Title: Rows 200/)
+    const wheelPage = await pageAt(`${base}/wheel`)
+    assert.equal(await wheelPage.executeJavaScript('scrollY'), 0)
+    textOf(await client.call('scroll', { distance: 200 }))
+    assert.equal(await wheelPage.executeJavaScript('scrollY'), 200)
+    // Sideways where nothing scrolls is no swipe back, as a person's is.
+    const sideways = textOf(await client.call('scroll', { direction: 'left', distance: 1000 }))
+    assert.match(sideways, /- Page URL: .*\/wheel\n/)
     // A select's form is sent by submitting it, not by Enter.
     const sized = textOf(await client.call('navigate', { url: `${base}/agent` }))
     const sent = textOf(await client.call('type', { ref: refOf(sized, 'combobox "Size"'), text: 'L', submit: true }))
     assert.match(sent, /- Page URL: .*\/page\/Greeted\?name=old&size=L&via=send/)
+    // What a click asked the server for is waited for, though the page has
+    // already shown that it is on its way, and so is where that leads.
+    const asking = textOf(await client.call('navigate', { url: `${base}/agent` }))
+    const delayed = textOf(await client.call('click', { ref: refOf(asking, 'button "Fetch"') }))
+    assert.match(delayed, /: Fetched/)
+    const later = textOf(await client.call('click', { ref: refOf(delayed, 'button "Go later"') }))
+    assert.match(later, /- Page Title: Later/)
     // A page can't go full screen in an agent's tab, where it would hide Stop.
     const full = textOf(await client.call('navigate', { url: `${base}/agent` }))
     await client.call('click', { ref: refOf(full, 'button "Full screen"') })
@@ -1997,7 +2124,9 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     const moved = await client.call('type', { ref: refOf(reloaded, 'textbox "Name"'), text: 'old', submit: true })
     assert.equal(moved.isError, true)
     assert.match(moved.content[0].text, /Enter wasn’t pressed/)
-    const pressed = textOf(await client.call('press', { ref: refOf(reloaded, 'textbox "Name"'), key: 'Enter' }))
+    const counted = textOf(await client.call('wait_for', { text: 'Count: 0' }))
+    assert.match(counted, /Count: 0/)
+    const pressed = textOf(await client.call('press', { ref: refOf(counted, 'textbox "Name"'), key: 'Enter' }))
     assert.match(pressed, /- Page URL: .*\/page\/Greeted\?name=old/)
     const stale = await client.call('click', { ref: 'e999' })
     assert.equal(stale.isError, true)
@@ -2011,6 +2140,13 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     // Only web pages.
     const file = await client.call('navigate', { url: 'file:///etc/hosts' })
     assert.equal(file.isError, true)
+    // Real AX values, including a card inside a closed shadow root.
+    const checkout = textOf(await client.call('navigate', { url: `${base}/read` }))
+    assert.match(checkout, /textbox "Code" \[value hidden\] \[ref=e\d+\]/)
+    assert.match(checkout, /button "Pay" /)
+    assert.match(checkout, /ada@example.com/)
+    assert.match(checkout, /textbox "Box 2" \[value hidden\]/)
+    assert.doesNotMatch(checkout, /hunter2secret|661234|•{3}|4111111111111111|987654|5555444433331111|4000056655665556|twofactorsecret|loginsecret|4321/)
     // A second tab, listed and picked.
     textOf(await client.call('open', { url: `${base}/page/Second` }))
     const listed = textOf(await client.call('tabs'))
@@ -2036,6 +2172,8 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.deepEqual(leaveAnswers, ['Stay', 'Leave'])
 
     // Cancel gives the person all its tabs, since sign-in can reuse an existing one.
+    // The earlier HTTP sign-in test can leave a cached Basic credential for this server.
+    await agentWindow.webContents.session.clearAuthCache()
     const canceled = client.call('request_login')
     const initialPrompt = await askedIn()
     await lit(agentWindow, 'navigate', `${base}/handoff/auth`)
@@ -2136,6 +2274,7 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
 
     // This test can also run alone, without the picker test above.
     if (!fs.existsSync(path.join(userData, 'profiles.json')) || JSON.parse(fs.readFileSync(path.join(userData, 'profiles.json'))).profiles.length === 1) {
+      await settings.executeJavaScript("window.lit.settings.set('profilePicker', false)")
       clickMenu('New Profile…', win)
       await waitFor(() => JSON.parse(fs.readFileSync(path.join(userData, 'profiles.json'))).profiles.length === 2, 'a second profile')
     }
@@ -2242,6 +2381,81 @@ test('an agent goes back, forward and reloads in its tab, only on the web', asyn
   }
 })
 
+test('an agent fills several fields of a page in one call', async (win) => {
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  await settings.executeJavaScript("window.lit.settings.set('allowAgents', true)")
+  await waitFor(() => fs.existsSync(path.join(userData, 'agent.sock')), 'Lit to listen')
+  await lit(win, 'closePopup').catch(() => {})
+  const before = new Set(litWindows())
+  const client = agentClient()
+  try {
+    await client.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
+    const opened = textOf(await client.call('open', { url: `${base}/fill` }))
+    const page = await pageAt(`${base}/fill`)
+    const field = (name, text, role = 'textbox') => ({ ref: refOf(opened, `${role} "${name}"`), text })
+    const values = () => page.executeJavaScript(`Object.fromEntries([...document.querySelectorAll('input[name], textarea, select')].map((each) => [each.name || each.id, each.value]))`)
+
+    // A secret's field keeps the whole call from filling anything.
+    for (const name of ['Password', 'API key']) {
+      const refused = await client.call('fill', { fields: [field('Name', 'Ada'), field(name, 'dummy')] })
+      assert.equal(refused.isError, true)
+      assert.match(refused.content[0].text, /password, code, card or other secret.*Filled 0 of 2\.$/)
+    }
+    assert.equal((await values()).name, 'old')
+
+    // Every kind of field, in one call and one snapshot, and nothing sent:
+    // City can be picked only once Country is.
+    const ref = (name) => opened.split('\n').find((line) => line.includes(`"${name}"`)).match(/ref=(e\d+)/)[1]
+    const filled = textOf(await client.call('fill', { fields: [
+      field('Name', 'Ada'), field('Email', 'ada@example.com'), field('Phone', '0912345678'),
+      { ref: ref('Guests'), text: '3' }, { ref: ref('Arrival'), text: '2027-01-31' },
+      field('Country', 'taiwan', 'combobox'), field('City', 'Taipei', 'combobox'), field('Notes', 'Two lines\nhere'), field('Shadow field', 'deep'),
+    ] }))
+    assert.deepEqual(await values(), { name: 'Ada', email: 'ada@example.com', phone: '0912-345-678', guests: '3', arrival: '2027-01-31', country: 'TW', city: 'Taipei', notes: 'Two lines\nhere', apiKey: '' })
+    assert.match(filled, /"Shadow field".*: deep/)
+    assert.equal(filled.match(/- Page Snapshot:/g).length, 1)
+    assert.equal(await page.executeJavaScript('window.heard'), 'Ada')
+    assert.equal(await page.executeJavaScript('window.sent'), undefined)
+
+    // It stops at a field that gives its focus away, or won't keep the
+    // text, and no other field gets it.
+    for (const [name, why] of [['Redirect', 'wouldn’t take focus'], ['Reject', 'didn’t keep the text']]) {
+      const now = textOf(await client.call('snapshot'))
+      const stop = { ref: refOf(now, `textbox "${name}"`), text: 'wrong' }
+      const email = { ref: refOf(now, 'textbox "Email"'), text: `${name}@example.com` }
+      const notes = { ref: refOf(now, 'textbox "Notes"'), text: 'too far' }
+      const stopped = await client.call('fill', { fields: [email, stop, notes] })
+      assert.equal(stopped.isError, true)
+      assert.match(stopped.content[0].text, new RegExp(`^Stopped at ${stop.ref}: .*${why}.* Filled 1 of 3: ${email.ref}, left as filled\\.$`))
+      const { name: kept, email: sent, notes: untouched } = await values()
+      assert.deepEqual([kept, sent, untouched], ['Ada', `${name}@example.com`, 'Two lines\nhere'])
+    }
+
+    // One call against one for each field.
+    const now = textOf(await client.call('snapshot'))
+    const timed = ['Name', 'Email', 'Phone', 'Notes', 'Shadow field'].map((name) => ({ ref: refOf(now, `textbox "${name}"`), text: 'again' }))
+    let start = realNow()
+    textOf(await client.call('fill', { fields: timed }))
+    const together = realNow() - start
+    start = realNow()
+    for (const each of timed) textOf(await client.call('type', each))
+    const apart = realNow() - start
+    console.log(`  five fields: fill ${together}ms, type ${apart}ms`)
+    assert.ok(together < apart, `fill took ${together}ms, type ${apart}ms`)
+
+    // A page that leaves as it is filled stops it.
+    const leaving = textOf(await client.call('snapshot'))
+    const left = await client.call('fill', { fields: ['Leave', 'Name'].map((name) => ({ ref: refOf(leaving, `textbox "${name}"`), text: 'x' })) })
+    assert.equal(left.isError, true)
+    assert.match(left.content[0].text, /^Stopped at e\d+: The page changed/)
+  } finally {
+    await settings.executeJavaScript("window.lit.settings.set('allowAgents', false)")
+    client.close()
+    for (const each of litWindows()) if (!before.has(each)) await closeWindow(each)
+  }
+})
+
 test('the agent sidebar chats with an agent on the Mac, which can browse beside it', async (win) => {
   await visit(win, 'Context')
   // The width of the page on show.
@@ -2304,16 +2518,16 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   // while it works, and cleaned up once it has answered.
   await chat.executeJavaScript(`window.lit.chatAsk(${JSON.stringify(`browse ${base}/page/Browsed`)}, state.agent, state.model.id)`)
   await waitFor(async () => (await state(win)).tabs.some((tab) => tab.agent === 'Claude Code' && tab.url.endsWith('/page/Browsed')), 'the agent’s tab here')
-  assert.equal(await chat.executeJavaScript("list.querySelector('summary').textContent"), 'Opening a tab')
-  await chat.executeJavaScript("list.querySelector('summary').click()")
+  const site = new URL(base).host
+  await waitFor(async () => await chat.executeJavaScript("list.querySelector('.steps .step-name')?.textContent") === `Opening ${site}`, 'live browser progress')
   // The window is still the person's: a link from another app opens in it.
   const external = `${base}/page/Elsewhere`
   app.emit('open-url', { preventDefault() {} }, external)
   await waitFor(async () => (await state(win)).tabs.some((tab) => tab.url === external), 'the link in this window')
   shown = await reply()
   const parts = shown.messages.at(-1).parts
-  assert.equal(await chat.executeJavaScript("list.querySelector('details[open] summary').textContent"), 'Opened a tab')
-  assert.deepEqual(parts.map((part) => [part.kind, part.label ?? part.text, part.state ?? null]), [['tool', 'Opened a tab', 'done'], ['text', 'Opened Browsed', null]])
+  assert.equal(await chat.executeJavaScript("list.querySelector('.steps .step-name').textContent"), 'Opened ' + site)
+  assert.deepEqual(parts.map((part) => [part.kind, part.label ?? part.text, part.state ?? null]), [['tool', 'Opened ' + site, 'done'], ['text', 'Opened Browsed', null]])
   assert.equal(shown.messages.at(-1).error, null)
   await waitFor(async () => (await state(win)).agents.length === 0, 'the agent to go')
   const tabs = await waitFor(async () => {
@@ -2417,8 +2631,8 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   // The new one runs on its own, going on while the first is on show again,
   // and each has its draft.
   await ui("input.value = 'wait'; document.getElementById('composer').requestSubmit()")
-  await waitFor(async () => runs().length === 4 && (await chatState()).running, 'another independent run')
-  assert.ok(!runs()[3].args.includes('--resume'))
+  await waitFor(async () => runs().length === 6 && (await chatState()).running, 'another independent run')
+  assert.ok(!runs().at(-1).args.includes('--resume'))
   await ui("input.value = 'Later'; historyButton.click(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); document.activeElement.click()")
   await waitFor(async () => (await chatState()).task === first, 'the earlier task')
   assert.equal(await ui('input.value'), '')
@@ -2443,8 +2657,8 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   assert.equal(await ui('historyPanel.hidden && document.activeElement === historyButton'), true)
   // The first goes on with its own session.
   await ui("input.value = 'Follow up'; document.getElementById('composer').requestSubmit()")
-  await waitFor(async () => runs().length === 5 && !(await chatState()).running && (await chatState()).messages.length === 8, 'the resumed reply')
-  assert.ok(runs()[4].args.includes(`session-${runs()[0].pid}`))
+  await waitFor(async () => runs().length === 7 && !(await chatState()).running && (await chatState()).messages.length === 12, 'the resumed reply')
+  assert.ok(runs().at(-1).args.includes(`session-${runs()[0].pid}`))
   // New can restore an unsent draft. Never mix it with another draft's page.
   await ui("api.chatReset()")
   await waitFor(async () => (await chatState()).task !== first, 'a blank task')
@@ -2505,8 +2719,8 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   await attached((it) => it && it.quote === null, 'the page to be added')
   assert.equal(await chat.executeJavaScript("document.querySelector('.page-title').textContent"), 'Read me')
   let run = await send('What is this?')
-  assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Card number CVV Security code[^]*\n\nIn its fields:\nComment: Typed by hand\nSize: L\nShadow note: Shadow draft\nEmail: ada@example.com\n<\/page>$/)
-  for (const secret of ['hunter2secret', '4111111111111111', '987654', 'Hidden words', 'ghostvalue', 'faintvalue', '5555444433331111', ': 321', '4321', 'awayvalue', 'tinyvalue']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
+  assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Pay\s+Card number CVV Security code[^]*\n\nIn its fields:\nComment: Typed by hand\nSize: L\nShadow note: Shadow draft\nEmail: ada@example.com\n<\/page>$/)
+  for (const secret of ['hunter2secret', '4111111111111111', '987654', 'twofactorsecret', 'loginsecret', '661234', 'Box 2', 'Hidden words', 'ghostvalue', 'faintvalue', '5555444433331111', ': 321', '4321', 'awayvalue', 'tinyvalue']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user:nth-last-child(2) .sent-page').textContent"), 'With “Read me”')
 
   // Text selected: the paperclip adds that, shown as an excerpt.
