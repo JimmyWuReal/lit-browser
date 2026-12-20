@@ -183,7 +183,10 @@ const PREPARE_FIELD = `function (text, submit) {
     if (!option) return { error: 'It has no option ' + JSON.stringify(text) + '. Its options: ' + [...this.options].map((each) => JSON.stringify(each.label.trim())).join(', ') + '.' }
     if (this.disabled) return { error: 'It is disabled.' }
     if (option.disabled || option.closest('optgroup')?.disabled) return { error: 'Its option ' + JSON.stringify(option.label.trim()) + ' is disabled.' }
+    const form = this.form
     this.focus()
+    // The page may swap it for another as it is focused, or changed below.
+    if (!this.isConnected) return { error: 'That element is no longer on the page. Take a new snapshot.' }
     // By its place, as two options may share a value.
     this.selectedIndex = option.index
     this.dispatchEvent(new Event('input', { bubbles: true }))
@@ -191,10 +194,11 @@ const PREPARE_FIELD = `function (text, submit) {
     // Enter on a select submits nothing (on a Mac it opens its menu), so
     // its form is submitted as Enter in one of its fields would: by its
     // first submit button, if it has one, and not while that is disabled.
-    if (submit && this.form) {
-      const button = [...this.form.elements].find((each) => each.type === 'submit' && /^(BUTTON|INPUT)$/.test(each.tagName))
+    if (submit && form) {
+      if (!this.isConnected || this.form !== form) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but the page then moved or replaced the select, so its form wasn’t sent. Take a new snapshot.' }
+      const button = [...form.elements].find((each) => each.type === 'submit' && /^(BUTTON|INPUT)$/.test(each.tagName))
       if (button?.disabled) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but its form’s submit button is disabled, so it wasn’t sent.' }
-      this.form.requestSubmit(button)
+      form.requestSubmit(button)
     }
     return { selected: option.label.trim() }
   }
@@ -567,7 +571,9 @@ function createBrowserTools(agent) {
     },
     async screenshot() {
       const { page } = current()
+      const document = documentOf(page)
       const image = await page.capturePage()
+      if (documents.get(page) !== document) throw new ToolError('The page went to another as Lit captured it. Take the screenshot again.')
       onWeb(page)
       if (image.isEmpty()) throw new ToolError('The tab has nothing on show to capture yet.')
       // At the page's own size, not the screen's pixels.

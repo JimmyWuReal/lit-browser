@@ -214,6 +214,28 @@ test('type with no text clears the field, and a page’s refusal is the error', 
   assert.match((await refusingTools.call('type', { ref: 'e3' })).content[0].text, /text to type/)
 })
 
+test('a select the page swaps as it is focused or changed is not taken as picked, or sent', async () => {
+  // PREPARE_FIELD itself, as the page runs it.
+  let prepare
+  const agent = fakeAgent({ 'Runtime.callFunctionOn': ({ functionDeclaration }) => { prepare ??= functionDeclaration; return { result: { value: { error: 'x' } } } } })
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  await tools.call('type', { ref: 'e3', text: 'L' })
+  const run = (swapOn) => {
+    const option = { label: 'L', value: 'L', index: 1, closest: () => null }
+    const form = { elements: [], sent: 0, requestSubmit() { this.sent++ } }
+    const select = { tagName: 'SELECT', isConnected: true, options: [option], form, selectedIndex: 0, focus() { this.on('focus') }, dispatchEvent(event) { this.on(event.type) }, on(type) { if (type === swapOn) { this.isConnected = false; this.form = null } } }
+    return [new Function(`return ${prepare}`)().call(select, 'L', true), select.selectedIndex, form.sent]
+  }
+  assert.deepEqual(run(null), [{ selected: 'L' }, 1, 1])
+  const focused = run('focus')
+  assert.match(focused[0].error, /no longer on the page/)
+  assert.deepEqual(focused.slice(1), [0, 0])
+  const changed = run('change')
+  assert.match(changed[0].error, /its form wasn’t sent/)
+  assert.equal(changed[2], 0)
+})
+
 test('press focuses the element given, then sends the key', async () => {
   const agent = fakeAgent()
   const tools = createBrowserTools(agent)
@@ -404,6 +426,11 @@ test('screenshot answers a PNG of the page', async () => {
     resize: ({ width }) => ({ toPNG: () => (width === 800 ? png : null) }),
   })
   assert.deepEqual(await tools.call('screenshot'), { content: [{ type: 'image', mimeType: 'image/png', data: png.toString('base64') }] })
+  // Not one of a page it went to meanwhile.
+  const { page } = agent.list[0]
+  const { capturePage } = page
+  page.capturePage = async () => { page.emit('did-navigate'); return capturePage() }
+  assert.match((await tools.call('screenshot')).content[0].text, /went to another/)
 })
 
 test('release lets go of every page it attached to', async () => {
