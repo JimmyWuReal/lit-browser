@@ -2067,6 +2067,10 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await waitFor(async () => runs().length === 3, 'the run to start')
   assert.equal((await chatState()).running, true)
   assert.equal(await chat.executeJavaScript('input.value'), 'Follow up')
+  await waitFor(() => chat.executeJavaScript("document.querySelector('.plan summary')?.textContent === 'Plan · 1 of 2 done'"), 'the updated plan')
+  assert.equal(await chat.executeJavaScript("document.querySelectorAll('.plan').length"), 1)
+  assert.equal(await chat.executeJavaScript("document.querySelector('.plan [aria-current]').lastChild.textContent"), 'Test <code>')
+  await chat.executeJavaScript("document.querySelector('.plan summary').click()")
   // Browsing turned off, a run going on can't browse from then on.
   const waiting = runs()[2]
   const door = JSON.parse(waiting.args[waiting.args.indexOf('--mcp-config') + 1]).mcpServers.lit.env.LIT_AGENT_SOCKET
@@ -2080,6 +2084,9 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await chat.executeJavaScript('window.lit.chatStop()')
   shown = await reply()
   assert.equal(shown.messages.at(-1).stopped, true)
+  assert.equal(await chat.executeJavaScript("document.querySelector('.plan').open"), false)
+  assert.equal(await chat.executeJavaScript("document.querySelector('.plan [aria-current]')"), null)
+  assert.equal(await chat.executeJavaScript("document.querySelector('.plan summary').textContent"), 'Plan · 1 of 2 done')
   assert.equal(shown.messages.at(-1).error, null)
   await waitFor(() => { try { process.kill(runs()[2].pid, 0); return false } catch { return true } }, 'the stopped run to end')
 
