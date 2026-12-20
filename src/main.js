@@ -737,7 +737,7 @@ const { buildMenu, profileItems } = createAppMenu({
 // front for it, as the agent waits on the answer.
 // The question closes once `signal` aborts, as the agent cancels or goes;
 // on a Mac only a question on a window can, so it is on the window in
-// front, if Lit has one.
+// front, or with none open, on a small one of its own.
 async function askAgent(name, signal) {
   const choices = profiles.filter((profile) => !profile.deleted)
   const allow = choices.length > 1 ? choices.map((profile) => `Allow as ${profile.name}`) : ['Allow']
@@ -745,8 +745,9 @@ async function askAgent(name, signal) {
   // Not on another agent's question (src/questions.js), which can close by
   // itself and take this with it.
   const focused = BrowserWindow.getFocusedWindow()
-  const parent = focused && (focused === picker || controlsOf(focused)) ? focused : [...openWindows].at(-1)?.win
-  const { response } = await dialog.showMessageBox(...(parent ? [parent] : []), {
+  const open = focused && (focused === picker || controlsOf(focused)) ? focused : [...openWindows].at(-1)?.win ?? picker
+  const parent = open ?? new BrowserWindow({ width: 480, height: 360, title: 'Lit', resizable: false, fullscreenable: false, show: !quiet, backgroundColor: windowColor() })
+  const { response } = await dialog.showMessageBox(parent, {
     type: 'question',
     buttons: [...allow, 'Don’t Allow'],
     defaultId: allow.length,
@@ -754,7 +755,7 @@ async function askAgent(name, signal) {
     message: `Let ${name} control Lit?`,
     signal,
     detail: `${name} asks to browse in a Lit window of its own: to open pages, read them, and click and type in them, signed in to sites as ${choices.length > 1 ? 'the profile you pick' : 'you are in Lit'}. It never sees your other tabs, private windows, or saved passwords, addresses and cards. Stop it from its window at any time.`,
-  })
+  }).finally(() => { if (!open) parent.destroy() })
   return signal.aborted ? null : choices[response] ?? null
 }
 
