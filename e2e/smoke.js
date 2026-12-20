@@ -1959,22 +1959,30 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     const resultId = idOf(await open('/page/Result'))
     const results = litWindows().find((each) => !before.has(each) && each !== agentWindow)
     const claimed = idOf(await open('/page/Claimed'))
+    clickMenu('Split View', results)
+    const split = await waitFor(async () => (await state(results)).split, 'the agent’s tab to enter Split View')
+    const other = split.find((id) => id !== claimed)
+    clickMenu('Split View', results)
+    await waitFor(async () => (await state(results)).split === null, 'Split View to end')
+    await lit(results, 'closeTab', other)
     const temporary = await open('/agent')
     textOf(await again.call('click', { ref: refOf(temporary, 'button "Add one"') }))
     // A form it filled and sent holds nothing of the person's.
     const form = await open('/agent')
     textOf(await again.call('type', { ref: refOf(form, 'textbox "Name"'), text: 'Ada', submit: true }))
-    // An option it picked and didn't send does, so that tab stays.
-    const colored = await open('/agent')
-    textOf(await again.call('type', { ref: refOf(colored, 'combobox "Color"'), text: 'blue' }))
-    await lit(results, 'activateTab', claimed, false)
+    // The page can cancel submission. The selected option stays as a draft.
+    const draftSize = await open('/agent?cancel-submit')
+    const sizePage = await pageAt(base + '/agent?cancel-submit')
+    await sizePage.executeJavaScript("document.querySelector('form').addEventListener('submit', event => event.preventDefault())")
+    textOf(await again.call('type', { ref: refOf(draftSize, 'combobox "Size"'), text: 'L', submit: true }))
     for (const args of [{ keep: [resultId, keptId] }, { keep: 'all' }, { keeps: [] }]) {
       assert.equal((await again.call('finish', args)).isError, true)
     }
     assert.equal(textOf(await again.call('tabs')).split('\n').length, 5)
     textOf(await again.call('finish', { keep: [resultId] }))
     await waitFor(async () => (await state(results)).tabs.length === 3, 'only the result, claimed and edited tabs')
-    assert.deepEqual((await state(results)).tabs.map((tab) => [tab.id, tab.agent]), [[resultId, null], [claimed, null], [idOf(colored), null]])
+    assert.deepEqual((await state(results)).tabs.map((tab) => [tab.id, tab.agent]), [[resultId, null], [claimed, null], [idOf(draftSize), null]])
+    assert.equal(await sizePage.executeJavaScript('document.querySelector("select[name=size]").value'), 'L')
     assert.equal((await again.call('tabs', { select: resultId })).isError, true)
     await closeWindow(results)
 
@@ -2106,7 +2114,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   assert.equal(run.prompt, `browse ${base}/page/Browsed`, 'No page unless added')
   assert.deepEqual(run.args.slice(run.args.indexOf('--resume'), run.args.indexOf('--resume') + 2), ['--resume', `session-${runs()[0].pid}`])
 
-  // Finishing closes even its tab on show, unless the window has no other.
+  // Finishing closes even its tab on show and leaves the sidebar available.
   const finish = async (page) => {
     await chat.executeJavaScript(`window.lit.chatAsk(${JSON.stringify(`finish ${base}/page/${page}`)}, state.agent, state.model.id)`)
     await waitFor(async () => (await state(win)).tabs.some((tab) => tab.agent && tab.url.endsWith(page)), 'the agent’s tab here')
@@ -2119,9 +2127,12 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   for (const tab of tabs) await lit(win, 'closeTab', tab.id)
   await reply()
   await waitFor(async () => (await state(win)).agents.length === 0, 'the agent to go')
-  await sleep(300)
   assert.equal(win.isDestroyed(), false)
-  assert.deepEqual((await state(win)).tabs.map((tab) => [tab.title, tab.agent]), [['Alone', null]])
+  await waitFor(async () => {
+    const { tabs } = await state(win)
+    return tabs.length === 1 && !tabs[0].agent && !tabs[0].started
+  }, 'a new tab to replace the last temporary tab')
+  await visit(win, 'After cleanup')
 
   // Stop ends a run that is still going.
   // Send again before the running state reaches the sidebar. Main refuses

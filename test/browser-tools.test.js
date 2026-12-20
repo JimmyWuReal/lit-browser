@@ -214,17 +214,16 @@ test('type with no text clears the field, and a page’s refusal is the error', 
   assert.match((await refusingTools.call('type', { ref: 'e3' })).content[0].text, /text to type/)
 })
 
-test('an option picked and not sent marks the tab edited', async () => {
+test('a selection marks the current document edited', async () => {
   for (const [answer, edited] of [
-    [{ selected: 'Blue', unsent: true }, true],
-    [{ error: 'Its submit button is disabled.', unsent: true }, true],
-    [{ selected: 'Blue', unsent: false }, undefined],
+    [{ selected: 'Blue', edited: true }, true],
+    [{ error: 'Its submit button is disabled.', edited: true }, true],
     [{ error: 'It has no such option.' }, undefined],
   ]) {
     const agent = fakeAgent({ 'Runtime.callFunctionOn': { result: { value: answer } } })
     const tools = createBrowserTools(agent)
     await tools.call('open', { url: 'https://example.com/' })
-    await tools.call('type', { ref: 'e3', text: 'blue' })
+    await tools.call('type', { ref: 'e3', text: 'blue', submit: true })
     assert.equal(agent.list[0].edited, edited)
   }
 })

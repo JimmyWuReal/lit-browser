@@ -620,11 +620,11 @@ class Tab {
   // person: they used it (`claimed`), it is pinned, or it holds something
   // typed, asked or playing. Nothing is asked, so a page that objects to
   // leaving stays, and Reopen Closed Tab keeps to the person's own tabs.
-  closeTemporary() {
-    if (this.closedByUser || this.pinned || this.claimed || this.edited || this.keepAwake || this.page.isDestroyed()) return
+  closeTemporary(keepWindow = false) {
+    if (this.closedByUser || this.pinned || this.claimed || this.edited || this.preparingField || this.keepAwake || this.page.isDestroyed()) return
     const { asking, inUse } = this.activity()
     if (asking || inUse || this.audible || this.fullScreen) return
-    this.cleaningUp = true
+    this.cleaningUp = keepWindow ? 'keep-window' : 'close-window'
     this.closeFocus = false
     this.page.close({ waitForBeforeUnload: true })
   }

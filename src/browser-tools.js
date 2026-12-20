@@ -11,7 +11,7 @@
 // socket), only `agent`, which owns the tabs:
 //   tabs()          its tabs, each { id, title, url, error, page }, page
 //                   being the WebContents; `edited` is set here on one
-//                   with something picked in it and not sent
+//                   with something picked in it
 //   current()       the tab it acts on, or null
 //   select(id)      makes its tab `id` current, and shows it; false if none
 //   close(id)       closes its tab `id` (its window's last is left blank,
@@ -185,7 +185,7 @@ function loadEnd(page, ms = LOAD_TIME) {
 // Run in the element `type` fills: a select picks the option named by the
 // text; a field is focused and what is in it selected, for the text to
 // replace. Answers { selected } or { ready }, or { error } saying why not;
-// `unsent` if an option was picked and is still to be sent.
+// `edited` if an option was picked, even when submission was requested.
 const PREPARE_FIELD = `function (text, submit) {
   if (this.tagName === 'SELECT') {
     const wanted = text.trim().toLowerCase()
@@ -203,10 +203,10 @@ const PREPARE_FIELD = `function (text, submit) {
     // first submit button, if it has one, and not while that is disabled.
     if (submit && this.form) {
       const button = [...this.form.elements].find((each) => each.type === 'submit' && /^(BUTTON|INPUT)$/.test(each.tagName))
-      if (button?.disabled) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but its form’s submit button is disabled, so it wasn’t sent.', unsent: true }
+      if (button?.disabled) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but its form’s submit button is disabled, so it wasn’t sent.', edited: true }
       this.form.requestSubmit(button)
     }
-    return { selected: option.label.trim(), unsent: !submit || !this.form }
+    return { selected: option.label.trim(), edited: true }
   }
   const field = this.tagName === 'TEXTAREA' || (this.tagName === 'INPUT' && !/^(checkbox|radio|file|button|submit|reset|image|range|color|hidden)$/i.test(this.type))
   if (!field && !this.isContentEditable) return { error: 'It isn’t a text field. Click it instead.' }
@@ -434,12 +434,21 @@ function createBrowserTools(agent) {
     const { page } = tab
     await cdp(page, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
     const { object: element } = await cdp(page, 'DOM.resolveNode', { backendNodeId })
-    const { result, exceptionDetails } = await cdp(page, 'Runtime.callFunctionOn', { objectId: element.objectId, functionDeclaration: PREPARE_FIELD, arguments: [{ value: text }, { value: Boolean(submit) }], returnByValue: true })
-    const answer = result?.value
-    if (exceptionDetails || !answer) throw new ToolError('That element can’t be typed into.')
-    // Picked by a script, it isn't an edit the page itself tells of (see
-    // page-edited in src/page.js).
-    if (answer.unsent) tab.edited = true
+    const { pageId } = tab
+    // A disconnect during the script must keep a tab it may have edited.
+    tab.preparingField = true
+    let answer
+    try {
+      const { result, exceptionDetails } = await cdp(page, 'Runtime.callFunctionOn', { objectId: element.objectId, functionDeclaration: PREPARE_FIELD, arguments: [{ value: text }, { value: Boolean(submit) }], returnByValue: true })
+      answer = result?.value
+      if (exceptionDetails || !answer) throw new ToolError('That element can’t be typed into.')
+      // A script's selection doesn't emit a trusted input event. Also, the
+      // page can cancel submission or fail validation. Keep the edit until
+      // its document changes.
+      if (answer.edited && tab.pageId === pageId) tab.edited = true
+    } finally {
+      delete tab.preparingField
+    }
     if (answer.error) throw new ToolError(answer.error)
     if (!answer.ready) return
     stillThere(page)

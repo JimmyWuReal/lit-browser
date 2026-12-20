@@ -622,11 +622,12 @@ function createWindows({
 
     // A new tab from ⌘T or the + button, filled as Settings says. ⌘T places it
     // as Settings says too; the + button (`atEnd`) always adds it last.
-    function newTab(url, atEnd = false) {
+    function newTab(url, atEnd = false, focus = true) {
       const current = active()
       addTab({
         url: url || newTabUrl(),
         newTabPage: !url && Boolean(newTabUrl()),
+        focus,
         index: !atEnd && profile.settings.newTabPosition === 'next' && current ? tabs.indexOf(current) + 1 : tabs.length,
       })
     }
@@ -753,11 +754,13 @@ function createWindows({
         waiting.sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity))
         scheduleWake()
       }
-      const closesWindow = nextId === null && !waiting.length && (tab.cleaningUp || !(profile.settings.keepLastWindow && openWindows.size === 1))
+      const keepsWindow = tab.cleaningUp === 'keep-window' ||
+        (!tab.cleaningUp && profile.settings.keepLastWindow && openWindows.size === 1)
+      const closesWindow = nextId === null && !waiting.length && !keepsWindow
       if (tab.closedByUser && !tab.snooze && !isPrivate) rememberClosed(profile, closesWindow ? closedWindow([history], 0, Number(tab.pinned)) : { windowKey: key, index, history, pinned: tab.pinned })
       // A page gone while full screen never leaves it, so its window does here.
       if (!closesWindow) pageFullScreenDone(tab)
-      if (nextId === null) return closesWindow ? win.close() : newTab()
+      if (nextId === null) return closesWindow ? win.close() : newTab(undefined, false, focus)
       if (nextId !== activeId) activate(nextId, focus)
       else sync()
     }
@@ -932,7 +935,8 @@ function createWindows({
       if (id === null ? splitFull(split, activeId) : !splitWith(split, activeId, id, pane)) return
       const other = id === null ? addTab({ index: tabs.indexOf(current) + 1, background: true }) : find(id)
       split = splitWith(split, activeId, other.id, pane)
-      activate(other.id)
+      claim(current.id)
+      selectTab(other.id)
     }
 
     // Its tabs stay, the active one on show.
@@ -1030,6 +1034,7 @@ function createWindows({
       dragTab(null)
       if (!found) return
       split = found.next
+      for (const id of splitIds(split)) claim(id)
       selectTab(draggedTab)
     }
 
@@ -1583,12 +1588,8 @@ function createWindows({
         const owned = tabs.filter((tab) => tab.agent === agent)
         for (const tab of owned) tab.agent = null
         if (keep && profile.settings.closeAgentTabs && !isQuitting()) {
-          // The window an agent shares with the person, or one with snoozed
-          // tabs, keeps its tab on show if no other is to stay. An agent's
-          // own window closes with its last tab.
-          const hostTab = (agent.door || waiting.length) && !keep.size && owned.length === tabs.length ? active() : null
           for (const tab of owned) {
-            if (tab !== hostTab && !keep.has(tab.id) && !inSplit(tab.id)) tab.closeTemporary()
+            if (!keep.has(tab.id) && !inSplit(tab.id)) tab.closeTemporary(agent.door)
           }
         }
         sync()
