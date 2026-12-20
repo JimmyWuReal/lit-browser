@@ -298,7 +298,7 @@ An agent can’t use your other tabs or windows, private windows, Lit’s own pa
 | `press` | Presses a key (`Enter`, `Shift+Tab`, `Meta+a`) on an element, by ref, or on whatever has focus |
 | `screenshot` | A PNG of what the current tab shows |
 
-`open`, `navigate` and the actions answer the page’s snapshot once a load they started has finished, and an action that opens a tab answers that tab’s. After an action, Lit answers as soon as the page has been still for a moment and has the data it asked for, waiting up to 2 seconds. What the page does later on a timer of its own can come after the answer; take another snapshot to see it. Refs hold until the next snapshot.
+`open`, `navigate` and the actions answer the page’s snapshot once a load they started has finished, and an action that opens a tab answers that tab’s. Clicks and typing give delayed page updates 300 ms to start. Lit waits up to 2 seconds for the page to go quiet and receive the data it requested. What the page does later on a timer of its own can come after the answer; take another snapshot to see it. Refs hold until the next snapshot.
 
 ### Setting up an agent
 

@@ -225,7 +225,7 @@ test('press focuses the element given, then sends the key', async () => {
   assert.match((await tools.call('press', { key: 'Hyper+x' })).content[0].text, /isn’t a modifier/)
 })
 
-test('a content change settles early, after the last change, and leaves no listeners', async (t) => {
+test('content changes extend settling past the minimum and leave no listeners', async (t) => {
   const agent = fakeAgent()
   const tools = createBrowserTools(agent)
   text(await tools.call('open', { url: 'https://example.com/' }))
@@ -247,6 +247,25 @@ test('a content change settles early, after the last change, and leaves no liste
   assert.equal(page.debugger.listenerCount('message'), 0)
   assert.equal(page.listenerCount('did-start-navigation'), 0)
   assert.equal(page.listenerCount('destroyed'), 0)
+})
+
+test('a spinner and typing leave time for reactions delayed by 210 ms', async (t) => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  text(await tools.call('open', { url: 'https://example.com/' }))
+  const { page } = agent.current()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const [tool, args] of [['click', { ref: 'e2' }], ['type', { ref: 'e3', text: 'query' }]]) {
+    const reads = page.sent('Accessibility.getFullAXTree').length
+    const action = tools.call(tool, args)
+    await new Promise(setImmediate)
+    page.debugger.emit('message', {}, 'DOM.characterDataModified')
+    t.mock.timers.tick(210)
+    await new Promise(setImmediate)
+    assert.equal(page.sent('Accessibility.getFullAXTree').length, reads, tool)
+    page.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+    text(await action)
+  }
 })
 
 test('requests an action makes are waited for, then the page’s answer to them, though not forever', async (t) => {
@@ -288,7 +307,7 @@ test('requests an action makes are waited for, then the page’s answer to them,
   assert.equal(page.sent('Network.enable').length, page.sent('Network.disable').length)
 })
 
-test('a page that shows no reaction to a click gets a while to, and one typed in less', async (t) => {
+test('press gives delayed reactions a chance, with a shorter wait for Tab', async (t) => {
   const agent = fakeAgent()
   const tools = createBrowserTools(agent)
   text(await tools.call('open', { url: 'https://example.com/' }))

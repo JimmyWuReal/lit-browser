@@ -353,33 +353,27 @@ function createBrowserTools(agent) {
     ].filter(Boolean).join('\n')
   }
 
-  // Does `action` on the page and waits for what comes of it: until a load
-  // starts, or the requests it made are answered and the page has been still
-  // since, though never longer than REACTION_TIME. A page that shows no
-  // reaction gets SETTLE_TIME to, unless the action is `quiet`, one that
-  // seldom has any (typing, say). Nothing more is waited for once
-  // `elsewhere()`, a load the action began in another tab.
+  // Give delayed reactions time to start, then wait for network replies and
+  // DOM quiet. A main-frame load takes over as soon as it starts.
   async function settle(page, action, quiet, elsewhere) {
     const events = page.debugger
     const requests = new Set()
-    let reacted = quiet
     let finish = null
-    let still, limit
-    // Starts the wait for stillness over, unless an answer is on its way.
+    let still, minimum, limit
+    let ready = quiet
+    let idle = false
+    const done = () => { if (ready && idle) finish() }
     const wait = () => {
       clearTimeout(still)
-      if (finish && !requests.size) still = setTimeout(finish, reacted ? QUIET_TIME : SETTLE_TIME)
-    }
-    const changed = () => {
-      reacted = true
-      wait()
+      idle = false
+      if (finish && !requests.size) still = setTimeout(() => { idle = true; done() }, QUIET_TIME)
     }
     const heard = (_event, method, params) => {
-      if (DOM_CHANGE.test(method)) changed()
+      if (DOM_CHANGE.test(method)) wait()
       else if (method === 'Network.requestWillBeSent' && ANSWERING.has(params.type)) {
         requests.add(params.requestId)
         wait()
-      } else if (/^Network\.loading(Finished|Failed)$/.test(method) && requests.delete(params.requestId)) changed()
+      } else if (/^Network\.loading(Finished|Failed)$/.test(method) && requests.delete(params.requestId)) wait()
     }
     let gone = false
     const go = () => { gone = true; finish?.() }
@@ -394,11 +388,13 @@ function createBrowserTools(agent) {
       if (gone || elsewhere()) return
       await new Promise((resolve) => {
         finish = resolve
+        if (!ready) minimum = setTimeout(() => { ready = true; done() }, SETTLE_TIME)
         limit = setTimeout(resolve, REACTION_TIME)
         wait()
       })
     } finally {
       clearTimeout(still)
+      clearTimeout(minimum)
       clearTimeout(limit)
       events.removeListener('message', heard)
       page.removeListener('did-start-navigation', started)
@@ -535,7 +531,7 @@ function createBrowserTools(agent) {
       if (typeof text !== 'string') throw new ToolError('Give the text to type.')
       const tab = current()
       const node = nodeOf(tab.page, name)
-      return reply(await act(tab, () => type(tab.page, node, text, submit === true), submit !== true))
+      return reply(await act(tab, () => type(tab.page, node, text, submit === true)))
     },
     async press({ key, ref: name }) {
       parseKey(key)
@@ -547,8 +543,7 @@ function createBrowserTools(agent) {
           stillThere(tab.page)
         }
         await press(tab.page, key)
-      // Those two press buttons and send forms, as a click does.
-      }, !/(^|\+)(Enter|Space| )$/i.test(key)))
+      }, /(^|\+)Tab$/i.test(key)))
     },
     async screenshot() {
       const { page } = current()
