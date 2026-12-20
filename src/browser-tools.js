@@ -187,6 +187,7 @@ const PREPARE_FIELD = `function (text, submit) {
     if (!option) return { error: 'It has no option ' + JSON.stringify(text) + '. Its options: ' + [...this.options].map((each) => JSON.stringify(each.label.trim())).join(', ') + '.' }
     if (this.disabled) return { error: 'It is disabled.' }
     if (option.disabled || option.closest('optgroup')?.disabled) return { error: 'Its option ' + JSON.stringify(option.label.trim()) + ' is disabled.' }
+    const { value } = option
     // By its place, as two options may share a value.
     this.selectedIndex = option.index
     this.dispatchEvent(new Event('input', { bubbles: true }))
@@ -195,7 +196,7 @@ const PREPARE_FIELD = `function (text, submit) {
     // its form is submitted as Enter in one of its fields would: by its
     // first submit button, if it has one, and not while that is disabled.
     if (submit && form) {
-      if (!this.isConnected || this.form !== form || this.value !== option.value) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but the page then changed the select, so its form wasn’t sent. Take a new snapshot.' }
+      if (!this.isConnected || this.form !== form || this.value !== value) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but the page then changed the select, so its form wasn’t sent. Take a new snapshot.' }
       const button = [...form.elements].find((each) => each.type === 'submit' && /^(BUTTON|INPUT)$/.test(each.tagName))
       if (button?.disabled) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but its form’s submit button is disabled, so it wasn’t sent.' }
       form.requestSubmit(button)
@@ -216,7 +217,8 @@ const PREPARE_FIELD = `function (text, submit) {
 // Run in the element keys or text are meant for, just before they are sent:
 // they go to whatever has focus, which the page may have moved since, or
 // swapped the element for another. Focus on something inside it isn't
-// enough, as an editor can hold fields of its own. Answers { ready }.
+// enough, as an editor can hold fields of its own; but focus in a custom
+// element's shadow root is its own, as the DOM has it. Answers { ready }.
 const HOLDS_FOCUS = `function () {
   return { ready: this.isConnected && this.getRootNode().activeElement === this }
 }`

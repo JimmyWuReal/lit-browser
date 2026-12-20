@@ -228,7 +228,7 @@ test('a select the page swaps as it is focused or changed is not taken as picked
     const form = { elements: [], sent: 0, requestSubmit() { this.sent++ } }
     const select = { tagName: 'SELECT', isConnected: true, options: [option], form, selectedIndex: 0, value: 'L', focus() { this.on('focus') }, dispatchEvent(event) { this.on(event.type) }, on(type) {
       if (type === swapOn) { this.isConnected = false; this.form = null }
-      if (type === 'input' && swapOn === 'reset') this.value = 'S'
+      if (type === 'input' && swapOn === 'reset') this.value = this.options[0].value = 'S'
       // Its options are filled again, in another order, as it is focused.
       if (type === 'focus') { option.index = -1; this.options = [{ ...option, index: 2 }] }
     } }
