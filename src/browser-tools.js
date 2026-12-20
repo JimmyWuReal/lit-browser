@@ -195,7 +195,7 @@ const PREPARE_FIELD = `function (text, submit) {
     // its form is submitted as Enter in one of its fields would: by its
     // first submit button, if it has one, and not while that is disabled.
     if (submit && form) {
-      if (!this.isConnected || this.form !== form) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but the page then moved or replaced the select, so its form wasn’t sent. Take a new snapshot.' }
+      if (!this.isConnected || this.form !== form || this.value !== option.value) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but the page then changed the select, so its form wasn’t sent. Take a new snapshot.' }
       const button = [...form.elements].find((each) => each.type === 'submit' && /^(BUTTON|INPUT)$/.test(each.tagName))
       if (button?.disabled) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but its form’s submit button is disabled, so it wasn’t sent.' }
       form.requestSubmit(button)

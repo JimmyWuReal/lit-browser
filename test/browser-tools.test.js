@@ -224,8 +224,9 @@ test('a select the page swaps as it is focused or changed is not taken as picked
   const run = (swapOn) => {
     const option = { label: 'L', value: 'L', index: 1, closest: () => null }
     const form = { elements: [], sent: 0, requestSubmit() { this.sent++ } }
-    const select = { tagName: 'SELECT', isConnected: true, options: [option], form, selectedIndex: 0, focus() { this.on('focus') }, dispatchEvent(event) { this.on(event.type) }, on(type) {
+    const select = { tagName: 'SELECT', isConnected: true, options: [option], form, selectedIndex: 0, value: 'L', focus() { this.on('focus') }, dispatchEvent(event) { this.on(event.type) }, on(type) {
       if (type === swapOn) { this.isConnected = false; this.form = null }
+      if (type === 'input' && swapOn === 'reset') this.value = 'S'
       // Its options are filled again, in another order, as it is focused.
       if (type === 'focus') { option.index = -1; this.options = [{ ...option, index: 2 }] }
     } }
@@ -235,9 +236,10 @@ test('a select the page swaps as it is focused or changed is not taken as picked
   const focused = run('focus')
   assert.match(focused[0].error, /no longer on the page/)
   assert.deepEqual(focused.slice(1), [0, 0])
-  const changed = run('change')
-  assert.match(changed[0].error, /its form wasn’t sent/)
-  assert.equal(changed[2], 0)
+  for (const changed of [run('change'), run('reset')]) {
+    assert.match(changed[0].error, /its form wasn’t sent/)
+    assert.equal(changed[2], 0)
+  }
 })
 
 test('press focuses the element given, then sends the key', async () => {
