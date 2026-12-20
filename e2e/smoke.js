@@ -2146,6 +2146,18 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await ui("input.value = 'Follow up'; document.getElementById('composer').requestSubmit()")
   await waitFor(async () => runs().length === 5 && !(await chatState()).running && (await chatState()).messages.length === 8, 'the resumed reply')
   assert.ok(runs()[4].args.includes(`session-${runs()[0].pid}`))
+  // New can restore an unsent draft. Never mix it with another draft's page.
+  await ui("api.chatReset()")
+  await waitFor(async () => (await chatState()).task !== first, 'a blank task')
+  await ui("input.value = 'Parked'; api.chatOpenTask(state.tasks[0].id)")
+  await waitFor(async () => (await chatState()).task === first, 'the first task')
+  await ui("input.value = 'With page'; document.getElementById('attach').click()")
+  await waitFor(async () => (await chatState()).attached, 'the draft page')
+  await ui("document.getElementById('reset').click()")
+  await waitFor(async () => (await ui('input.value')) === 'Parked', 'the parked draft')
+  assert.equal((await chatState()).attached, null)
+  await ui("input.value = ''; api.chatOpenTask(state.tasks[0].id)")
+  await waitFor(async () => (await ui('input.value')) === 'With page', 'the other draft')
   // Cleared while on show, its draft and the page added go with it.
   await ui("input.value = 'Gone'; document.getElementById('attach').click()")
   await waitFor(async () => (await chatState()).attached, 'the page to be added')

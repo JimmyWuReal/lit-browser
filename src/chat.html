@@ -1073,6 +1073,12 @@
         const carry = !typed && next.taskIds.includes(state.task) && (next.agent !== state.agent || !next.messages.length)
         drafts.set(state.task, carry ? '' : input.value)
         if (!carry) input.value = typed
+        // Restoring an existing draft must never pair it with the page
+        // added to another one. Cancel a pending selection read too.
+        if (typed && (next.agent !== state.agent || !next.messages.length)) {
+          api.chatAttach(null)
+          next.attached = null
+        }
         fit()
       }
       for (const id of drafts.keys()) if (!next.taskIds.includes(id)) drafts.delete(id)
