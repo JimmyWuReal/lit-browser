@@ -321,7 +321,9 @@ env = { ELECTRON_RUN_AS_NODE = "1" }
 
 T3 Code: add an MCP server for its agents named `lit`, with the same command, arguments and `ELECTRON_RUN_AS_NODE=1` in its environment (or ask a T3 Code agent to add it).
 
-Lit must be open, with the setting on, when the agent starts. Otherwise the bridge answers that it isn’t and the agent shows Lit’s server as failed; reconnect it once Lit is ready (in Claude Code, with `/mcp`). Running Lit from source, the bridge is `src/agent-bridge.js`, run on the Electron in `node_modules`; `LIT_AGENT_SOCKET` points it at another socket.
+If Lit and the agent start together, the bridge tries to connect for up to two seconds. If it still can’t connect, open Lit, turn on “Allow agents to control Lit” in Settings › Agents, and reconnect the server in your agent (in Claude Code, with `/mcp`). The server log includes the socket path and error code. After Stop, a refusal or a disconnect, the bridge ends without reconnecting or repeating requests.
+
+Running Lit from source, the bridge is `src/agent-bridge.js`, run on the Electron in `node_modules`; `LIT_AGENT_SOCKET` points it at another socket.
 
 The socket keeps other users of the Mac out, but any program running as you could connect and give any name, as such a program could already read your files. The name Lit asks about is the one the agent gives.
 
