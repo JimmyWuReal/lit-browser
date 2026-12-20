@@ -1865,8 +1865,10 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     await waitFor(async () => (await state(win)).tabs.some((tab) => tab.url === external), 'the link in the person’s window')
     assert.equal((await state(agentWindow)).tabs.length, 1)
 
-    // Click, by ref.
-    const clicked = textOf(await client.call('click', { ref: refOf(opened, 'button "Add one"') }))
+    // Click by ref from a filtered snapshot.
+    const found = textOf(await client.call('snapshot', { query: 'ADD ONE' }))
+    const [, addRef] = found.match(/\* \d+ +- button "Add one" .*?\[ref=(e\d+)\]/)
+    const clicked = textOf(await client.call('click', { ref: addRef }))
     assert.match(clicked, /Count: 1/)
     // And further down the page than it shows, once scrolled to.
     const agentPage = await pageAt(`${base}/agent`)
