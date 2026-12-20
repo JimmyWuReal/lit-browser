@@ -7,7 +7,7 @@
 //
 // Each test opens a window of its own and closes it when done. Nothing here
 // needs the network, the Keychain or a window on screen.
-const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell, systemPreferences, webContents } = require('electron')
+const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, safeStorage, session, shell, systemPreferences, webContents } = require('electron')
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const crypto = require('node:crypto')
@@ -843,6 +843,41 @@ test('Switch to tab in the address bar returns to a pinned page without reloadin
   await waitForActive(win, (tab) => tab.id === mail.id, 'back to Mail')
   assert.equal((await state(win)).tabs.length, 2)
   assert.equal(await page.executeJavaScript('window.draft'), 'unsent')
+})
+
+test('Settings copies how to add this Lit to another agent, without letting agents in', async (win) => {
+  // Leave the Mac's clipboard alone.
+  const { writeText } = clipboard
+  const copied = []
+  clipboard.writeText = (text) => copied.push(text)
+  try {
+    await lit(win, 'openSettings')
+    const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+    const copy = (name) => settings.executeJavaScript(`(() => {
+      [...document.querySelectorAll('.nav button')].find((button) => button.textContent.trim() === 'Agents').click()
+      const select = document.querySelector('.agent-setup select')
+      select.value = ${JSON.stringify(name)}
+      select.dispatchEvent(new Event('change'))
+      document.querySelector('.agent-setup button').click()
+    })()`)
+    await waitFor(() => settings.executeJavaScript('Boolean(state)'), 'the settings')
+    await copy('T3 Code')
+    await waitFor(() => copied.length === 1, 'the first copy')
+    const server = JSON.parse(copied[0]).mcpServers.lit
+    assert.deepEqual(server, {
+      command: process.execPath,
+      args: [path.resolve(__dirname, '../src/agent-bridge.js')],
+      env: { ELECTRON_RUN_AS_NODE: '1', LIT_AGENT_SOCKET: path.join(userData, 'agent.sock') },
+    })
+    await copy('Claude Code CLI')
+    await waitFor(() => copied.length === 2, 'the second copy')
+    assert.match(copied[1], /^claude mcp add --scope user lit /)
+    assert.equal(await settings.executeJavaScript('window.lit.settings.copyAgentSetup("Nobody")'), false)
+    assert.equal(await settings.executeJavaScript('state.values.allowAgents'), false)
+    clickMenu('Settings…', win)
+  } finally {
+    clipboard.writeText = writeText
+  }
 })
 
 test('a wide segmented setting goes under its note, and a toggle stays beside its own', async (win) => {

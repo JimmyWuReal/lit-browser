@@ -267,6 +267,9 @@ contextBridge.exposeInMainWorld('lit', {
     askAgain: (site) => ipcRenderer.invoke('passwords-ask-again', site),
     revealPassword: (id) => ipcRenderer.invoke('passwords-reveal', id),
     copyPassword: (id) => ipcRenderer.invoke('passwords-copy', id),
+    // The setup of one of state.agentClients, by name; answers whether it
+    // was copied.
+    copyAgentSetup: (name) => ipcRenderer.invoke('agent-setup-copy', name),
     // Saved addresses and cards (state.autofill, see list in
     // src/autofill.js). Saving takes the id of the one to change, or null to
     // add one, and what the form holds: an address's fields, or a card's {
