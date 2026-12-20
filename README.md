@@ -291,7 +291,7 @@ An agent can’t use your other tabs or windows, private windows, Lit’s own pa
 | --- | --- |
 | `tabs` | Lists the agent’s tabs; picks (`select`) or closes (`close`) one by its id, leaving its window’s last tab on a blank page so the window stays |
 | `open` | Opens a new tab on an address (or a search with the profile’s engine) and makes it current |
-| `navigate` | Loads an address in the current tab |
+| `navigate` | Loads an address (`url`) in the current tab, or goes `back` or `forward` a page in it or `reload`s it (`go`), so search results are a step back rather than another tab; only to web pages, and never sending a form again |
 | `snapshot` | The page as an accessibility tree, as Playwright MCP gives it: each element’s role, name and state, with a ref such as `e12`, and where each link goes; a long page is cut, and `from` reads on from a line. Use `query` to search the whole outline |
 | `click` | Clicks an element, by ref, in its middle once it is in view; refused, saying what is in the way, if something covers it |
 | `type` | Replaces a field’s text, by ref, or picks the option of a select; `submit` presses Enter after (for a select, submits its form) |

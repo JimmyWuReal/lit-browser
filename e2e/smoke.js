@@ -1999,6 +1999,78 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
   }
 })
 
+test('an agent goes back, forward and reloads in its tab, only on the web', async (win) => {
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  await settings.executeJavaScript("window.lit.settings.set('allowAgents', true)")
+  await waitFor(() => fs.existsSync(path.join(userData, 'agent.sock')), 'Lit to listen')
+  const before = new Set(litWindows())
+  const client = agentClient()
+  const askSync = dialog.showMessageBoxSync
+  let agentWindow = null
+  try {
+    await client.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
+    const go = async (where) => textOf(await client.call('navigate', { go: where }))
+    const form = textOf(await client.call('open', { url: `${base}/agent` }))
+    agentWindow = await waitFor(() => litWindows().find((each) => !before.has(each)), 'the agent’s window')
+    const page = await pageAt(`${base}/agent`)
+    textOf(await client.call('type', { ref: refOf(form, 'textbox "Name"'), text: 'Ada', submit: true }))
+    assert.match(await go('back'), /- Page Title: Agent page/)
+    assert.match(await go('forward'), /- Page Title: Greeted/)
+    await go('back')
+    // Within the page, at the same address: only its state tells them apart.
+    await page.executeJavaScript(`
+      onpopstate = (event) => { document.querySelector('h1').textContent = event.state ?? 'Results' }
+      history.pushState('Detail', '')
+    `)
+    assert.match(await go('back'), /heading "Results"/)
+    assert.match(await go('forward'), /heading "Detail"/)
+    assert.match(await go('reload'), /heading "Agent page"/)
+
+    // A page sent by a form isn't sent again.
+    await page.executeJavaScript(`{
+      const form = Object.assign(document.createElement('form'), { method: 'post', action: '/page/Posted' })
+      document.body.append(form)
+      form.submit()
+    }`)
+    await waitFor(() => page.getTitle() === 'Posted', 'the form to be sent')
+    const posts = () => served.filter((each) => each === '/page/Posted').length
+    assert.equal(posts(), 1)
+    assert.match(await go('reload'), /^The page didn’t reload/)
+    assert.equal(posts(), 1)
+
+    // A page that asks before it is left stays, if the person says so.
+    const asking = textOf(await client.call('navigate', { url: `${base}/agent` }))
+    await client.call('click', { ref: refOf(asking, 'button "Keep me"') })
+    dialog.showMessageBoxSync = () => 1
+    assert.match(await go('back'), /^The page didn’t go back.*\n.*\n- Page URL: .*\/agent\n/)
+    assert.match(await go('reload'), /^The page didn’t reload/)
+    dialog.showMessageBoxSync = () => 0
+    assert.match(await go('back'), /^- Tab: .*\n- Page URL: .*\/page\/Posted\n/)
+
+    // One that can't load says so, and not that it stayed.
+    await client.call('navigate', { url: `http://127.0.0.1:${closedPort}/` })
+    assert.match(await go('reload'), /^- Tab: .*\n- Page URL: .*\n- Page Title: .*\n- Error: /)
+    assert.match(await go('back'), /^- Tab: .*\n- Page URL: .*\/page\/Posted\n/)
+
+    // Off the web, where only the person can have taken the tab, is refused.
+    await page.loadURL('data:text/html,secret')
+    for (const where of ['back', 'reload']) assert.equal((await client.call('navigate', { go: where })).isError, true)
+    page.navigationHistory.goBack()
+    await waitFor(() => page.getURL() === `${base}/page/Posted`, 'the page before')
+    const refused = await client.call('navigate', { go: 'forward' })
+    assert.equal(refused.isError, true)
+    assert.match(refused.content[0].text, /only go to, or reload, web pages/)
+    assert.equal(page.getURL(), `${base}/page/Posted`)
+    assert.equal((await state(agentWindow)).tabs.length, 1)
+  } finally {
+    dialog.showMessageBoxSync = askSync
+    client.close()
+    await settings.executeJavaScript("window.lit.settings.set('allowAgents', false)")
+    if (agentWindow) await closeWindow(agentWindow)
+  }
+})
+
 test('the agent sidebar chats with an agent on the Mac, which can browse beside it', async (win) => {
   await visit(win, 'Context')
   // The width of the page on show.

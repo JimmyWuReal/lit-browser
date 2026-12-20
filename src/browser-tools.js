@@ -45,8 +45,11 @@ const TOOLS = [
   },
   {
     name: 'navigate',
-    description: 'Loads an address in the current tab (opening one if you have none), and answers its snapshot once it loads.',
-    inputSchema: object({ url: { type: 'string', description: 'A web address, or words to search for.' } }, ['url']),
+    description: 'Give exactly one of `url` or `go`. Load an address in the current tab (opening one if needed), or go back, forward or reload in it. Go back to return to search results or a list, rather than opening another tab. Answers the page’s snapshot once it loads.',
+    inputSchema: object({
+      url: { type: 'string', description: 'A web address, or words to search for.' },
+      go: { type: 'string', enum: ['back', 'forward', 'reload'], description: 'Instead of `url`: back or forward one page in the current tab’s history, or reload its page.' },
+    }),
   },
   {
     name: 'snapshot',
@@ -519,6 +522,42 @@ function createBrowserTools(agent) {
     await press(document, 'Enter')
   }
 
+  // Takes the current tab back or forward one entry of its history, or
+  // reloads it, and answers its snapshot. Back and forward go to the very
+  // entry checked to be on the web: Chromium's own Back may skip entries a
+  // page added by itself, and Electron doesn't say which.
+  async function step(go) {
+    if (!['back', 'forward', 'reload'].includes(go)) throw new ToolError('`go` is back, forward or reload.')
+    const tab = current()
+    const { page } = tab
+    const list = page.navigationHistory
+    const index = list.getActiveIndex() + { back: -1, forward: 1, reload: 0 }[go]
+    const entry = index >= 0 && list.getEntryAtIndex(index)
+    if (!entry) throw new ToolError(go === 'reload' ? 'This tab has no page to reload.' : `This tab has no page to go ${go} to.`)
+    if (!/^https?:/i.test(entry.url)) throw new ToolError('Agents can only go to, or reload, web pages (http and https).')
+    // Whether it left for the page, which may yet fail to load.
+    let left = false
+    const leaving = (details) => { if (details.isMainFrame) left = true }
+    page.on('did-start-navigation', leaving)
+    try {
+      if (go === 'reload') page.reload()
+      else list.goToIndex(index)
+      // A step within the document (a #hash or pushState entry) loads
+      // nothing, and only needs the moment its page takes to redraw.
+      await sleep(SETTLE_TIME)
+      if (!page.isDestroyed() && page.isLoadingMainFrame()) await loadEnd(page)
+    } finally {
+      page.removeListener('did-start-navigation', leaving)
+    }
+    if (page.isDestroyed()) throw new ToolError('The tab closed. Use tabs to pick another, or open one.')
+    // Chromium reloads nothing when that would send a form again, and a page
+    // can ask the person before it is left, and stay.
+    const note = page.isLoadingMainFrame() ? 'The page is still loading. Take another snapshot in a while.'
+      : go === 'reload' ? (left ? '' : 'The page didn’t reload: it came from a form, which isn’t sent again, or it asked to stay.')
+        : list.getActiveIndex() === index ? '' : `The page didn’t go ${go}: it asked to stay, or there was nothing to show.`
+    return read(tab, note)
+  }
+
   const reply = (text) => ({ content: [{ type: 'text', text }] })
 
   const handlers = {
@@ -543,7 +582,12 @@ function createBrowserTools(agent) {
       await loadEnd(tab.page)
       return reply(await read(tab))
     },
-    async navigate({ url }) {
+    async navigate({ url, go }) {
+      if (go !== undefined) {
+        if (url !== undefined) throw new ToolError('Give `url` or `go`, not both.')
+        return reply(await step(go))
+      }
+      if (url === undefined) throw new ToolError('Give `url`, an address to open, or `go`.')
       const target = address(url)
       const tab = agent.current()
       if (!tab || tab.page.isDestroyed()) return handlers.open({ url: target })
