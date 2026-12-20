@@ -166,8 +166,8 @@ test('sensitive fields keep labels, state and refs without values or editor text
     ['textbox', 'Account', { value: 'revealed', props: { focused: true } }],
     ['textbox', 'Code', { value: '7' }],
     ['textbox', 'Next digit', { value: '8' }],
-    ['generic', 'PIN', { props: { editable: 'plaintext' } }, ['StaticText', '1234']],
-    ['combobox', 'Expiry month', {}, ['option', '03', { props: { selected: true } }]],
+    ['generic', 'PIN', { value: '1234', props: { editable: 'plaintext' } }, ['StaticText', '1234']],
+    ['combobox', 'Expiry month', { value: '03' }, ['option', '03', { props: { selected: true } }]],
     ['textbox', 'Number', { value: '4111111111111111' }],
     ['textbox', 'Promo code', { value: 'SAVE' }],
     ['button', 'Show password'],
@@ -182,14 +182,72 @@ test('sensitive fields keep labels, state and refs without values or editor text
   ] })
   const { text, refs } = snapshot(nodes, metadata)
   assert.equal(text, [
-    '- textbox "Account" [active] [ref=e1]',
-    '- textbox "Code" [ref=e2]',
-    '- textbox "Next digit" [ref=e3]',
-    '- textbox "PIN" [ref=e4]',
-    '- combobox "Expiry month" [ref=e5]',
-    '- textbox "Number" [ref=e6]',
+    '- textbox "Account" [active] [value hidden] [ref=e1]',
+    '- textbox "Code" [value hidden] [ref=e2]',
+    '- textbox "Next digit" [value hidden] [ref=e3]',
+    '- textbox "PIN" [value hidden] [ref=e4]',
+    '- combobox "Expiry month" [value hidden] [ref=e5]',
+    '- textbox "Number" [value hidden] [ref=e6]',
     '- textbox "Promo code" [ref=e7]: SAVE',
     '- button "Show password" [ref=e8]',
   ].join('\n'))
   assert.equal(refs.get('e6'), 9)
+})
+
+test('a value kept back is taken out of the names Chromium puts it in too', () => {
+  const nodes = tree(['RootWebArea', '', {},
+    ['gridcell', 'CVV 771', {}, ['textbox', 'CVV', { value: '771' }]],
+    ['checkbox', 'Use code 9912 now'],
+    ['textbox', 'OTP', { value: '9912' }],
+    // Short ones, only where they are and as words of their own.
+    ['button', 'Step 1 of 12 1 1', {}, ['textbox', 'PIN', { value: '1' }], ['textbox', 'PIN', { value: '1' }]],
+    ['link', 'Step 1'],
+    ['textbox', 'PIN'],
+  ])
+  assert.equal(snapshot(nodes).text, [
+    '- gridcell "CVV" [ref=e1]:',
+    '  - textbox "CVV" [value hidden] [ref=e2]',
+    '- checkbox "Use code now" [ref=e3]',
+    '- textbox "OTP" [value hidden] [ref=e4]',
+    '- button "Step of 12" [ref=e5]:',
+    '  - textbox "PIN" [value hidden] [ref=e6]',
+    '  - textbox "PIN" [value hidden] [ref=e7]',
+    '- link "Step 1" [ref=e8]',
+    '- textbox "PIN" [ref=e9]',
+  ].join('\n'))
+  // An option picked is a common word, so it stays in others' names.
+  const picks = tree(['RootWebArea', '', {}, ['row', 'Month January', {}, ['combobox', 'Expiry month', { value: 'January' }]], ['link', 'January sale']])
+  const { text } = snapshot(picks, metadataOf({ children: [{ nodeName: 'SELECT', backendNodeId: 3 }] }))
+  assert.equal(text, '- row "Month" [ref=e1]:\n  - combobox "Expiry month" [value hidden] [ref=e2]\n- link "January sale" [ref=e3]')
+})
+
+test('a list of options for a card keeps them to pick from, not saying which is', () => {
+  const { text } = snapshot(tree(['RootWebArea', '', {},
+    ['combobox', 'Expiry month 04', { value: '04', props: { expanded: true } }],
+    ['listbox', 'Expiry month', {}, ['generic', '', {}, ['option', '03'], ['option', '04', { props: { selected: true } }]]],
+  ]))
+  assert.equal(text, [
+    '- combobox "Expiry month" [expanded] [value hidden] [ref=e1]',
+    '- listbox "Expiry month" [value hidden] [ref=e2]:',
+    '  - option "03" [ref=e3]',
+    '  - option "04" [ref=e4]',
+  ].join('\n'))
+})
+
+test('boxes of one character after another are one code, however they are wrapped', () => {
+  const box = (backendNodeId, ...attributes) => ({ nodeName: 'DIV', backendNodeId: backendNodeId + 100, children: [{ nodeName: 'INPUT', backendNodeId, attributes: ['maxlength', '1', ...attributes] }] })
+  const input = (backendNodeId, ...attributes) => ({ nodeName: 'INPUT', backendNodeId, attributes })
+  const nodes = tree(['RootWebArea', '', {},
+    ['textbox', 'Verification code', { value: '4' }], ['textbox', 'Digit 2', { value: '5' }],
+    ['textbox', 'Email', { value: 'ada@example.com' }], ['textbox', 'Initial', { value: 'J' }],
+    ['textbox', 'Expiration date', { value: '2027' }],
+  ])
+  const metadata = metadataOf({ children: [box(2), input(90, 'type', 'hidden'), box(3), input(4), box(5), input(6, 'type', 'date')] })
+  assert.equal(snapshot(nodes, metadata).text, [
+    '- textbox "Verification code" [value hidden] [ref=e1]',
+    '- textbox "Digit 2" [value hidden] [ref=e2]',
+    '- textbox "Email" [ref=e3]: ada@example.com',
+    '- textbox "Initial" [ref=e4]: J',
+    '- textbox "Expiration date" [ref=e5]: "2027"',
+  ].join('\n'))
 })

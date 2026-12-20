@@ -300,7 +300,7 @@ An agent can’t use your other tabs or windows, private windows, Lit’s own pa
 
 `open`, `navigate` and the actions answer the page’s snapshot once a load they started has finished, and an action that opens a tab answers that tab’s. Refs hold until the next snapshot.
 
-Snapshots keep field labels and refs but omit values in fields Lit recognizes as passwords, one-time codes or card details from their markup or accessible names. Other field values remain visible. Sites can put sensitive information in ordinary text, labels, URLs or unrecognized fields. Screenshots show the page as drawn.
+A snapshot says `[value hidden]` in place of what is in a field Lit recognizes as one for a password, a one-time code or card details, by its markup or its label; the field keeps its label and ref, so an agent can still type in it. Other fields show what is in them. Lit can't recognize every such field, nor secrets a site shows as ordinary text, and screenshots show the page as drawn.
 
 ### Setting up an agent
 

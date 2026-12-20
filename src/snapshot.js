@@ -9,8 +9,9 @@
 //   - button "Continue" [ref=e8]
 //
 // Each element gets a ref, which names its DOM node (backendDOMNodeId) for
-// src/browser-tools.js to click or type into. Fields recognized by their
-// markup or accessible name keep their refs but omit sensitive values.
+// src/browser-tools.js to click or type into. A field that looks like one for
+// a password, a one-time code or a card's details (secret in
+// src/page-text.js) says [value hidden] in place of what is in it.
 // Plain Node, so it is tested in test/snapshot.test.js.
 
 const { secret } = require('./page-text')
@@ -23,8 +24,10 @@ const MAX_NAME = 300
 // meaning, and so are elements with no role of their own: their children
 // take their place. Some are left out altogether.
 const SKIPPED = new Set(['InlineTextBox', 'ListMarker', 'LineBreak'])
-const FIELD_ROLE = /^(textbox|searchbox|spinbutton|combobox|listbox)$/i
 const PLAIN = new Set(['generic', 'none', 'presentation'])
+// What can be typed or picked in: by role, and inputs that never are.
+const FIELD_ROLE = /^(textbox|searchbox|spinbutton|combobox|listbox)$/i
+const NOT_TYPED = /^(hidden|submit|button|reset|image|file|checkbox|radio|range|color)$/i
 const flattens = (role, name) => (PLAIN.has(role) && !name) || (/^[A-Z]/.test(role) && !['StaticText', 'Iframe', 'IframePresentational'].includes(role))
 
 const clip = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text)
@@ -78,34 +81,71 @@ function snapshot(nodes, { links, fields } = {}, from = 1) {
   const root = nodes.find((node) => !node.parentId) ?? nodes[0]
   const refs = new Map()
 
+  // The fields whose values are kept back: by what their markup says, their
+  // name here (their label's words), or any box of the code they are part of.
+  const editorOf = (node) => property(node, 'editable') && !property(byId.get(node.parentId) ?? {}, 'editable')
+  const secrets = new Set(nodes.filter((node) => {
+    const field = fields?.get(node.backendDOMNodeId)
+    return secret(field) || ((field || editorOf(node) || FIELD_ROLE.test(node.role?.value)) && secret({ type: field?.type, tag: field?.tag, text: node.name?.value }))
+  }))
+  const codeOf = (node) => fields?.get(node.backendDOMNodeId)?.code
+  const codes = new Set([...secrets].map(codeOf).filter((code) => code !== undefined))
+  for (const node of nodes) if (codes.has(codeOf(node))) secrets.add(node)
+  // Chromium names a button, a table's cell or a checkbox by all that is in
+  // it or its label, values of fields too, so those are taken out of names:
+  // a short one, or an option picked, only from what it is in and as a word
+  // of its own (as Chromium writes it), as it may be anyone's word.
+  const inside = new Map()
+  const anywhere = []
+  for (const node of secrets) {
+    const value = squash(node.value?.value).trim()
+    if (!value) continue
+    const picked = node.role?.value === 'combobox' && fields?.get(node.backendDOMNodeId)?.tag !== 'input'
+    if (value.length > 2 && !picked) anywhere.push(value)
+    // What is picked can be in its own name too, as sites label a select of
+    // their own by its words and what it shows.
+    else for (let up = picked ? node : byId.get(node.parentId); up; up = byId.get(up.parentId)) inside.set(up, [...inside.get(up) ?? [], value])
+  }
+  const spaced = (text) => ` ${text.replaceAll(' ', '  ')} `
+  function nameOf(node) {
+    let name = squash(node.name?.value).trim()
+    for (const value of anywhere) name = name.replaceAll(value, ' ')
+    for (const value of inside.get(node) ?? []) name = squash(spaced(name).replaceAll(spaced(value), ' ')).trim()
+    return squash(name).trim()
+  }
+
   // A node as items: { text } for the page's words, or { node, children }.
   function itemsOf(node) {
     if (!node) return []
     const role = node.role?.value ?? 'none'
-    const name = squash(node.name?.value).trim()
+    const name = role === 'StaticText' ? squash(node.name?.value).trim() : nameOf(node)
     if (SKIPPED.has(role)) return []
     const children = () => (node.childIds ?? []).flatMap((id) => itemsOf(byId.get(id)))
     if (node === root) return children()
-    // Chromium can repeat a value in StaticText descendants, even when
-    // the control itself has no AX value. Stop before walking its subtree.
-    const field = fields?.get(node.backendDOMNodeId)
-    const editor = property(node, 'editable') && !property(byId.get(node.parentId) ?? {}, 'editable')
-    if (secret(field) || ((field || editor || FIELD_ROLE.test(role)) && secret({ text: name }))) {
+    // Nothing inside a field kept back either, as Chromium repeats its value
+    // there: only the options to pick from, as any field with no value has.
+    if (secrets.has(node)) {
       if (node.ignored) return []
-      return [{ node, role: PLAIN.has(role) ? 'textbox' : role, name, value: '', children: [] }]
+      const filled = Boolean(node.value?.value)
+      const options = filled ? [] : optionsOf(node)
+      return [{ node, role: PLAIN.has(role) ? 'textbox' : role, name, value: '', children: options, hidden: filled || options.some((each) => property(each.node, 'selected')) }]
     }
     if (node.ignored) return children()
     if (role === 'StaticText') return name ? [{ text: name }] : []
     // An editor of the page's own (contenteditable) with no role is still a
     // field, even empty: where its editing starts, as what is in it is
     // editable too.
-    if (editor && PLAIN.has(role)) return [{ node, role: 'textbox', name, value: '', children: merged(children()) }]
+    if (editorOf(node) && PLAIN.has(role)) return [{ node, role: 'textbox', name, value: '', children: merged(children()) }]
     if (flattens(role, name)) return children()
     // A field's value stands for what is inside it: Chromium's own editor.
     const value = node.value?.value
     const hasValue = value !== undefined && value !== '' && role !== 'link'
     return [{ node, role, name, value: hasValue ? squash(value) : '', children: hasValue ? [] : merged(children()) }]
   }
+
+  // The options in a list, not saying which is picked.
+  const optionsOf = (node) => (node.childIds ?? []).map((id) => byId.get(id)).filter(Boolean)
+    .flatMap((child) => (child.role?.value === 'option' ? itemsOf(child).map((item) => ({ ...item, anonymous: true })) : optionsOf(child)))
 
   // Words next to each other read as one run of text.
   function merged(items) {
@@ -143,7 +183,7 @@ function snapshot(nodes, { links, fields } = {}, from = 1) {
         ref = `e${refs.size + 1}`
         refs.set(ref, node.backendDOMNodeId)
       }
-      const head = [role, name && JSON.stringify(clip(name, MAX_NAME)), ...attributes(node), ref && `[ref=${ref}]`].filter(Boolean).join(' ')
+      const head = [role, name && JSON.stringify(clip(name, MAX_NAME)), ...attributes(node).filter((each) => !item.anonymous || each !== '[selected]'), item.hidden && '[value hidden]', ref && `[ref=${ref}]`].filter(Boolean).join(' ')
       const nested = children.length > 0 || Boolean(href)
       lines.push(`${indent}- ${head}${inline ? `: ${yamlValue(clip(inline, MAX_NAME))}` : nested ? ':' : ''}`)
       if (href && !inline) lines.push(`${indent}  - /url: ${yamlValue(href)}`)
@@ -167,24 +207,34 @@ function snapshot(nodes, { links, fields } = {}, from = 1) {
   return { text: shown.join('\n'), refs }
 }
 
-// Field hints and each link's address, by backendDOMNodeId, from the DevTools protocol's
-// DOM.getDocument (with depth -1): the href as the page resolved it, read
-// from `a` and `area` elements' attributes against `base`.
+// What the page's markup says of its links and fields, by backendDOMNodeId,
+// from the DevTools protocol's DOM.getDocument (with depth -1, and pierce for
+// what is in shadow roots). Answers { links, fields }: `links` each link's
+// address, the href as the page resolved it, read from `a` and `area`
+// elements' attributes against `base`; `fields` what secret in
+// src/page-text.js reads of each field ({ type, autocomplete, tag, text }),
+// and `code`, a number the boxes of one split code share: those of one
+// character each, one after another.
 function metadataOf(root, base) {
   const fields = new Map()
   const links = new Map()
+  let codes = 0
+  let inCode = false
   const visit = (node) => {
     if (!node) return
     const tag = node.nodeName?.toLowerCase()
-    const attrs = node.attributes ?? []
-    const control = /^(input|select|textarea)$/.test(tag)
-    if (control || attrs.includes('contenteditable') || attrs.includes('role')) {
-      const hints = Object.create(null)
-      for (let i = 0; i < attrs.length; i += 2) hints[attrs[i]] = attrs[i + 1]
-      const { type, autocomplete, name, id, placeholder, title } = hints
-      if (control || hints.contenteditable !== undefined || FIELD_ROLE.test(hints.role)) {
-        fields.set(node.backendNodeId, { type, autocomplete, single: hints.maxlength === '1', text: [name, id, placeholder, title, hints['aria-label']].join(' ') })
-      }
+    const attributes = node.attributes ?? []
+    const said = Object.create(null)
+    for (let at = 0; at < attributes.length; at += 2) said[attributes[at]] = attributes[at + 1]
+    const typed = tag === 'select' || tag === 'textarea' || (tag === 'input' && !NOT_TYPED.test(said.type))
+    if (typed || said.contenteditable !== undefined || FIELD_ROLE.test(said.role)) {
+      const single = typed && Number(said.maxlength) === 1
+      if (single && !inCode) codes++
+      inCode = single
+      fields.set(node.backendNodeId, {
+        type: said.type, autocomplete: said.autocomplete, tag, code: single ? codes : undefined,
+        text: [said.name, said.id, said.placeholder, said.title, said['aria-label']].filter(Boolean).join(' '),
+      })
     }
     if (/^(a|area)$/i.test(node.nodeName ?? '') && node.attributes) {
       const at = node.attributes.indexOf('href')
@@ -195,14 +245,7 @@ function metadataOf(root, base) {
         if (url.protocol !== 'javascript:') links.set(node.backendNodeId, clip(url.href, MAX_NAME))
       }
     }
-    // Split codes often mark only the first digit for autofill.
-    const digits = []
-    for (const child of node.children ?? []) {
-      visit(child)
-      const field = fields.get(child.backendNodeId)
-      if (field?.single) digits.push(field)
-    }
-    if (digits.some(secret)) for (const digit of digits) digit.splitCode = true
+    for (const child of node.children ?? []) visit(child)
     for (const child of node.shadowRoots ?? []) visit(child)
   }
   visit(root)
