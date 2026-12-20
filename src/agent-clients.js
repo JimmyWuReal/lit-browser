@@ -7,6 +7,8 @@
 // commands, the CLIs themselves.
 // Answers [{ name, guide, snippet }], `guide` saying where `snippet` goes.
 // Plain Node, so it is tested in test/agent-clients.test.js.
+const { TOOL_TIME } = require('./questions')
+
 function agentClients({ command, args }, socket) {
   const env = { ELECTRON_RUN_AS_NODE: '1', LIT_AGENT_SOCKET: socket }
   const json = JSON.stringify({ mcpServers: { lit: { command, args, env } } }, null, 2)
@@ -30,6 +32,7 @@ function agentClients({ command, args }, socket) {
         '[mcp_servers.lit]',
         'command = ' + JSON.stringify(command),
         'args = ' + JSON.stringify(args),
+        'tool_timeout_sec = ' + TOOL_TIME,
         '[mcp_servers.lit.env]',
         ...Object.entries(env).map(([key, value]) => key + ' = ' + JSON.stringify(value)),
       ].join('\n'),

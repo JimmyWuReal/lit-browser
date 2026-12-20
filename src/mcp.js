@@ -43,9 +43,8 @@ class RpcError extends Error {
 
 // One connection's session. `send(message)` writes a message to the client;
 // `tools` are what tools/list answers (see TOOLS in src/browser-tools.js);
-// `call(name, args, signal)` runs one, answering its result ({ content,
-// isError }), `signal` being an AbortSignal that aborts once the client
-// cancels it (one that hasn't started yet shouldn't);
+// `call(name, args, signal)` runs one, answering { content, isError? }.
+// The signal aborts when the client cancels, even while queued.
 // `initialized(clientInfo)` hears who the client says it is. Answers {
 // receive(line) }, for each line the client sends, which answers once it
 // has replied.

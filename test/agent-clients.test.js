@@ -17,6 +17,7 @@ test('JSON and Codex config preserve the bridge paths and environment', () => {
     '[mcp_servers.lit]',
     'command = ' + JSON.stringify(bridge.command),
     'args = ' + JSON.stringify(bridge.args),
+    'tool_timeout_sec = 3660',
     '[mcp_servers.lit.env]',
     'ELECTRON_RUN_AS_NODE = "1"',
     'LIT_AGENT_SOCKET = "' + socket + '"',

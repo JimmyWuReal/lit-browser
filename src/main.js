@@ -60,6 +60,7 @@ const { createWindows, PRELOAD } = require('./window')
 const { createAppMenu } = require('./app-menu')
 const { registerMessages } = require('./messages')
 const { agentClients } = require('./agent-clients')
+const { createQuestions } = require('./questions')
 const { createAgents } = require('./agents')
 const { createAgentQuestion } = require('./agent-question')
 const { createAgentSetup } = require('./agent-setup')
@@ -742,6 +743,10 @@ const agents = createAgents({
   profiles: () => profiles,
   // src/agent-question.js.
   ask: createAgentQuestion({ app, dialog, BrowserWindow, profiles: () => profiles, windows: () => [...openWindows].map((controls) => controls.win) }),
+  askUser: createQuestions({
+    BrowserWindow, preload: PRELOAD, windowColor,
+    colorOf: (profile) => profileStore.colorOf(profile.color).value,
+  }),
   createWindow: (options) => createWindow(options),
   isOpen: (controls) => openWindows.has(controls),
   version: app.getVersion(),
@@ -832,8 +837,8 @@ app.whenReady().then(async () => {
   // Like other Mac browsers, Lit keeps running with no windows open;
   // clicking the Dock icon opens a fresh one, or the profile picker.
   // Registered after the first window so a launch-time activate cannot open
-  // a second.
-  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) newWindow() })
+  // a second. An agent's question (src/questions.js) isn't one to browse in.
+  app.on('activate', () => { if (!openWindows.size && !picker) newWindow() })
 })
 
 // The session is saved as the quit begins, before windows start closing.
