@@ -170,6 +170,12 @@ const server = http.createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(READ_PAGE)
   }
+  // A page whose image never comes, so it never finishes loading.
+  if (pathname === '/unfinished') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end('<!doctype html><title>Unfinished</title><p>Already here</p><img src="/never">')
+  }
+  if (pathname === '/never') return
   // Nothing to show: a navigation here leaves the page where it was.
   if (pathname === '/nothing') {
     response.writeHead(204)
@@ -1837,6 +1843,32 @@ test('wait_for follows rendered text and URL changes in a hidden tab', async (wi
     assert.match(textOf(await tools.call('wait_for', { urlChanged: true })), /#saved/)
     await updating.executeJavaScript("setTimeout(() => { location.href = '/page/Arrived' }, 350)")
     assert.match(textOf(await tools.call('wait_for', { urlContains: '/page/Arrived' })), /Page Title: Arrived/)
+    // Text in shadow roots, which a snapshot shows: there, but not while it
+    // or the element it is in is hidden.
+    await updating.executeJavaScript(`
+      document.body.insertAdjacentHTML('beforeend', '<div id="outer"></div>')
+      const inner = outer.attachShadow({ mode: 'open' })
+      inner.innerHTML = '<style>.unseen { color: red }</style><p hidden>Not yet</p><div style="display: contents"><b>Deep</b> inside</div>'
+    `)
+    const deep = textOf(await tools.call('wait_for', { text: 'Deep inside' }))
+    assert.match(deep, /inside/)
+    for (const unseen of ['Not yet', '.unseen']) assert.equal((await tools.call('wait_for', { text: unseen, timeoutMs: 300 })).isError, true, unseen)
+    await updating.executeJavaScript('setTimeout(() => { outer.hidden = true }, 350)')
+    assert.doesNotMatch(textOf(await tools.call('wait_for', { textGone: 'Deep inside' })), /inside/)
+    // Across a load, on a page that never finishes its own.
+    await updating.executeJavaScript("setTimeout(() => { location.href = '/unfinished' }, 350); null")
+    assert.match(textOf(await tools.call('wait_for', { text: 'Already here' })), /- Page Title: Unfinished/)
+    assert.equal(updating.isLoadingMainFrame(), true)
+    // Let go while it waits, it stops at once and lets go of the page.
+    const left = tools.call('wait_for', { text: 'Never', timeoutMs: 30_000 })
+    await sleep(300)
+    assert.equal(updating.debugger.isAttached(), true)
+    const released = realNow()
+    tools.release()
+    assert.match((await left).content[0].text, /stopped you/)
+    assert.ok(realNow() - released < 1000, 'it stops at once')
+    await sleep(500)
+    assert.equal(updating.debugger.isAttached(), false)
   } finally {
     tools.release()
   }

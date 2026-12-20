@@ -51,8 +51,8 @@ class RpcError extends Error {
 // has replied.
 function createSession({ send, serverInfo, instructions, tools, call, initialized = () => {} }) {
   let ready = false
-  // The requests the client cancelled while they were still running, which
-  // get no reply.
+  // The requests still running, by id, each with what aborts it once the
+  // client cancels it, when it gets no reply.
   const running = new Map()
 
   async function handle(method, params, signal) {
