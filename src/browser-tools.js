@@ -90,12 +90,21 @@ const WEB_PAGE = /^(https?:|about:blank$|blob:https?:)/i
 // A mistake the agent can fix, answered as the tool's error.
 class ToolError extends Error {}
 
-// How long, in milliseconds: the page may take to answer a command, a load
-// is waited for, and an action is given to start a load or change the page.
+// How long, in milliseconds: the page may take to answer a command, and a
+// load is waited for.
 const ANSWER_TIME = 10_000
 const LOAD_TIME = 15_000
-const QUIET_TIME = 80
-const REACTION_TIME = 700
+// And after an action (see settle): the page must stay unchanged once it has
+// reacted, it has to react at all, and requests it makes are waited for.
+const QUIET_TIME = 100
+const SETTLE_TIME = 300
+const REQUEST_TIME = 2_000
+// What tells that a page reacted: its elements, their attributes, styles or
+// text changed. The protocol sends these once read has asked for the DOM.
+const DOM_CHANGE = /^DOM\.(childNode|characterData|attribute|inlineStyle)/
+// The requests pages make to answer an action: data, and code to show it.
+// Not streams, pictures or beacons, which can outlast it or tell nothing.
+const ANSWERING = new Set(['XHR', 'Fetch', 'Script'])
 
 // Keys: for a name, its key code, DOM `code` and the text it types.
 const NAMED_KEYS = {
@@ -157,8 +166,10 @@ function parseKey(combo, platform = process.platform) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-// Subscribe before checking: a fast load may already have stopped. A stop
-// for a superseded load doesn't finish the one that replaced it.
+// Resolves once the page isn't loading (at once if it already isn't),
+// closes, or LOAD_TIME passes. `loaded`, a promise of a load just asked for,
+// puts off the first look until it settles, as that load may not have begun.
+// A stop while another load has taken over isn't the end.
 function loadEnd(page, loaded) {
   return new Promise((resolve) => {
     if (page.isDestroyed()) return resolve()
@@ -342,51 +353,73 @@ function createBrowserTools(agent) {
     ].filter(Boolean).join('\n')
   }
 
-  // DOM.getDocument in read already subscribed us to changes. Give a
-  // click or submission with no response yet longer to start a navigation.
-  // Typing and moving focus needn't change the tree at all.
-  async function act(tab, action, expectChange = true) {
-    const { page } = tab
-    const before = new Set(agent.tabs().map((each) => each.id))
-    const newTab = () => agent.tabs().find((each) => !before.has(each.id))
+  // Does `action` on the page and waits for what comes of it: until a load
+  // starts, or the requests it made are answered and the page has been still
+  // since. A page that shows no reaction gets SETTLE_TIME to, unless the
+  // action is `quiet`, one that seldom has any (typing, say). Nothing more
+  // is waited for once `elsewhere()`, a load the action began in another tab.
+  async function settle(page, action, quiet, elsewhere) {
     const events = page.debugger
-    let changed = !expectChange
-    let navigated = false
-    let quiet, deadline, finish
-    const react = (_event, method) => {
-      if (!['DOM.childNodeInserted', 'DOM.childNodeRemoved', 'DOM.characterDataModified'].includes(method)) return
-      changed = true
-      if (finish) {
-        clearTimeout(quiet)
-        quiet = setTimeout(finish, QUIET_TIME)
+    const requests = new Set()
+    let reacted = quiet
+    let finish = null
+    let still, idle, limit
+    const changed = () => {
+      reacted = true
+      if (!finish || requests.size) return
+      clearTimeout(still)
+      still = setTimeout(finish, QUIET_TIME)
+    }
+    const wait = () => {
+      clearTimeout(still)
+      clearTimeout(idle)
+      if (!finish || requests.size) return
+      idle = setTimeout(finish, SETTLE_TIME)
+      if (reacted) still = setTimeout(finish, QUIET_TIME)
+    }
+    const heard = (_event, method, params) => {
+      if (DOM_CHANGE.test(method)) changed()
+      else if (method === 'Network.requestWillBeSent' && ANSWERING.has(params.type)) {
+        requests.add(params.requestId)
+        wait()
+      } else if (/^Network\.loading(Finished|Failed)$/.test(method) && requests.delete(params.requestId)) {
+        reacted = true
+        wait()
       }
     }
-    const started = ({ isMainFrame, isSameDocument }) => {
-      if (isMainFrame && !isSameDocument) {
-        navigated = true
-        finish?.()
-      }
-    }
-    const closed = () => finish?.()
-    events.on('message', react)
+    let gone = false
+    const go = () => { gone = true; finish?.() }
+    const started = ({ isMainFrame, isSameDocument }) => { if (isMainFrame && !isSameDocument) go() }
+    events.on('message', heard)
     page.on('did-start-navigation', started)
-    page.on('destroyed', closed)
+    page.on('destroyed', go)
     try {
+      // Only meanwhile, as the page keeps every answer while it is on.
+      await cdp(page, 'Network.enable')
       await action()
-      if (!navigated && !page.isDestroyed() && !page.isLoadingMainFrame() && !newTab()) {
-        await new Promise((resolve) => {
-          finish = resolve
-          deadline = setTimeout(resolve, REACTION_TIME)
-          if (changed) quiet = setTimeout(resolve, QUIET_TIME)
-        })
-      }
+      if (gone || elsewhere()) return
+      await new Promise((resolve) => {
+        finish = resolve
+        limit = setTimeout(resolve, REQUEST_TIME)
+        wait()
+      })
     } finally {
-      clearTimeout(quiet)
-      clearTimeout(deadline)
-      events.removeListener('message', react)
+      for (const timer of [still, idle, limit]) clearTimeout(timer)
+      events.removeListener('message', heard)
       page.removeListener('did-start-navigation', started)
-      page.removeListener('destroyed', closed)
+      page.removeListener('destroyed', go)
+      cdp(page, 'Network.disable').catch(() => {})
     }
+  }
+
+  // Does `action` on the tab, waits for what comes of it (see settle) and
+  // for a load, then answers the snapshot of the current tab: a tab the
+  // action opened, made current, else the same one.
+  async function act(tab, action, quiet = false) {
+    const before = new Set(agent.tabs().map((each) => each.id))
+    const newTab = () => agent.tabs().find((each) => !before.has(each.id) && !each.page.isDestroyed())
+    // A tab opened blank is yet to be sent somewhere by this page.
+    await settle(tab.page, action, quiet, () => newTab()?.page.isLoadingMainFrame())
     const opened = newTab()
     if (opened) agent.select(opened.id)
     const now = agent.current()
@@ -507,7 +540,7 @@ function createBrowserTools(agent) {
       if (typeof text !== 'string') throw new ToolError('Give the text to type.')
       const tab = current()
       const node = nodeOf(tab.page, name)
-      return reply(await act(tab, () => type(tab.page, node, text, submit === true), submit === true))
+      return reply(await act(tab, () => type(tab.page, node, text, submit === true), submit !== true))
     },
     async press({ key, ref: name }) {
       parseKey(key)
@@ -519,7 +552,8 @@ function createBrowserTools(agent) {
           stillThere(tab.page)
         }
         await press(tab.page, key)
-      }, /(^|\+)(Enter|Space| )$/i.test(key)))
+      // Those two press buttons and send forms, as a click does.
+      }, !/(^|\+)(Enter|Space| )$/i.test(key)))
     },
     async screenshot() {
       const { page } = current()

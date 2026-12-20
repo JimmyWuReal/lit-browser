@@ -236,7 +236,7 @@ test('a content change settles early, after the last change, and leaves no liste
   page.debugger.emit('message', {}, 'DOM.childNodeInserted')
   t.mock.timers.tick(60)
   page.debugger.emit('message', {}, 'DOM.characterDataModified')
-  t.mock.timers.tick(50)
+  t.mock.timers.tick(60)
   await new Promise(setImmediate)
   assert.equal(page.sent('Accessibility.getFullAXTree').length, 1)
   t.mock.timers.tick(100)
@@ -244,6 +244,63 @@ test('a content change settles early, after the last change, and leaves no liste
   assert.equal(page.debugger.listenerCount('message'), 0)
   assert.equal(page.listenerCount('did-start-navigation'), 0)
   assert.equal(page.listenerCount('destroyed'), 0)
+})
+
+test('requests an action makes are waited for, then the page’s answer to them, though not forever', async (t) => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  text(await tools.call('open', { url: 'https://example.com/' }))
+  const { page } = agent.current()
+  const reads = () => page.sent('Accessibility.getFullAXTree').length
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const tick = async (ms) => { t.mock.timers.tick(ms); await new Promise(setImmediate) }
+  const say = (method, params) => page.debugger.emit('message', {}, method, params)
+
+  // Already changed ('Signing in…'), it is still waiting for its answer.
+  let action = tools.call('press', { key: 'Enter' })
+  await new Promise(setImmediate)
+  say('Network.requestWillBeSent', { requestId: '1', type: 'Fetch' })
+  say('DOM.characterDataModified', {})
+  await tick(900)
+  assert.equal(reads(), 1)
+  say('Network.loadingFinished', { requestId: '1' })
+  await tick(50)
+  // What it asks for next counts as well; a picture doesn't.
+  say('Network.requestWillBeSent', { requestId: '2', type: 'XHR' })
+  say('Network.requestWillBeSent', { requestId: '3', type: 'Image' })
+  await tick(500)
+  assert.equal(reads(), 1)
+  say('Network.loadingFailed', { requestId: '2' })
+  await tick(100)
+  text(await action)
+  assert.equal(reads(), 2)
+  // One that never ends holds it up only so long.
+  action = tools.call('press', { key: 'Enter' })
+  await new Promise(setImmediate)
+  say('Network.requestWillBeSent', { requestId: '4', type: 'Fetch' })
+  await tick(1900)
+  assert.equal(reads(), 2)
+  await tick(100)
+  text(await action)
+  assert.equal(page.sent('Network.enable').length, page.sent('Network.disable').length)
+})
+
+test('a page that shows no reaction to a click gets a while to, and one typed in less', async (t) => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  text(await tools.call('open', { url: 'https://example.com/' }))
+  const { page } = agent.current()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const [key, ms] of [['Enter', 300], ['Tab', 100]]) {
+    const reads = page.sent('Accessibility.getFullAXTree').length
+    const action = tools.call('press', { key })
+    await new Promise(setImmediate)
+    t.mock.timers.tick(ms - 1)
+    await new Promise(setImmediate)
+    assert.equal(page.sent('Accessibility.getFullAXTree').length, reads, key)
+    t.mock.timers.tick(1)
+    text(await action)
+  }
 })
 
 test('an already idle open and a refused navigation need no later stop event', async () => {
