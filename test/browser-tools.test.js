@@ -97,7 +97,7 @@ const text = (result) => {
 }
 
 test('the tools are described for MCP, each with an object schema', () => {
-  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'type', 'press', 'screenshot'])
   for (const tool of TOOLS) {
     assert.equal(tool.inputSchema.type, 'object')
     assert.ok(tool.description.length > 20)
@@ -543,4 +543,156 @@ test('parseKey turns a key and its modifiers into a key event', () => {
   assert.throws(() => parseKey('Hyper+a'), /isn’t a modifier/)
   assert.throws(() => parseKey('Explode'), /isn’t a key/)
   assert.throws(() => parseKey(''), /key to press/)
+})
+
+// Stand-in answers for wait_for's look at the page's text: `shows(text)`
+// says what it finds (see SHOWS_TEXT).
+const textAnswers = (shows) => ({
+  'Page.getFrameTree': { frameTree: { frame: { id: 'main' } } },
+  'Page.createIsolatedWorld': { executionContextId: 7 },
+  'Runtime.callFunctionOn': async (params) => {
+    assert.equal(params.executionContextId, 7)
+    return { result: { value: await shows(params.arguments[0].value) } }
+  },
+})
+// The agent's one tab, open and never snapshotted, and the tools for it.
+function waiting(answers) {
+  const agent = fakeAgent(answers)
+  const tools = createBrowserTools(agent)
+  return { agent, tools, page: agent.open('https://example.com/').page }
+}
+const listeners = (page) => ['destroyed', 'did-navigate'].map((name) => page.listenerCount(name))
+
+test('wait_for takes exactly one condition and a bounded time', async () => {
+  const { tools, page } = waiting()
+  for (const args of [{}, { text: ' ' }, { textGone: 1 }, { urlChanged: false }, { urlContains: '' }, { text: 'x', textGone: 'y' }, { text: 'x', script: 'alert()' }]) {
+    const result = await tools.call('wait_for', args)
+    assert.equal(result.isError, true)
+    assert.match(result.content[0].text, /exactly one/)
+  }
+  for (const timeoutMs of [0, -1, 30_001, 1.2, '100', null]) {
+    const result = await tools.call('wait_for', { text: 'x', timeoutMs })
+    assert.match(result.content[0].text, /^timeoutMs is a whole number from 1 to 30000/)
+  }
+  assert.deepEqual(page.commands, [])
+})
+
+test('wait_for looks for text as data, and reads the page only once it holds', async () => {
+  const looked = []
+  const shown = [null, false, true, null, true, false]
+  const { tools, page } = waiting(textAnswers((text) => { looked.push(text); return shown.shift() }))
+  const reply = text(await tools.call('wait_for', { text: ' Order\n  "ready" ' }))
+  assert.match(reply, /- button "Go" \[ref=e2\]/)
+  assert.deepEqual(looked, Array(3).fill('Order "ready"'))
+  assert.equal(page.sent('Accessibility.getFullAXTree').length, 1)
+  assert.ok(page.sent('Runtime.callFunctionOn').every(({ functionDeclaration }) => !functionDeclaration.includes('ready"')))
+  // Its refs are the latest, and it leaves nothing behind but the tools' own
+  // listener.
+  assert.deepEqual(listeners(page), [0, 1])
+  // A document still being read shows nothing yet, which isn't text gone.
+  text(await tools.call('wait_for', { textGone: 'Loading' }))
+  assert.equal(looked.length, 6)
+  text(await tools.call('click', { ref: 'e2' }))
+})
+
+test('wait_for follows the address without asking the page', async () => {
+  const { tools, page } = waiting()
+  const changed = tools.call('wait_for', { urlChanged: true })
+  await new Promise(setImmediate)
+  assert.deepEqual(page.commands, [])
+  page.url = 'https://example.com/#saved'
+  assert.match(text(await changed), /- Page URL: https:\/\/example\.com\/#saved/)
+  assert.match(text(await tools.call('wait_for', { urlContains: '#saved' })), /#saved/)
+})
+
+test('wait_for looks again when the page goes to another document under it', async () => {
+  let looks = 0
+  let reads = 0
+  const { tools, page } = waiting({
+    ...textAnswers(() => {
+      if (++looks === 1) throw new Error('Cannot find context with specified id')
+      if (looks === 2) throw new Error('Execution context was destroyed.')
+      return true
+    }),
+    'Accessibility.getFullAXTree': () => {
+      if (++reads === 1) page.emit('did-navigate')
+      return FAKE_ANSWERS['Accessibility.getFullAXTree']
+    },
+  })
+  assert.match(text(await tools.call('wait_for', { text: 'Hello' })), /button "Go"/)
+  assert.deepEqual([looks, reads], [4, 2])
+})
+
+test('wait_for isn’t held up by a page that keeps changing its own address', async () => {
+  let reads = 0
+  const { tools, page } = waiting({
+    ...textAnswers(() => true),
+    'Accessibility.getFullAXTree': () => {
+      page.url = `https://example.com/#${++reads}`
+      page.emit('did-navigate-in-page')
+      return FAKE_ANSWERS['Accessibility.getFullAXTree']
+    },
+  })
+  text(await tools.call('wait_for', { text: 'Hello' }))
+  assert.equal(reads, 1)
+  // But one that leaves the address waited for, as it is read, is.
+  const left = await tools.call('wait_for', { urlContains: '#1', timeoutMs: 300 })
+  assert.match(left.content[0].text, /^Timed out/)
+  assert.equal(reads, 2)
+})
+
+test('wait_for gives a loading page a little longer, not for ever', async () => {
+  const { tools, page } = waiting(textAnswers(() => true))
+  page.loading = true
+  const started = performance.now()
+  text(await tools.call('wait_for', { text: 'Hello', timeoutMs: 1200 }))
+  assert.ok(performance.now() - started >= 300)
+  assert.equal(page.sent('Accessibility.getFullAXTree').length, 1)
+})
+
+test('wait_for gives up in time, even on a page that never answers', async () => {
+  const never = waiting(textAnswers(() => false))
+  const missing = await never.tools.call('wait_for', { text: 'Done', timeoutMs: 50 })
+  assert.equal(missing.isError, true)
+  assert.equal(missing.content[0].text, 'Timed out after 50 ms waiting for text "Done".')
+  const stuck = waiting(textAnswers(() => new Promise(() => {})))
+  assert.match((await stuck.tools.call('wait_for', { textGone: 'Busy', timeoutMs: 50 })).content[0].text, /textGone "Busy"\. The page was still busy; a dialog/)
+  // A snapshot that comes too late leaves no refs of its own.
+  const late = Promise.withResolvers()
+  const slow = waiting({ 'Accessibility.getFullAXTree': () => late.promise })
+  assert.equal((await slow.tools.call('wait_for', { urlContains: 'example', timeoutMs: 50 })).isError, true)
+  late.resolve(FAKE_ANSWERS['Accessibility.getFullAXTree'])
+  await new Promise(setImmediate)
+  assert.match((await slow.tools.call('click', { ref: 'e2' })).content[0].text, /no e2/)
+})
+
+test('wait_for stops at once when cancelled, let go, or its tab goes', { timeout: 3000 }, async () => {
+  const file = 'file:///Users/someone/notes.txt'
+  for (const [stop, said] of [
+    [({ cancel }) => cancel.abort(), /^Cancelled\.$/],
+    [({ tools }) => tools.release(), /stopped you/],
+    [({ page }) => { page.destroyed = true; page.emit('destroyed') }, /^The tab closed\.$/],
+    [({ page, answer }) => { page.url = file; answer.resolve(true) }, /isn’t on the web/],
+    [({ agent, answer }) => { agent.open('https://other.example/'); answer.resolve(true) }, /no longer your current one/],
+  ]) {
+    const answer = Promise.withResolvers()
+    const it = waiting(textAnswers(() => answer.promise))
+    const cancel = new AbortController()
+    const result = it.tools.call('wait_for', { text: 'Done', timeoutMs: 30_000 }, cancel.signal)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const sent = it.page.commands.length
+    stop({ ...it, answer, cancel })
+    const { isError, content } = await result
+    assert.equal(isError, true)
+    assert.match(content[0].text, said)
+    assert.doesNotMatch(content[0].text, /notes\.txt/)
+    answer.resolve(true)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    assert.equal(it.page.commands.length, sent, 'nothing more is sent')
+    assert.equal(it.page.listenerCount('destroyed'), 0)
+  }
+  // Cancelled before it starts, it asks nothing.
+  const { tools, page } = waiting()
+  assert.match((await tools.call('wait_for', { urlContains: 'example' }, AbortSignal.abort())).content[0].text, /Cancelled/)
+  assert.deepEqual(page.commands, [])
 })

@@ -172,6 +172,12 @@ const server = http.createServer((request, response) => {
   }
   // An answer that takes longer than a page takes to settle.
   if (pathname === '/slow') return setTimeout(() => response.end('ok'), 500)
+  // A page whose image never comes, so it never finishes loading.
+  if (pathname === '/unfinished') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end('<!doctype html><title>Unfinished</title><p>Already here</p><img src="/never">')
+  }
+  if (pathname === '/never') return
   // Nothing to show: a navigation here leaves the page where it was.
   if (pathname === '/nothing') {
     response.writeHead(204)
@@ -1820,6 +1826,62 @@ test('with two profiles, the Dock icon and New Window open the profile picker, w
   await closeWindow(plain)
 })
 
+test('wait_for follows rendered text and URL changes in a hidden tab', async (win) => {
+  const { createBrowserTools } = require('../src/browser-tools')
+  const tab = await visit(win, 'Updating')
+  const updating = await pageAt(tab.url)
+  const tools = createBrowserTools({ current: () => ({ id: tab.id, page: updating }), describeError: () => null })
+  try {
+    // A hidden page updates without an action. Its own getter can't
+    // counterfeit a match, nor can the hidden text left in the DOM.
+    await updating.executeJavaScript(`
+      Object.defineProperty(HTMLElement.prototype, 'innerText', { get: () => 'Counterfeit' })
+      const statusLine = document.createElement('button')
+      document.body.append(statusLine)
+      setTimeout(() => { statusLine.textContent = 'Order   ready' }, 350)
+    `)
+    const ready = textOf(await tools.call('wait_for', { text: 'Order ready' }))
+    assert.ok(refOf(ready, 'button "Order ready"'))
+    await updating.executeJavaScript('setTimeout(() => { statusLine.hidden = true }, 350)')
+    assert.doesNotMatch(textOf(await tools.call('wait_for', { textGone: 'Order ready' })), /Order ready/)
+    const missing = await tools.call('wait_for', { text: 'Order ready', timeoutMs: 250 })
+    assert.equal(missing.isError, true)
+    assert.match(missing.content[0].text, /Timed out after 250 ms/)
+    await updating.executeJavaScript("setTimeout(() => { location.hash = 'saved' }, 350)")
+    assert.match(textOf(await tools.call('wait_for', { urlChanged: true })), /#saved/)
+    await updating.executeJavaScript("setTimeout(() => { location.href = '/page/Arrived' }, 350)")
+    assert.match(textOf(await tools.call('wait_for', { urlContains: '/page/Arrived' })), /Page Title: Arrived/)
+    // Text in shadow roots, which a snapshot shows: there, but not while it
+    // or the element it is in is hidden.
+    await updating.executeJavaScript(`
+      document.body.insertAdjacentHTML('beforeend', '<div id="outer"></div>')
+      const inner = outer.attachShadow({ mode: 'open' })
+      inner.innerHTML = '<style>.unseen { color: red }</style><p hidden>Not yet</p><div style="display: contents"><b>Deep</b> inside</div>'
+    `)
+    const deep = textOf(await tools.call('wait_for', { text: 'Deep inside' }))
+    assert.match(deep, /inside/)
+    for (const unseen of ['Not yet', '.unseen']) assert.equal((await tools.call('wait_for', { text: unseen, timeoutMs: 300 })).isError, true, unseen)
+    await updating.executeJavaScript('setTimeout(() => { outer.hidden = true }, 350)')
+    assert.doesNotMatch(textOf(await tools.call('wait_for', { textGone: 'Deep inside' })), /inside/)
+    // Across a load, on a page that never finishes its own.
+    await updating.executeJavaScript("setTimeout(() => { location.href = '/unfinished' }, 350); null")
+    assert.match(textOf(await tools.call('wait_for', { text: 'Already here' })), /- Page Title: Unfinished/)
+    assert.equal(updating.isLoadingMainFrame(), true)
+    // Let go while it waits, it stops at once and lets go of the page.
+    const left = tools.call('wait_for', { text: 'Never', timeoutMs: 30_000 })
+    await sleep(300)
+    assert.equal(updating.debugger.isAttached(), true)
+    const released = realNow()
+    tools.release()
+    assert.match((await left).content[0].text, /stopped you/)
+    assert.ok(realNow() - released < 1000, 'it stops at once')
+    await sleep(500)
+    assert.equal(updating.debugger.isAttached(), false)
+  } finally {
+    tools.release()
+  }
+})
+
 test('an agent drives tabs of its own through the MCP bridge, until Stop lets it go', async (win) => {
   const socket = path.join(userData, 'agent.sock')
   // Off by default: nothing listens, and the bridge says why.
@@ -1845,7 +1907,7 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(result.serverInfo.name, 'lit')
     client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
     const { result: { tools } } = await client.request('tools/list')
-    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'type', 'press', 'screenshot'])
     assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
 
     // The first tool asks the person; the page opens in a window of the
@@ -1925,7 +1987,9 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     // latest snapshot.
     const reloaded = textOf(await client.call('navigate', { url: `${base}/agent` }))
     assert.match(reloaded, /Count: 0/)
-    const pressed = textOf(await client.call('press', { ref: refOf(reloaded, 'textbox "Name"'), key: 'Enter' }))
+    const counted = textOf(await client.call('wait_for', { text: 'Count: 0' }))
+    assert.match(counted, /Count: 0/)
+    const pressed = textOf(await client.call('press', { ref: refOf(counted, 'textbox "Name"'), key: 'Enter' }))
     assert.match(pressed, /- Page URL: .*\/page\/Greeted\?name=old/)
     const stale = await client.call('click', { ref: 'e999' })
     assert.equal(stale.isError, true)

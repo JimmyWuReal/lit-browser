@@ -24,7 +24,12 @@
 //                   would (a search for anything that isn't one)
 //   describeError(tab)  what went wrong loading the tab's page, or null
 // Nothing here reads Lit's saved passwords, addresses or cards.
+const { setTimeout: delay } = require('node:timers/promises')
 const { snapshot, metadataOf } = require('./snapshot')
+
+// How long, in milliseconds, wait_for waits unless told, and at most.
+const DEFAULT_WAIT = 5000
+const MAX_WAIT = 30_000
 
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
 const ref = { type: 'string', description: 'The element’s ref from the latest snapshot, such as e12.' }
@@ -52,6 +57,18 @@ const TOOLS = [
     name: 'snapshot',
     description: 'Answers the current tab’s page as an accessibility tree: each element’s role, name and state, with a ref to click, type or press keys on. Refs hold until the next snapshot. A long page is cut; give `from` to read on.',
     inputSchema: object({ from: { type: 'integer', minimum: 1, description: 'The line to start at, as a cut snapshot says. Leave it out for the top.' } }),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'wait_for',
+    description: 'Waits in the current tab and returns a fresh snapshot. Give exactly one condition. Matches are literal and case-sensitive, with runs of spaces and line breaks in text taken as one space. Text is what the page shows, offscreen too, but not field values, names given only by attributes, or what is inside frames.',
+    inputSchema: object({
+      text: { type: 'string', description: 'Text to wait for on the page.' },
+      textGone: { type: 'string', description: 'Text to wait for the page to stop showing.' },
+      urlContains: { type: 'string', description: 'Part of the address to wait for.' },
+      urlChanged: { type: 'boolean', description: 'True to wait for a different URL from when the wait starts.' },
+      timeoutMs: { type: 'integer', minimum: 1, maximum: MAX_WAIT, default: DEFAULT_WAIT, description: 'How long to wait at most, in milliseconds, the snapshot included.' },
+    }),
     annotations: { readOnlyHint: true },
   },
   {
@@ -89,6 +106,8 @@ const WEB_PAGE = /^(https?:|about:blank$|blob:https?:)/i
 
 // A mistake the agent can fix, answered as the tool's error.
 class ToolError extends Error {}
+// One about an element, or a script's place, no longer on the page.
+class GoneError extends ToolError {}
 
 // How long, in milliseconds: the page may take to answer a command, and a
 // load is waited for.
@@ -105,6 +124,10 @@ const DOM_CHANGE = /^DOM\.(childNode|characterData|attribute|inlineStyle)/
 // The requests pages make to answer an action: data, and code to show it.
 // Not streams, pictures or beacons, which can outlast it or tell nothing.
 const ANSWERING = new Set(['XHR', 'Fetch', 'Script'])
+// How often wait_for looks, and how long it lets a page that already has
+// what it waits for go on loading.
+const POLL_TIME = 200
+const LOAD_GRACE = 1000
 
 // Keys: for a name, its key code, DOM `code` and the text it types.
 const NAMED_KEYS = {
@@ -239,12 +262,40 @@ const COVERED_BY = `function (hit) {
   return '<' + element.localName + named.join('') + '>'
 }`
 
+// Run in a world of Lit's own, which the page's scripts can't reach, for
+// wait_for: null while the document is still being read, else whether the
+// page shows `text` (its spaces already collapsed).
+const SHOWS_TEXT = `function (text) {
+  if (document.readyState === 'loading') return null
+  // innerText is what is shown, but reads all of an element that isn't drawn.
+  const shown = (node) => {
+    if (node.nodeType === 3) return node.data
+    if (node.nodeType !== 1) return ''
+    if (node.checkVisibility()) return node.innerText ?? node.textContent
+    return getComputedStyle(node).display === 'contents' ? [...node.childNodes].map(shown).join('') : ''
+  }
+  const has = (string) => string.replace(/\\s+/g, ' ').includes(text)
+  if (has(shown(document.body || document.documentElement))) return true
+  // Nor does it read shadow roots, which a snapshot does.
+  const roots = [document]
+  for (const root of roots) {
+    for (const element of root.querySelectorAll('*')) {
+      if (!element.shadowRoot || !element.checkVisibility()) continue
+      if (has([...element.shadowRoot.childNodes].map(shown).join(''))) return true
+      roots.push(element.shadowRoot)
+    }
+  }
+  return false
+}`
+
 function createBrowserTools(agent) {
   // The pages it has attached to, to let go of (release), and each page's
   // refs from its latest snapshot.
   const attached = new Set()
   const refsOf = new WeakMap()
-  // Once released, a tool still running sends nothing more.
+  // Once released, a tool still running sends nothing more, and one
+  // waiting stops.
+  const disconnected = new AbortController()
   let released = false
 
   // A DevTools protocol command to the page. The first attaches, and makes
@@ -275,7 +326,7 @@ function createBrowserTools(agent) {
       return answer
     } catch (error) {
       if (error instanceof ToolError) throw error
-      if (/no node|node .*not found|could not find node|cannot find context/i.test(error.message)) throw new ToolError('That element is no longer on the page. Take a new snapshot.')
+      if (/no node|node .*not found|could not find node|cannot find context/i.test(error.message)) throw new GoneError('That element is no longer on the page. Take a new snapshot.')
       throw error
     }
   }
@@ -330,13 +381,16 @@ function createBrowserTools(agent) {
     if (!refsOf.has(page)) throw new ToolError('The page changed before Lit could act on it. Take a new snapshot.')
   }
 
-  // The tab's page as text, its refs kept for the actions that follow.
-  async function read(tab, note = '', from = 1) {
+  // The tab's page as text, its refs kept for the actions that follow. With
+  // `stable`, answers null, keeping the refs there were, if that says the
+  // page moved on as it was read.
+  async function read(tab, note = '', from = 1, stable) {
     const { page } = readable(tab)
     const [{ nodes }, { root }] = await Promise.all([
       cdp(page, 'Accessibility.getFullAXTree'),
       cdp(page, 'DOM.getDocument', { depth: -1, pierce: true }),
     ])
+    if (stable && !stable()) return null
     const { text, refs } = snapshot(nodes, metadataOf(root, root.baseURL || page.getURL()), from)
     refsOf.set(page, refs)
     const error = agent.describeError(tab)
@@ -483,7 +537,100 @@ function createBrowserTools(agent) {
 
   const reply = (text) => ({ content: [{ type: 'text', text }] })
 
+  // Whether the page shows `text`, or null while it can't be told yet.
+  async function showsText(page, text) {
+    const { frameTree } = await cdp(page, 'Page.getFrameTree')
+    // The same world each time, until the page goes to another document.
+    const { executionContextId } = await cdp(page, 'Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'lit-wait' })
+    const { result } = await cdp(page, 'Runtime.callFunctionOn', { functionDeclaration: SHOWS_TEXT, executionContextId, arguments: [{ value: text }], returnByValue: true })
+    return result?.value ?? null
+  }
+
+  // Looks at the current tab's address, or text, every POLL_TIME until the
+  // one condition holds, then answers a snapshot of that same document. All
+  // of it, the snapshot included, is done or given up within `timeoutMs`,
+  // and at once if the tab closes, the agent stops or `signal` aborts.
+  async function waitFor(args, signal) {
+    const { timeoutMs = DEFAULT_WAIT, ...condition } = args
+    const [[key, value] = [], ...others] = Object.entries(condition)
+    const valid = key === 'urlChanged' ? value === true
+      : ['text', 'textGone', 'urlContains'].includes(key) && typeof value === 'string' && value.trim()
+    if (!valid || others.length) throw new ToolError('Give exactly one of text, textGone or urlContains (some text), or urlChanged: true.')
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_WAIT) throw new ToolError(`timeoutMs is a whole number from 1 to ${MAX_WAIT}.`)
+    const tab = current()
+    const { page } = tab
+    const start = page.getURL()
+    const text = String(value).trim().replace(/\s+/g, ' ')
+    // Whether the address is as asked, when that is what is waited for.
+    const atAddress = () => (key === 'urlChanged' ? page.getURL() !== start : key !== 'urlContains' || page.getURL().includes(value.trim()))
+    const holds = async () => (key.startsWith('url') ? atAddress() : await showsText(page, text) === (key === 'text'))
+
+    const over = new AbortController()
+    const ended = AbortSignal.any([over.signal, disconnected.signal, ...(signal ? [signal] : [])])
+    const stopIfEnded = () => { if (ended.aborted) throw over.signal.reason ?? new ToolError('Cancelled.') }
+    // The wait is long enough for the person to take the tab elsewhere.
+    const stillTheirs = () => {
+      stopIfEnded()
+      if (agent.current()?.page !== page) throw new ToolError('The tab you were waiting in is no longer your current one.')
+      onWeb(page)
+    }
+    // Whether it is the page that is being waited on, to say if it never
+    // answered, and how many documents it has been through. (Going to
+    // another address in the same document leaves its refs good.)
+    let asking = false
+    let documents = 0
+    const moved = () => { documents++ }
+    const closed = () => over.abort(new ToolError('The tab closed.'))
+    const timer = setTimeout(() => {
+      over.abort(new ToolError(`Timed out after ${timeoutMs} ms waiting for ${key} ${JSON.stringify(value).slice(0, 120)}.${asking ? ' The page was still busy; a dialog in Lit may be waiting for the person using it.' : ''}`))
+    }, timeoutMs)
+    page.on('did-navigate', moved)
+    page.on('destroyed', closed)
+
+    async function look() {
+      // Since when the condition has held.
+      let since = null
+      for (;;) {
+        stillTheirs()
+        const before = documents
+        const stable = () => { stillTheirs(); return documents === before && atAddress() }
+        asking = true
+        try {
+          if (await holds() && stable()) {
+            since ??= performance.now()
+            // A page still loading gets a little longer to fill in, but one
+            // that never finishes isn't waited for.
+            if (!page.isLoadingMainFrame() || performance.now() - since >= Math.min(LOAD_GRACE, timeoutMs / 4)) {
+              const snapshot = await read(tab, '', 1, stable)
+              if (snapshot) return reply(snapshot)
+            }
+          } else {
+            since = null
+          }
+        } catch (error) {
+          stillTheirs()
+          // Asked as the page went to another document: look again there.
+          if (error instanceof ToolError && !(error instanceof GoneError)) throw error
+          since = null
+        }
+        asking = false
+        await delay(POLL_TIME, undefined, { signal: ended })
+      }
+    }
+    try {
+      return await Promise.race([look(), new Promise((_resolve, reject) => {
+        ended.addEventListener('abort', () => { try { stopIfEnded() } catch (error) { reject(error) } }, { once: true })
+      })])
+    } finally {
+      clearTimeout(timer)
+      page.removeListener('did-navigate', moved)
+      page.removeListener('destroyed', closed)
+      over.abort()
+    }
+  }
+
   const handlers = {
+    wait_for: waitFor,
     async tabs({ select, close }) {
       if (select !== undefined && !agent.select(select)) throw new ToolError(`You have no tab ${select}.`)
       const closed = close === undefined ? null : await agent.close(close)
@@ -559,13 +706,13 @@ function createBrowserTools(agent) {
   // Runs tool `name`, answering an MCP tool result: { content, isError? }.
   // Released, it does nothing, and a tool still running answers nothing it
   // found.
-  async function call(name, args) {
+  async function call(name, args, signal) {
     const stopped = { content: [{ type: 'text', text: 'Lit stopped you.' }], isError: true }
     if (released) return stopped
     const handler = Object.hasOwn(handlers, name) ? handlers[name] : null
     if (!handler) return { content: [{ type: 'text', text: `Lit has no tool ${name}.` }], isError: true }
     try {
-      const result = await handler(args && typeof args === 'object' ? args : {})
+      const result = await handler(args && typeof args === 'object' ? args : {}, signal)
       return released ? stopped : result
     } catch (error) {
       if (released) return stopped
@@ -576,6 +723,7 @@ function createBrowserTools(agent) {
   // Lets go of every page it attached to, as the agent stops, for good.
   function release() {
     released = true
+    disconnected.abort()
     for (const page of attached) {
       try {
         if (!page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach()

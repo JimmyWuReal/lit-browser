@@ -293,6 +293,7 @@ An agent can’t use your other tabs or windows, private windows, Lit’s own pa
 | `open` | Opens a new tab on an address (or a search with the profile’s engine) and makes it current |
 | `navigate` | Loads an address in the current tab |
 | `snapshot` | The page as an accessibility tree, as Playwright MCP gives it: each element’s role, name and state, with a ref such as `e12`, and where each link goes; a long page is cut, and `from` reads on from a line |
+| `wait_for` | Waits until the page shows `text`, stops showing it (`textGone`), or its address holds `urlContains` or is no longer what it was (`urlChanged`), one of them at a time, then answers a fresh snapshot. It gives up after `timeoutMs` (5 seconds unless given, 30 at most). Text is matched as the page shows it, case included, offscreen and in open shadow roots too, but not what is in fields or frames |
 | `click` | Clicks an element, by ref, in its middle once it is in view; refused, saying what is in the way, if something covers it |
 | `type` | Replaces a field’s text, by ref, or picks the option of a select; `submit` presses Enter after (for a select, submits its form) |
 | `press` | Presses a key (`Enter`, `Shift+Tab`, `Meta+a`) on an element, by ref, or on whatever has focus |
