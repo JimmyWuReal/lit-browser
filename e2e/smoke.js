@@ -157,6 +157,16 @@ const server = http.createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end('<!doctype html><title>Sign in by email</title><form action="/login"><input id="email" type="email" autocomplete="email"><button>Next</button></form>')
   }
+  // A menu that shows on hover, and a list taller than the box it scrolls
+  // in, on a page that scrolls too.
+  if (pathname === '/wheel') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end(`<!doctype html><title>Wheel</title>
+      <style>body { height: 300vh } button:not(:hover) + span { display: none }</style>
+      <button>Menu</button><span>Hover choices</span>
+      <div style="width: 140px; height: 100px; overflow: auto" onscroll="document.title = 'Rows ' + this.scrollTop">
+        <ul aria-label="Rows" style="margin: 0; height: 800px"><li>First</ul></div>`)
+  }
   if (pathname === '/agent') {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(AGENT_PAGE)
@@ -1930,7 +1940,7 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(result.serverInfo.name, 'lit')
     client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
     const { result: { tools } } = await client.request('tools/list')
-    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'type', 'fill', 'press', 'screenshot'])
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'hover', 'scroll', 'type', 'fill', 'press', 'screenshot'])
     assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
 
     // The first tool asks the person; the page opens in a window of the
@@ -1981,6 +1991,23 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     const greeted = textOf(await client.call('type', { ref: refOf(picked, 'textbox "Name"'), text: 'Ada Lovelace', submit: true }))
     assert.match(greeted, /- Page Title: Greeted/)
     assert.match(greeted, /name=Ada\+Lovelace/)
+    // Hover reveals content. Wheel input over a ref reaches the inner
+    // list, while an untargeted wheel reaches the page at its centre.
+    const wheel = textOf(await client.call('navigate', { url: `${base}/wheel` }))
+    assert.doesNotMatch(wheel, /Hover choices/)
+    const hovered = textOf(await client.call('hover', { ref: refOf(wheel, 'button "Menu"') }))
+    assert.match(hovered, /Hover choices/)
+    const rows = textOf(await client.call('scroll', { ref: refOf(hovered, 'list "Rows"'), distance: 120 }))
+    assert.match(rows, /- Page Title: Rows 120/)
+    // Left to itself, most of the box, not of the list in it.
+    assert.match(textOf(await client.call('scroll', { ref: refOf(rows, 'list "Rows"') })), /- Page Title: Rows 200/)
+    const wheelPage = await pageAt(`${base}/wheel`)
+    assert.equal(await wheelPage.executeJavaScript('scrollY'), 0)
+    textOf(await client.call('scroll', { distance: 200 }))
+    assert.equal(await wheelPage.executeJavaScript('scrollY'), 200)
+    // Sideways where nothing scrolls is no swipe back, as a person's is.
+    const sideways = textOf(await client.call('scroll', { direction: 'left', distance: 1000 }))
+    assert.match(sideways, /- Page URL: .*\/wheel\n/)
     // A select's form is sent by submitting it, not by Enter.
     const sized = textOf(await client.call('navigate', { url: `${base}/agent` }))
     const sent = textOf(await client.call('type', { ref: refOf(sized, 'combobox "Size"'), text: 'L', submit: true }))

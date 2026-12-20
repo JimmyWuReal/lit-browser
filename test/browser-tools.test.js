@@ -51,7 +51,8 @@ const FAKE_ANSWERS = {
   'Page.getLayoutMetrics': { cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } },
   'DOM.getNodeForLocation': { backendNodeId: 30 },
   'DOM.resolveNode': ({ backendNodeId }) => ({ object: { objectId: `object-${backendNodeId}` } }),
-  'Runtime.callFunctionOn': { result: { value: { ready: true } } },
+  'DOM.describeNode': ({ objectId }) => ({ node: { backendNodeId: Number(objectId.split('-')[1]) } }),
+  'Runtime.callFunctionOn': ({ objectId }) => ({ result: { objectId, value: { ready: true } } }),
 }
 
 // An agent with tabs of stand-in pages; `open` loads at once.
@@ -97,7 +98,7 @@ const text = (result) => {
 }
 
 test('the tools are described for MCP, each with an object schema', () => {
-  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'type', 'fill', 'press', 'screenshot'])
+  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'hover', 'scroll', 'type', 'fill', 'press', 'screenshot'])
   for (const tool of TOOLS) {
     assert.equal(tool.inputSchema.type, 'object')
     assert.ok(tool.description.length > 20)
@@ -172,6 +173,82 @@ test('a click on an element under another is refused, saying what is over it', a
   assert.equal(refused.isError, true)
   assert.match(refused.content[0].text, /couldn’t tell what is at/)
   assert.deepEqual(unknown.list[0].page.sent('Input.dispatchMouseEvent').map(({ type }) => type), ['mouseMoved'])
+})
+
+test('hover moves the pointer to the element’s middle, and presses nothing', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  text(await tools.call('hover', { ref: 'e2' }))
+  assert.deepEqual(page.sent('DOM.scrollIntoViewIfNeeded'), [{ backendNodeId: 30 }])
+  assert.deepEqual(page.sent('Input.dispatchMouseEvent').map(({ type, x, y }) => [type, x, y]), [['mouseMoved', 20, 30]])
+  // Under something else, it says what has the pointer instead.
+  const covered = fakeAgent({ 'DOM.getNodeForLocation': { backendNodeId: 99 }, 'Runtime.callFunctionOn': { result: { value: '<div class="menu">' } } })
+  const coveredTools = createBrowserTools(covered)
+  await coveredTools.call('open', { url: 'https://example.com/' })
+  assert.match((await coveredTools.call('hover', { ref: 'e2' })).content[0].text, /would take the pointer: <div class="menu">/)
+  assert.match((await tools.call('hover', { ref: 'e9' })).content[0].text, /no e9/)
+})
+
+test('scroll turns the wheel over the page or a ref and answers a snapshot', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  assert.match(text(await tools.call('scroll')), /- heading "Hello"/)
+  text(await tools.call('scroll', { direction: 'left', distance: 10_000 }))
+  text(await tools.call('scroll', { direction: 'up', ref: 'e2' }))
+  text(await tools.call('scroll', { direction: 'right', distance: 1 }))
+  assert.deepEqual(page.sent('DOM.scrollIntoViewIfNeeded'), [{ backendNodeId: 30 }])
+  assert.deepEqual(page.sent('Input.dispatchMouseEvent'), [
+    { type: 'mouseWheel', x: 400, y: 300, deltaX: 0, deltaY: 480 },
+    { type: 'mouseWheel', x: 400, y: 300, deltaX: -10000, deltaY: 0 },
+    { type: 'mouseWheel', x: 20, y: 30, deltaX: 0, deltaY: -16 },
+    { type: 'mouseWheel', x: 400, y: 300, deltaX: 1, deltaY: 0 },
+  ])
+})
+
+test('scroll by ref turns the wheel over the box that scrolls the element, by most of what shows of it', async () => {
+  // e3, whose middle is out of sight, is in a box (90) partly past the
+  // page's right edge.
+  const agent = fakeAgent({
+    'Runtime.callFunctionOn': ({ arguments: [{ value }] }) => ({ result: { objectId: value === undefined ? 'object-40' : 'object-90', value: null } }),
+    'DOM.getContentQuads': ({ backendNodeId }) => ({ quads: [backendNodeId === 90 ? [700, 100, 1000, 100, 1000, 300, 700, 300] : [700, -900, 1000, -900, 1000, 900, 700, 900]] }),
+  })
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  text(await tools.call('scroll', { ref: 'e3' }))
+  text(await tools.call('scroll', { ref: 'e3', direction: 'right' }))
+  // The way it scrolls says which box.
+  assert.deepEqual(page.sent('Runtime.callFunctionOn').filter(({ functionDeclaration }) => /overflowX/.test(functionDeclaration)).map((params) => params.arguments), [[{ value: false }], [{ value: true }]])
+  assert.deepEqual(page.sent('DOM.scrollIntoViewIfNeeded'), [{ backendNodeId: 90 }, { backendNodeId: 90 }])
+  assert.deepEqual(page.sent('Input.dispatchMouseEvent'), [
+    { type: 'mouseWheel', x: 750, y: 200, deltaX: 0, deltaY: 160 },
+    { type: 'mouseWheel', x: 750, y: 200, deltaX: 80, deltaY: 0 },
+  ])
+})
+
+test('scroll rejects invalid directions, distances and refs before input', async () => {
+  const agent = fakeAgent()
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  for (const args of [{ distance: 0 }, { distance: 10_001 }, { distance: 2.5 }, { distance: '100' }, { direction: 'sideways' }, { ref: 'e99' }]) {
+    assert.equal((await tools.call('scroll', args)).isError, true, JSON.stringify(args))
+  }
+  assert.deepEqual(agent.list[0].page.sent('Input.dispatchMouseEvent'), [])
+})
+
+test('once released, a scroll still aiming turns no wheel', async () => {
+  const agent = fakeAgent({ 'DOM.getNodeForLocation': () => {
+    tools.release()
+    return { backendNodeId: 30 }
+  } })
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  assert.match((await tools.call('scroll', { ref: 'e2' })).content[0].text, /stopped you/)
+  assert.deepEqual(agent.list[0].page.sent('Input.dispatchMouseEvent'), [])
 })
 
 test('refs are checked against the latest snapshot', async () => {
@@ -727,6 +804,50 @@ test('fill writes each field in order, then answers one snapshot, sending no key
   assert.equal(page.sent('Input.dispatchKeyEvent').length + page.sent('Input.insertText').length, 0)
   assert.equal(page.sent('Runtime.releaseObjectGroup').length, 1)
   assert.equal(page.listenerCount('did-start-navigation'), 0)
+})
+
+test('fill picks an option added to a dependent select by an earlier field', async () => {
+  class Select {
+    constructor(name, options = []) {
+      this.name = name
+      this.options = options
+      this.localName = 'select'
+      this.tagName = 'SELECT'
+      this.type = 'select-one'
+      this.isConnected = true
+      this.selectedIndex = -1
+      const field = this
+      this.labels = [{
+        get textContent() { return name + field.options.map(({ label }) => label).join(' ') },
+        contains: (node) => node === field,
+        childNodes: [{ contains: () => false, textContent: name }, this],
+      }]
+    }
+    get selectedOptions() { return this.options.slice(this.selectedIndex, this.selectedIndex + 1) }
+    getAttribute() { return null }
+    checkVisibility() { return true }
+    matches() { return this.disabled }
+    focus() {}
+    dispatchEvent(event) { if (event.type === 'change') this.onchange?.() }
+  }
+  const option = (label, value) => ({ label, value, index: 0, closest: () => null })
+  const country = new Select('Country', [option('Taiwan', 'TW')])
+  const city = new Select('City')
+  city.disabled = true
+  country.onchange = () => {
+    city.disabled = false
+    city.options.push(option('Taipei', 'TPE'))
+  }
+  const { answers } = fillable({}, {
+    'Runtime.callFunctionOn': ({ objectId, functionDeclaration, arguments: args }) => {
+      const fn = new Function('HTMLSelectElement', `return (${functionDeclaration})`)(Select)
+      return { result: { value: fn.apply(objectId === 'object-30' ? country : city, args.map(({ value }) => value)) } }
+    },
+  })
+  const tools = createBrowserTools(fakeAgent(answers))
+  text(await tools.call('open', { url: 'https://example.com/' }))
+  text(await tools.call('fill', { fields: [{ ref: 'e2', text: 'TW' }, { ref: 'e3', text: 'Taipei' }] }))
+  assert.deepEqual([country.selectedOptions[0].value, city.selectedOptions[0].value], ['TW', 'TPE'])
 })
 
 test('fill touches nothing when any field is unknown, given twice or for a secret', async () => {

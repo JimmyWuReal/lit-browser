@@ -23,7 +23,14 @@ const READ_TIME = 3000
 // Describes a field for both page attachments and batch fill.
 const ABOUT = `(field) => {
   const labelled = (field.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => id && field.getRootNode().getElementById?.(id)?.textContent)
-  const said = [field.getAttribute('aria-label'), ...labelled, ...[...(field.labels || [])].map((label) => field.localName === 'select' && label.contains(field) ? [...label.childNodes].filter((node) => !node.contains(field)).map((node) => node.textContent).join(' ') : label.textContent)].filter(Boolean)
+  // A wrapped select's label includes its options, which may change.
+  const labelText = (label) => {
+    if (field.localName !== 'select' || !label.contains(field)) return label.textContent
+    const outside = (node) => node === field ? '' : node.contains(field)
+      ? [...node.childNodes].map(outside).join('') : node.textContent
+    return outside(label)
+  }
+  const said = [field.getAttribute('aria-label'), ...labelled, ...[...(field.labels || [])].map(labelText)].filter(Boolean)
   const before = said.length ? '' : field.previousElementSibling?.textContent || ''
   return { autocomplete: field.getAttribute('autocomplete') || '', type: field.type, tag: field.localName, text: [field.name, field.id, field.getAttribute('placeholder'), field.title, ...said, before.length < 60 ? before : ''].filter(Boolean).join(' ') }
 }`
