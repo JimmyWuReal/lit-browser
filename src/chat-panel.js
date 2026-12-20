@@ -2,10 +2,12 @@
 // pages, where the person chats with Claude Code or Codex (src/chat.js).
 // It keeps the window's conversation with each agent, so switching agents
 // and back loses neither, and runs the agents: each message is one run,
-// in the Working folder setting's folder, told the page on show only when
-// the person adds it to that message (the paperclip, or Ask in a page's
-// right-click menu): the text they selected on it, or else its text, read
-// from their tab (src/page-text.js). And, while Let agents browse for you
+// in the Working folder setting's folder, told of the window's open pages
+// only those the person adds to that message (the paperclip's picker, or
+// Ask in a page's right-click menu): the text they selected on the page on
+// show, or else a page's text, read from their tab (src/page-text.js).
+// Adding a page tells the agent what it says, never more: the agent gets
+// no hold of the tab. And, while Let agents browse for you
 // is on, with Lit's browser tools by a door of the run's own
 // (openDoor in src/agents.js), so its tabs open in this window. A window
 // closing stops its runs. Never in a private window, as the agents keep
@@ -15,8 +17,9 @@
 // - win, profile, overlay(name): the window, its profile, and a new view
 //   for one of its own pages, whose messages main answers for this window
 //   (src/messages.js, fromPopup('chat', ...)).
-// - controls(): the window's controls, for an agent's door; active(): its
-//   active tab; addTab(options): opens a tab; layout(): lays the window
+// - controls(): the window's controls, for an agent's door; tabs and
+//   active(): its tabs and its active tab; addTab(options): opens a tab;
+//   layout(): lays the window
 //   out again, the panel's view with it (see place); raise(): puts the
 //   popups back over everything; focusPage(): gives the active tab focus.
 // - agentSetup (src/agent-setup.js), agents (src/agents.js), bridge: {
@@ -33,6 +36,12 @@ const { runInFrame } = require('./frames')
 const PANEL_WIDTH = 380
 // How often, at most, a streaming reply is sent to the page, in milliseconds.
 const SEND_EVERY = 40
+// How many open pages one message can go with, and how much of their text
+// all told, in characters: each page gets an even share, but never more
+// than one page alone would (MAX_TEXT in src/page-text.js).
+const MAX_PAGES = 6
+const ALL_TEXT = 60_000
+const shareOf = (count) => Math.min(pageText.MAX_TEXT, Math.floor(ALL_TEXT / Math.max(count, 1)))
 
 // The folder a run works in: the Working folder setting's, ~ for the home
 // folder, or the home folder when it is empty.
@@ -43,11 +52,21 @@ function workingFolder(setting, home = os.homedir()) {
   return chosen.startsWith('~/') ? path.join(home, chosen.slice(2)) : path.resolve(home, chosen)
 }
 
-// The page on show the person can add to a message: a web page's title
-// and address.
-const shareable = (tab) => (tab && /^https?:/i.test(tab.url) && !tab.error ? { title: tab.title, url: tab.url } : null)
+// Only a committed web page in this window. Never wake a tab to read it.
+// Bound metadata too, since titles and addresses go in the CLI prompt.
+function shareable(tab) {
+  return tab && !tab.agent && !tab.error && !tab.leaving && !tab.asleep && !tab.sleeping &&
+    tab.pageId && /^https?:\/\//i.test(tab.url) && tab.url.length <= 4096 &&
+    !tab.page.isDestroyed() && tab.page.getURL() === tab.url
+}
 
-function createChatPanel({ win, profile, isPrivate, overlay, controls, active, addTab, layout, raise, focusPage, agentSetup, agents, bridge, changeSetting }) {
+function openPages(tabs, active) {
+  return tabs.filter(shareable)
+    .sort((a, b) => (b === active) - (a === active) || b.seen - a.seen)
+    .map((tab) => ({ pageId: tab.pageId, title: tab.title.slice(0, 256), url: tab.url, active: tab === active }))
+}
+
+function createChatPanel({ win, profile, isPrivate, overlay, controls, tabs, active, addTab, layout, raise, focusPage, agentSetup, agents, bridge, changeSetting }) {
   let view = null
   let shown = false
   // The agent chatted with, the window's conversation with each, and each
@@ -63,19 +82,22 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   let checking = false
   let problem = null
   let closed = false
-  // What the next message goes with, as the person added it: the page at
-  // `url` in the tab `tab`, the one it loaded as `pageId` (see src/tab.js),
-  // and `selection`, the text they selected on it, or null for its whole
-  // text, read from that tab as the message goes. Only while that tab, on
-  // that very page, is on show: another tab at the same address, or the
-  // page loaded again, may hold other things typed. `attachCount` counts
-  // what was added or taken out, so a selection read late is dropped.
-  let attached = null
-  let attachCount = 0
+  // What the next message goes with, as the person added it, in order:
+  // at most one entry a tab, { id, tab, pageId, url, selection }, the page
+  // at `url` in the tab `tab`, the one it loaded as `pageId` (see
+  // src/tab.js), and `selection`, the text they selected on it, or null for
+  // its whole text, read from that tab as the message goes. Only while that
+  // tab, still in this window, awake and the person's, is on that very
+  // page (live): the page loaded again, or another, may hold other things
+  // typed. `reading` holds an entry for each tab whose selection is being
+  // read, so a read that ends after the tab was added again or taken out
+  // is dropped.
+  let attached = []
+  let nextAttached = 0
+  const reading = new Map()
 
   const settings = () => profile.settings
   const browsing = () => settings().chatBrowsing
-  const page = () => shareable(active())
   // The model `id` answers with ('' for its own default), and the models
   // it offers, once known.
   const modelOf = (id) => settings()[chat.AGENTS[id].modelSetting].trim()
@@ -83,6 +105,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
 
   // What the page draws (see onChatState in src/preload.js).
   function state() {
+    const pages = openPages(tabs, active())
     return {
       agent: current,
       agents: Object.entries(chat.AGENTS).map(([id, { name }]) => ({
@@ -98,10 +121,13 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       problem,
       browsing: browsing(),
       model: { id: modelOf(current), name: chat.modelName(modelsOf(current), modelOf(current)) },
-      page: page(),
-      // What the next message goes with: { quote }, an excerpt of the text
-      // selected, or null for the whole page; null for nothing.
-      attached: attachedNow() && { id: attached.id, quote: attached.selection ? pageText.excerpt(attached.selection) : null },
+      page: pages.find((page) => page.active),
+      // The open pages the picker offers (openPages), and what the next
+      // message goes with: { id, pageId, title, url, quote }, `quote` an
+      // excerpt of the text selected, or null for the whole page.
+      pages,
+      attached: attached.filter(live).map(({ id, pageId, title, url, selection }) => ({ id, pageId, title, url, quote: selection ? pageText.excerpt(selection) : null })),
+      maxPages: MAX_PAGES,
       messages: conversations[current].messages,
       running: conversations[current].running,
     }
@@ -143,9 +169,26 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       }, () => {})
     }))
   }
-  const attachedNow = () => (attached && attached.tab === active() && attached.tab.pageId === attached.pageId && attached.url === page()?.url ? attached : null)
+  const live = (entry) => tabs.includes(entry.tab) && shareable(entry.tab) && entry.tab.pageId === entry.pageId && entry.tab.url === entry.url
+  // Drop attachments and pending selections when their document changes.
+  function prune() {
+    attached = attached.filter(live)
+    for (const [tab, entry] of reading) if (!live(entry)) reading.delete(tab)
+  }
+  // Adds `entry` in place of its tab's, or after the rest while there is
+  // room; answers whether it was.
+  function put(entry) {
+    prune()
+    const at = attached.findIndex((each) => each.tab === entry.tab)
+    if (at >= 0) attached[at] = entry
+    else if (attached.length < MAX_PAGES) attached.push(entry)
+    else return false
+    send()
+    return true
+  }
+  const entryFor = (tab, selection = null) => ({ id: ++nextAttached, tab, title: tab.title.slice(0, 256), pageId: tab.pageId, url: tab.url, selection })
 
-  // Adds the page on show to the next message: its whole text when
+  // Adds a picked page to the next message: its whole text when
   // `whole`, else the text selected on it, if any, in `frame` or the
   // frame with focus; `fallback` (Chromium's copy, which may be cut short)
   // only if no frame answers, as one that does may leave out a selection on
@@ -153,23 +196,21 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   // nothing: never the whole page in its place; and with `quoted`, what
   // the right-click menu quoted, only a selection that holds it, as the
   // page may have changed it since. Answers once it is added.
-  async function attach({ whole = false, frame = null, fallback = '', only = false, quoted = '' } = {}) {
-    const tab = active()
-    const shown = shareable(tab)
-    const count = ++attachCount
-    if (!shown || closed) return
-    const { pageId } = tab
-    let selection = null
+  async function attach(tab, { whole = false, frame = null, fallback = '', only = false, quoted = '' } = {}) {
+    if (isPrivate || !shareable(tab) || closed) return
+    const entry = entryFor(tab)
+    reading.set(tab, entry)
     if (!whole) {
       const read = await selectionIn(tab.page, frame)
-      selection = (read ?? pageText.sent(fallback)) || null
+      let selection = (read ?? pageText.sent(fallback)) || null
       const flat = (text) => text.replace(/\s+/g, ' ').trim()
       if (selection && quoted && !flat(selection).includes(flat(quoted).slice(0, 200))) selection = null
+      entry.selection = selection
     }
-    // Added again or taken out since, or another tab or page on show.
-    if (count !== attachCount || closed || active() !== tab || tab.pageId !== pageId || page()?.url !== shown.url) return
-    attached = only && !selection ? null : { id: count, tab, pageId, url: shown.url, selection }
-    send()
+    // Added again or taken out since, or the tab on another page.
+    if (reading.get(tab) !== entry) return
+    reading.delete(tab)
+    if (!closed && live(entry) && (!only || entry.selection)) put(entry)
   }
   // The text selected in `page`: in `frame`, else in the frame with focus
   // or the page's own; '' for none, or null if no frame answered.
@@ -185,9 +226,17 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     }
     return answered ? '' : null
   }
-  function detach() {
-    attachCount++
-    attached = null
+  // Takes out what `id` added, or everything without one.
+  function detach(id = null) {
+    if (id === null) {
+      attached = []
+      reading.clear()
+    } else {
+      const entry = attached.find((each) => each.id === id)
+      if (!entry) return
+      attached = attached.filter((each) => each !== entry)
+      reading.delete(entry.tab)
+    }
     send()
   }
 
@@ -256,33 +305,55 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     return { ...area, width: left }
   }
 
-  // Sends `text` to the agent chatted with, with the page on show if the
-  // person added it (attach), which it then no longer is: only that the
-  // sidebar showed as `shownId` (state's attached.id), as one whose chip
-  // hasn't shown yet doesn't go.
+  // Sends `text` to the agent chatted with, with the pages the person
+  // added (attach), which then no longer are: only those the
+  // sidebar showed, as `shownIds` (ids of state's attached), as one whose
+  // chip hasn't shown yet doesn't go. One shown but since taken out (its
+  // tab moved on, say) refuses it all, so nothing goes the person didn't
+  // see, nor less than they saw.
   // Acknowledge before looking up or starting the agent. The sidebar can
   // still show the previous agent, model or Send button for SEND_EVERY ms.
-  function ask(text, id, model, shownId) {
-    if (closed || id !== current || model !== modelOf(id)) return false
-    if (shownId !== null && (!Number.isInteger(shownId) || shownId !== attachedNow()?.id)) return false
+  function ask(text, id, model, shownIds) {
+    if (isPrivate || closed || id !== current || model !== modelOf(id)) return false
+    shownIds ??= []
+    if (!Array.isArray(shownIds) || shownIds.length > MAX_PAGES || !shownIds.every(Number.isInteger)) return false
     const conversation = conversations[id]
     text = typeof text === 'string' ? text.trim() : ''
     if (!text || conversation.running) return false
-    const adding = shownId !== null && { ...page(), selection: attached.selection }
-    const tab = adding && attached.tab
-    if (adding) detach()
+    prune()
+    const adding = [...new Set(shownIds)].map((shownId) => attached.find((each) => each.id === shownId))
+    if (adding.some((each) => !each)) return false
+    attached = attached.filter((each) => !adding.includes(each))
+    for (const each of adding) reading.delete(each.tab)
+    // Their titles as the chips showed them.
+    const pages = adding.map(({ title, url, selection }) => ({ title, url, quote: selection ? pageText.excerpt(selection) : null }))
     conversation.running = true
-    chat.addMessage(conversation, 'user', text, adding && { title: adding.title, url: adding.url, quote: adding.selection ? pageText.excerpt(adding.selection) : null })
+    chat.addMessage(conversation, 'user', text, pages)
     const reply = chat.addMessage(conversation, 'agent')
     // The run, once it has started; until then, stop() ends it here.
     const entry = { handle: null, door: null }
     runs.set(id, entry)
     send()
-    start({ conversation, model, text, adding, tab, reply, entry })
+    start({ conversation, model, text, adding, reply, entry })
     return true
   }
 
-  async function start({ conversation, model, text, adding, tab, reply, entry }) {
+  // What goes to the agent of the pages `adding` (ask's entries): what was
+  // selected on each, or else its text, read now from the person's own tab,
+  // all cut to their share (shareOf). A page's text is dropped if its tab
+  // went to another page, loaded it again, changed its address itself (a
+  // single-page app's route), fell asleep or closed, meanwhile.
+  function readPages(adding) {
+    const share = shareOf(adding.length)
+    return Promise.all(adding.map(async (each) => {
+      const sent = { title: each.title, url: each.url }
+      if (each.selection) return { ...sent, selection: pageText.cut(each.selection, share) }
+      const answer = live(each) ? await pageText.read(each.tab.page.mainFrame, runInFrame) : null
+      return { ...sent, text: live(each) ? pageText.cut(pageText.textOf(answer), share) : '' }
+    }))
+  }
+
+  async function start({ conversation, model, text, adding, reply, entry }) {
     const id = conversation.agent
     const mine = () => runs.get(id) === entry
     const fail = (message) => {
@@ -292,14 +363,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       chat.apply(conversation, { type: 'done' })
       send()
     }
-    // Its text, read now, from the person's own tab: dropped if the tab
-    // went to another page, loaded it again, or changed its address itself
-    // (a single-page app's route), meanwhile.
-    if (adding && !adding.selection) {
-      const pageId = tab.pageId
-      const answer = await pageText.read(tab.page.isDestroyed() ? null : tab.page.mainFrame, runInFrame)
-      if (!tab.page.isDestroyed() && tab.pageId === pageId && tab.url === adding.url) adding.text = pageText.textOf(answer)
-    }
+    const pages = await readPages(adding)
     const file = status?.[id]?.path ?? (await agentSetup.locate(id))
     if (!file) {
       check(true)
@@ -335,7 +399,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     entry.handle = chat.run({
       agent: id,
       path: file,
-      prompt: chat.promptFor(text, adding),
+      prompt: chat.promptFor(text, pages),
       cwd,
       env,
       session: conversation.session,
@@ -376,20 +440,21 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     room: () => room,
     ask,
     stop,
-    // The paperclip: `how` 'selection' adds the page on show with the text
-    // selected on it, if any; 'page' with its whole text; null takes it out.
-    // Only while `url`, the address the sidebar showed, is still on show.
-    attach(how, url) {
-      if (how !== 'selection' && how !== 'page') detach()
-      else if (url === page()?.url) attach({ whole: how === 'page' })
+    // The exact document the picker showed, including after a reload at
+    // the same address. Only the active page can supply a selection.
+    attach(pageId, url, selection) {
+      const tab = tabs.find((each) => each.pageId === pageId)
+      if (!tab || tab.url !== url || (selection && tab !== active())) return
+      attach(tab, { whole: !selection })
     },
+    detach,
     // Ask in a page's right-click menu, or View › Ask Agent About This Page:
     // opens the sidebar with the page on show added, as attach does.
     askAbout(options) {
       if (isPrivate || closed) return
       // Asked first, before the sidebar takes focus from the page, which
       // may then change its selection.
-      attach(options)
+      attach(active(), options)
       open()
     },
     // The agent chatted with, by name, for the right-click menu.
@@ -401,11 +466,13 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     // A new conversation with the current agent.
     reset() {
       stop()
+      detach()
       conversations[current] = chat.conversation(current)
       send()
     },
     choose(id) {
       if (!chat.AGENTS[id] || id === current) return
+      detach()
       current = id
       // New windows start with it too.
       if (settings().chatAgent !== id) changeSetting(profile, 'chatAgent', id)
@@ -440,8 +507,8 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     // The tab on show, or a setting, changed. Browsing turned off, runs
     // going on can't browse from then on.
     changed() {
-      // Another tab or page on show: what was added isn't any more.
-      if (attached && !attachedNow()) detach()
+      // A tab closed, asleep or on another page: what it added isn't any more.
+      prune()
       if (!browsing()) for (const entry of runs.values()) entry.door?.close()
       send()
     },
@@ -457,4 +524,4 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   }
 }
 
-module.exports = { createChatPanel, workingFolder, PANEL_WIDTH }
+module.exports = { createChatPanel, workingFolder, openPages, shareOf, PANEL_WIDTH, MAX_PAGES }
