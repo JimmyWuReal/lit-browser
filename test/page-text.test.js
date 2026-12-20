@@ -70,3 +70,26 @@ test('its script is valid JavaScript, an expression to run as it is', () => {
   assert.ok(pageText.SCRIPT.includes(".split(/\\s+/)"))
   assert.ok(pageText.SCRIPT.includes(".replace(/\\s+/g, ' ')"))
 })
+
+test('field and selection filtering recognizes markup and normalized code labels independently', () => {
+  for (const about of [
+    { type: 'password' }, { autocomplete: 'section-a CURRENT-PASSWORD' },
+    { autocomplete: 'one-time-code' }, { autocomplete: 'billing cc-type' },
+    { text: '2FA' }, { text: 'login verification code' }, { text: '驗證碼' },
+    { text: 'Card number', autocomplete: 'tel' },
+  ]) {
+    assert.equal(pageText.textOf({ fields: [['Entry', 'private', about]] }), '')
+    assert.equal(pageText.selectionOf({ selection: 'private', selectedIn: about }), '')
+  }
+})
+
+test('ordinary dates and picks stay, and a code split in boxes goes whole', () => {
+  for (const about of [
+    { type: 'date', text: 'Expiration date' }, { type: 'select-one', tag: 'select', text: 'Expires' },
+    { text: 'Promo code' }, { text: 'Postal code' }, { text: 'Country code' }, { text: 'Shipping' },
+  ]) assert.equal(pageText.secret(about), false, about.text)
+  const code = [{ text: 'Verification code', code: 0 }, { text: 'Digit 2', code: 0 }]
+  const answer = { text: '', fields: [['Digit 2', '7', code[1]], ['Initial', 'J', { text: 'Initial', code: 1 }]], codes: [code, [{ text: 'Initial' }]] }
+  assert.equal(pageText.textOf(answer), 'In its fields:\nInitial: J')
+  assert.equal(pageText.selectionOf({ ...answer, selection: '7', selectedIn: code[1] }), '')
+})
