@@ -327,7 +327,7 @@ In Settings › Agents, under Other agents, turn on Allow agents to control Lit,
 
 Copy it again if you move Lit. If Claude Code says `lit` already exists, run `claude mcp remove --scope user lit` first.
 
-Lit must be open, with the setting on, when the agent starts. Otherwise the bridge answers that it isn’t and the agent shows Lit’s server as failed; reconnect it as above once Lit is ready. The first time the agent uses Lit, Lit asks whether to allow it, and as which profile (see [Agents](#agents)).
+If Lit and the agent start together, the bridge tries to connect for up to two seconds. If it still can’t connect, open Lit, turn on “Allow agents to control Lit” in Settings › Agents, and reconnect the server in your agent (in Claude Code, with `/mcp`). The server log includes the socket path and error code. After Stop, a refusal or a disconnect, the bridge ends without reconnecting or repeating requests. The first time the agent uses Lit, Lit asks whether to allow it, and as which profile (see [Agents](#agents)).
 
 For longer questions in Codex CLI, use the Codex app setup or add `tool_timeout_sec = 3660` to `[mcp_servers.lit]` in `~/.codex/config.toml`.
 
