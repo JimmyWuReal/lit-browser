@@ -2165,7 +2165,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await waitFor(async () => (await chatState()).attached.length, 'the draft page')
   await ui("document.getElementById('reset').click()")
   await waitFor(async () => (await ui('input.value')) === 'Parked', 'the parked draft')
-  assert.equal((await chatState()).attached.length, 0)
+  await waitFor(async () => (await chatState()).attached.length === 0, 'the unrelated page to be detached')
   await ui("input.value = ''; api.chatOpenTask(state.tasks[0].id)")
   await waitFor(async () => (await ui('input.value')) === 'With page', 'the other draft')
   // Cleared while on show, its draft and the page added go with it.
