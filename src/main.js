@@ -59,7 +59,10 @@ const { createSiteCookies } = require('./site-cookies')
 const { createWindows, PRELOAD } = require('./window')
 const { createAppMenu } = require('./app-menu')
 const { registerMessages } = require('./messages')
+const { agentClients } = require('./agent-clients')
+const { createQuestions } = require('./questions')
 const { createAgents } = require('./agents')
+const { createAgentQuestion } = require('./agent-question')
 const { createAgentSetup } = require('./agent-setup')
 
 // The toolbar's webContents -> its window's controls, so toolbar messages
@@ -291,6 +294,7 @@ async function deleteProfile(win, id) {
   if (response !== 0 || profile.deleted) return
   if (!setProfileList(profileStore.remove(profileList, id))) return 'Couldn’t save profiles, so nothing was deleted.'
   profile.deleted = true
+  agents.forgetProfile(id)
   clearTimeout(profile.historySave)
   profile.historySave = null
   profiles = profiles.filter((each) => each !== profile)
@@ -506,7 +510,7 @@ function settingsState(profile, error) {
   }
   // Each image setting's preview (only the new tab background so far).
   const previews = { newTabBackground: backgroundOf(profile).preview }
-  return { sections: settingsStore.SECTIONS, values: settings, labels, previews, sitePermissions: permissions.list(sitePermissions), passwords: passwords.list(profile.passwords), autofill: autofill.list(profile.autofill), extensions: extensionsOf(profile), quickSearchSites: quickSearch.forSettings(profile.quickSearch), profileId: profile.id, profiles: profileList.profiles, profileColors: profileStore.COLORS, defaultBrowser: defaultBrowser(), ...(error && { error }) }
+  return { sections: settingsStore.SECTIONS, values: settings, labels, previews, sitePermissions: permissions.list(sitePermissions), passwords: passwords.list(profile.passwords), autofill: autofill.list(profile.autofill), extensions: extensionsOf(profile), quickSearchSites: quickSearch.forSettings(profile.quickSearch), profileId: profile.id, profiles: profileList.profiles, profileColors: profileStore.COLORS, defaultBrowser: defaultBrowser(), agentClients: clientsNow(), agentGrants: agents.grants(), ...(error && { error }) }
 }
 
 // Whether Lit is the default browser (src/default-browser.js).
@@ -693,6 +697,9 @@ function agentBridge() {
   return { command: process.execPath, args: [script] }
 }
 
+// How to add this Lit to other agents, for Settings (src/agent-clients.js).
+const clientsNow = () => agentClients(agentBridge(), agents.socketPath())
+
 // Opens a window (src/window.js). `key`, `tabs`, `activeIndex`, `bounds`,
 // `maximized`, `fullScreen` and `split` reopen a closed window, `url` opens
 // in its first tab, `profile` is the one it browses as, and `isPrivate`
@@ -731,38 +738,21 @@ const { buildMenu, profileItems } = createAppMenu({
   createWindow, newWindow, switchProfile, addProfile, reopenClosed, toggleTabSidebar, toggleBookmarkBar, extensionCommands, runExtensionCommand,
 })
 
-// Asks the person whether to let the agent `name` control Lit, and as which
-// profile (src/agents.js); answers the profile, or null. Lit comes to the
-// front for it, as the agent waits on the answer.
-// The question closes once `signal` aborts, as the agent goes; on a Mac
-// only a question on a window can, so it is on the window in front, if
-// Lit has one.
-async function askAgent(name, signal) {
-  const choices = profiles.filter((profile) => !profile.deleted)
-  const allow = choices.length > 1 ? choices.map((profile) => `Allow as ${profile.name}`) : ['Allow']
-  app.focus({ steal: true })
-  const parent = BrowserWindow.getFocusedWindow() ?? [...openWindows].at(-1)?.win
-  const { response } = await dialog.showMessageBox(...(parent ? [parent] : []), {
-    type: 'question',
-    buttons: [...allow, 'Don’t Allow'],
-    defaultId: allow.length,
-    cancelId: allow.length,
-    message: `Let ${name} control Lit?`,
-    signal,
-    detail: `${name} asks to browse in a Lit window of its own: to open pages, read them, and click and type in them, signed in to sites as ${choices.length > 1 ? 'the profile you pick' : 'you are in Lit'}. It never sees your other tabs, private windows, or saved passwords, addresses and cards. Stop it from its window at any time.`,
-  })
-  return signal.aborted ? null : choices[response] ?? null
-}
-
 // Coding agents driving Lit, while Allow agents to control Lit is on.
 const agents = createAgents({
   folder: () => app.getPath('userData'),
   profiles: () => profiles,
-  ask: askAgent,
+  // src/agent-question.js.
+  ask: createAgentQuestion({ app, dialog, BrowserWindow, profiles: () => profiles, windows: () => [...openWindows].map((controls) => controls.win) }),
+  askUser: createQuestions({
+    BrowserWindow, preload: PRELOAD, windowColor,
+    colorOf: (profile) => profileStore.colorOf(profile.color).value,
+  }),
   createWindow: (options) => createWindow(options),
   isOpen: (controls) => openWindows.has(controls),
   version: app.getVersion(),
   warn: (message, detail) => dialog.showMessageBox({ type: 'warning', message, detail }).catch(() => {}),
+  changed: () => { for (const controls of openWindows) controls.agentGrantsChanged() },
 })
 
 // Cookies, for Settings (src/site-cookies.js).
@@ -783,6 +773,8 @@ registerMessages({
   makeDefaultBrowser,
   importSources, importFrom, openDiskAccess,
   stopAgents: (controls) => agents.stopIn(controls),
+  agentClients: clientsNow,
+  revokeAgent: (id) => agents.revoke(id),
   pageAccent,
 })
 
@@ -848,8 +840,8 @@ app.whenReady().then(async () => {
   // Like other Mac browsers, Lit keeps running with no windows open;
   // clicking the Dock icon opens a fresh one, or the profile picker.
   // Registered after the first window so a launch-time activate cannot open
-  // a second.
-  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) newWindow() })
+  // a second. An agent's question (src/questions.js) isn't one to browse in.
+  app.on('activate', () => { if (!openWindows.size && !picker) newWindow() })
 })
 
 // The session is saved as the quit begins, before windows start closing.

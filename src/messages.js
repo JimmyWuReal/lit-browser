@@ -20,7 +20,9 @@
 //   downloadsOf, downloadsState, removeDownloads (src/download-list.js);
 //   makeDefaultBrowser (src/default-browser.js); importSources, importFrom,
 //   openDiskAccess (src/browser-import.js); stopAgents(controls), which
-//   lets go of the agents working in a window (src/agents.js).
+//   lets go of the agents working in a window, and revokeAgent(id), which
+//   forgets a remembered agent and disconnects it (src/agents.js).
+//   agentClients(), how to add Lit to other agents (src/agent-clients.js).
 // - pageAccent: the accent in plain colors, for web pages (src/theme.js).
 const { clipboard, shell } = require('electron')
 const { SPLIT_MOST } = require('./tabs')
@@ -48,7 +50,7 @@ function registerMessages({
   downloadsOf, downloadsState, removeDownloads,
   makeDefaultBrowser,
   importSources, importFrom, openDiskAccess,
-  stopAgents,
+  stopAgents, agentClients, revokeAgent,
   pageAccent,
 }) {
   // Toolbar messages, each checked against the window that sent it.
@@ -159,10 +161,14 @@ function registerMessages({
   ipcMain.handle('drop-preview', fromPopup('drop', (c, point) => c.dropPreview(point)))
   // The agent sidebar (src/chat.html, src/chat-panel.js).
   const fromChat = (handler) => fromPopup('chat', handler)
-  ipcMain.handle('chat-ask', fromChat((c, text, agent, model, attached) => c.chat.ask(text, agent, model, attached)))
-  ipcMain.on('chat-attach', fromChat((c, how, url) => c.chat.attach(how === 'selection' || how === 'page' ? how : null, typeof url === 'string' ? url : null)))
-  ipcMain.on('chat-stop', fromChat((c) => c.chat.stop()))
+  ipcMain.handle('chat-ask', fromChat((c, text, agent, model, attached, task) => c.chat.ask(text, agent, model, attached, task ?? null)))
+  ipcMain.on('chat-attach', fromChat((c, pageId, url, selection) => Number.isInteger(pageId) && c.chat.attach(pageId, url, selection === true)))
+  ipcMain.on('chat-detach', fromChat((c, id) => Number.isInteger(id) && c.chat.detach(id)))
+  ipcMain.on('chat-clear-context', fromChat((c, task) => c.chat.clearContext(task)))
+  ipcMain.on('chat-stop', fromChat((c, task) => (Number.isInteger(task) ? c.chat.stop(task) : c.chat.stop())))
   ipcMain.on('chat-reset', fromChat((c) => c.chat.reset()))
+  ipcMain.on('chat-open-task', fromChat((c, task) => Number.isInteger(task) && c.chat.openTask(task)))
+  ipcMain.on('chat-remove-task', fromChat((c, task) => Number.isInteger(task) && c.chat.removeTask(task)))
   ipcMain.on('chat-choose', fromChat((c, id) => typeof id === 'string' && c.chat.choose(id)))
   ipcMain.on('chat-check', fromChat((c) => c.chat.check()))
   ipcMain.on('chat-set-up', fromChat((c, id) => typeof id === 'string' && c.chat.setUp(id)))
@@ -218,6 +224,9 @@ function registerMessages({
     c.closePopup()
     switchProfile(profile)
   }))
+  // Revokes a remembered agent (state.agentGrants), from any profile's
+  // Settings; every open Settings hears of it through settings-changed.
+  ipcMain.on('agents-revoke', fromSettings((_c, id) => revokeAgent(id)))
   // Changes or forgets (null) one site's choice for one kind.
   ipcMain.handle('permissions-set', fromSettings((c, site, kind, choice) => {
     const saved = typeof site === 'string' && permissions.isKind(kind) && c.profile.sitePermissions.get(site)?.[kind]
@@ -276,6 +285,14 @@ function registerMessages({
     const { password, error } = await readPassword(c.profile, id)
     if (password !== undefined) clipboard.writeText(password)
     return error ? { error } : { copied: password !== undefined }
+  }))
+
+  // How to add Lit to another agent (src/agent-clients.js); answers whether
+  // it was copied.
+  ipcMain.handle('agent-setup-copy', fromSettings((_c, name) => {
+    const client = agentClients().find((each) => each.name === name)
+    if (client) clipboard.writeText(client.snippet)
+    return Boolean(client)
   }))
 
   ipcMain.handle('cookies-get', fromSettings((c) => cookiesState(c.profile)))

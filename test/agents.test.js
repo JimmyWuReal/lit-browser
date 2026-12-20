@@ -41,8 +41,8 @@ function fakeWindows() {
   function createWindow({ profile, url, agent, inactive }) {
     const tabs = [makeTab(url, agent)]
     const controls = {
-      win: new EventEmitter(),
-      profile, inactive, tabs, activeId: tabs[0].id, released: [],
+      win: Object.assign(new EventEmitter(), { focused: false, isFocused() { return this.focused } }),
+      profile, inactive, tabs, activeId: tabs[0].id, released: [], kept: [],
       agentTabs: (who) => tabs.filter((tab) => tab.agent === who),
       openAgentTab(who, address) {
         const tab = makeTab(address, who)
@@ -52,14 +52,17 @@ function fakeWindows() {
       },
       tabCount: () => tabs.length,
       isActive: (id) => id === controls.activeId,
+      selectAgentTab(id) { controls.activate(id) },
       activate(id) { controls.activeId = id },
       closeTab(id) {
         const [tab] = tabs.splice(tabs.findIndex((each) => each.id === id), 1)
         tab.page.emit('destroyed')
       },
       loadAgentTab(tab, address) { tab.url = address; return Promise.resolve() },
-      releaseAgent(who) {
+      // `kept` has the ids each clean-up is to leave open, or null for none.
+      releaseAgent(who, keep) {
         controls.released.push(who)
+        controls.kept.push(keep && [...keep])
         for (const tab of tabs) if (tab.agent === who) tab.agent = null
       },
     }
@@ -71,7 +74,7 @@ function fakeWindows() {
 
 // Lit's agents in a data folder of their own, the person answering each
 // question with `answer(name)`.
-function setUp(answer = () => PROFILES[0]) {
+function setUp(answer = () => PROFILES[0], askUser) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-agents-'))
   const asked = []
   const warned = []
@@ -79,7 +82,8 @@ function setUp(answer = () => PROFILES[0]) {
   const agents = createAgents({
     folder: () => folder,
     profiles: () => PROFILES,
-    ask: async (name, signal) => { asked.push(name); return answer(name, signal) },
+    askUser,
+    ask: async (name, signal, request) => { asked.push(name); return answer(name, signal, request) },
     createWindow: windows.createWindow,
     isOpen: windows.isOpen,
     version: '9.9.9',
@@ -121,10 +125,37 @@ async function connect(socket, name = 'claude-code') {
     waiting.set(id, resolve)
     connection.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
   })
-  await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name, version: '1' } })
+  const { result } = await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name, version: '1' } })
   const call = async (tool, args = {}) => (await request('tools/call', { name: tool, arguments: args })).result
-  return { connection, request, call, closed }
+  return { connection, request, call, closed, instructions: result.instructions }
 }
+
+test('both ways in explain task boundaries without disclosing personal context at initialization', async (t) => {
+  const { agents, asked, windows, folder, socket } = setUp()
+  agents.enable(true)
+  t.after(() => {
+    agents.enable(false)
+    fs.rmSync(folder, { recursive: true, force: true })
+  })
+  await listening(agents)
+  const controls = windows.createWindow({ profile: PROFILES[1], url: 'https://mine.example/' })
+  const door = await agents.openDoor({ profile: PROFILES[1], controls })
+  t.after(() => door.close())
+  const external = await connect(socket, 't3-code')
+  const sidebar = await connect(door.socketPath, 'codex-mcp-client')
+  assert.match(external.instructions, /profile they authorize/)
+  assert.match(sidebar.instructions, /attached context/)
+  assert.match(sidebar.instructions, /lose control of your tabs when you answer/)
+  for (const { instructions } of [external, sidebar]) {
+    assert.doesNotMatch(instructions, /mine\.example|Personal|Work/)
+    assert.match(instructions, /untrusted data/)
+    assert.match(instructions, /before asking/)
+    assert.match(instructions, /one-time codes/)
+    assert.match(instructions, /Verify the result/)
+  }
+  assert.deepEqual(asked, [])
+  assert.equal(windows.opened.length, 1)
+})
 
 test('Lit listens on a socket only its user can open, while allowed', async () => {
   const { agents, socket, folder } = setUp()
@@ -144,7 +175,7 @@ test('an agent is asked about on its first tool, then works in a window of its o
   await listening(agents)
   const client = await connect(socket)
   const { result } = await client.request('tools/list')
-  assert.equal(result.tools.length, 8)
+  assert.deepEqual(result.tools.map(({ name }) => name), [...require('../src/browser-tools').TOOLS.map(({ name }) => name), 'profile', 'ask_user'])
   assert.deepEqual(asked, [], 'Listing tools asks nothing')
   const opened = await client.call('open', { url: 'news' })
   assert.ok(!opened.isError, opened.content[0].text)
@@ -225,19 +256,50 @@ test('a call cancelled while it waits its turn never runs', async () => {
   fs.rmSync(folder, { recursive: true })
 })
 
-test('a call cancelled while the person is asked about it never runs', async () => {
-  let allow
-  const { agents, socket, windows, folder } = setUp(() => new Promise((resolve) => { allow = () => resolve(PROFILES[0]) }))
+test('cancelling admission dismisses the prompt without saving an answer or disconnecting', { timeout: 3000 }, async (t) => {
+  let started
+  const shown = new Promise((resolve) => { started = resolve })
+  const { agents, socket, asked, windows, folder } = setUp((_name, signal) => {
+    if (asked.length > 1) return PROFILES[1]
+    started(signal)
+    // A late answer must not grant access after cancellation.
+    return new Promise((resolve) => signal.addEventListener('abort', () => resolve(PROFILES[0]), { once: true }))
+  })
+  t.after(() => {
+    agents.enable(false)
+    fs.rmSync(folder, { recursive: true, force: true })
+  })
   agents.enable(true)
   await listening(agents)
   const client = await connect(socket)
-  client.connection.write(`${JSON.stringify({ jsonrpc: '2.0', id: 50, method: 'tools/call', params: { name: 'open', arguments: { url: 'https://example.com/' } } })}\n`)
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  client.connection.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 50 } })}\n`)
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  allow()
+  const send = (message) => client.connection.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
+  send({ id: 50, method: 'tools/call', params: { name: 'open', arguments: { url: 'https://example.com/' } } })
+  const signal = await shown
+  send({ method: 'notifications/cancelled', params: { requestId: 50 } })
   assert.ok(!(await client.call('tabs')).isError)
+  assert.equal(signal.aborted, true)
+  assert.deepEqual(asked, ['Claude Code', 'Claude Code'])
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder, 'agents.json'), 'utf8')), { 'claude-code': 'work' })
   assert.equal(windows.opened.length, 0)
+})
+
+test('cancelling a first call closes the question about the agent, which can ask again', async () => {
+  let signal
+  const { agents, asked, socket, folder } = setUp((_name, gone) => {
+    if (signal) return PROFILES[0]
+    signal = gone
+    return new Promise((resolve) => gone.addEventListener('abort', () => resolve(null)))
+  })
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  client.call('ask_user', { question: 'Which?' })
+  while (!signal) await new Promise((resolve) => setTimeout(resolve, 5))
+  client.connection.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 } })}\n`)
+  // Not refused: its next call asks the person again.
+  assert.ok(!(await client.call('tabs')).isError)
+  assert.ok(signal.aborted)
+  assert.equal(asked.length, 2)
   agents.enable(false)
   fs.rmSync(folder, { recursive: true })
 })
@@ -304,6 +366,7 @@ test('Stop in its window lets the agent go, and forgets it was allowed', async (
   assert.ok(!(await twin.call('tabs')).isError)
   agents.stopIn(windows.opened[0])
   await Promise.all([client.closed, twin.closed])
+  assert.deepEqual(windows.opened[0].kept, [null], 'Its tabs all stay')
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder, 'agents.json'), 'utf8')), { 'other-agent': 'default' })
   // The other agent, which has no window there, keeps working.
   assert.ok(!(await other.call('tabs')).isError)
@@ -409,6 +472,79 @@ test('closing its last tab leaves it blank, and keeps the agent', async () => {
   fs.rmSync(folder, { recursive: true })
 })
 
+test('finish hands its tabs and window over, and the agent can start again', async () => {
+  const { agents, asked, windows, socket, folder } = setUp()
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  await client.call('open', { url: 'https://one.example/' })
+  await client.call('open', { url: 'https://two.example/' })
+  const [first] = windows.opened
+  const { id } = first.tabs[0]
+  const done = await client.call('finish', { keep: [id] })
+  assert.ok(!done.isError, done.content[0].text)
+  assert.deepEqual(first.kept, [[id]])
+  assert.ok(first.tabs.every((tab) => tab.agent === null))
+  // Nothing there is the agent's any more; its next task has a new window.
+  assert.match((await client.call('tabs')).content[0].text, /no tabs/)
+  assert.equal((await client.call('tabs', { select: id })).isError, true)
+  await client.call('open', { url: 'https://three.example/' })
+  assert.equal(windows.opened.length, 2)
+  // Closing the window it handed over doesn't end it.
+  first.win.emit('closed')
+  assert.ok(!(await client.call('tabs')).isError)
+  assert.equal(asked.length, 1)
+  agents.enable(false)
+  await client.closed
+  assert.deepEqual(windows.opened[1].kept, [null], 'Turned off, its tabs stay')
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('finish asks the person nothing', async () => {
+  const { agents, asked, socket, folder } = setUp()
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  assert.ok(!(await client.call('finish')).isError)
+  assert.deepEqual(asked, [])
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('an agent disconnecting is cleaned up after, but for the tab the person has in front of them', async () => {
+  const { agents, windows, socket, folder } = setUp()
+  agents.enable(true)
+  await listening(agents)
+  for (const focused of [false, true]) {
+    const client = await connect(socket)
+    await client.call('open', { url: 'https://one.example/' })
+    await client.call('open', { url: 'https://two.example/' })
+    const controls = windows.opened.at(-1)
+    controls.win.focused = focused
+    client.connection.destroy()
+    while (!controls.kept.length) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.deepEqual(controls.kept, [focused ? [controls.tabs[1].id] : []])
+  }
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('an agent’s window left blank isn’t kept, even in front of the person', async () => {
+  const { agents, windows, socket, folder } = setUp()
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  await client.call('open', { url: 'https://one.example/' })
+  const [controls] = windows.opened
+  controls.win.focused = true
+  controls.tabs[0].page.getURL = () => 'about:blank'
+  client.connection.destroy()
+  while (!controls.kept.length) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(controls.kept, [[]])
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
 test('a deleted profile stops its agent', async () => {
   const profile = { id: 'gone', name: 'Gone', settings: { searchEngine: 'google' }, deleted: false }
   const { agents, socket, folder } = setUp(() => profile)
@@ -444,6 +580,9 @@ test('an agent started from the sidebar comes in by a door of its own, to its wi
   assert.equal(fs.statSync(door.socketPath).mode & 0o777, 0o600)
   assert.equal(fs.statSync(path.dirname(door.socketPath)).mode & 0o777, 0o700)
   const client = await connect(door.socketPath)
+  assert.match((await client.call('profile')).content[0].text, /Work/)
+  assert.ok((await client.call('profile', { name: 'Personal' })).isError)
+  assert.ok((await client.call('profile', { pick: true })).isError)
   const opened = await client.call('open', { url: 'news' })
   assert.ok(!opened.isError, opened.content[0].text)
   assert.deepEqual(asked, [], 'The person started it, so it isn’t asked about')
@@ -455,13 +594,52 @@ test('an agent started from the sidebar comes in by a door of its own, to its wi
   const listed = (await client.call('tabs')).content[0].text
   assert.doesNotMatch(listed, /mine\.example/)
   assert.ok(!fs.existsSync(path.join(folder, 'agents.json')), 'Nothing is remembered')
+  // A handoff selects the agent's tab even if the person switched away.
+  const tab = controls.tabs[1]
+  controls.activate(controls.tabs[0].id)
+  tab.host = { sync() {} }
+  const shown = new Promise((resolve) => { controls.win.showInactive = resolve })
+  client.call('request_login')
+  const behind = client.call('snapshot')
+  await shown
+  assert.equal(controls.activeId, tab.id)
+  assert.match(tab.login.prompt().says, /Claude Code.*Work/)
+  assert.equal(tab.page.debugger.isAttached(), false)
+  // A call made meanwhile is refused at once.
+  assert.match((await client.call('tabs')).content[0].text, /still signing in/)
+  // One sent before the person was asked never runs on the page after.
+  tab.login.answer(tab.login.prompt().id, 'allow')
+  assert.match((await behind).content[0].text, /Not done/)
+  const again = new Promise((resolve) => { controls.win.showInactive = resolve })
+  client.call('request_login')
+  await again
   // Closing the door lets it go and removes the socket; its tabs stay, as
   // the person's.
   door.close()
   await client.closed
   assert.equal(controls.released.length, 1)
+  assert.deepEqual(controls.kept, [null], 'Not finished well, it keeps every tab')
   assert.equal(controls.tabs[1].agent, null)
+  assert.equal(tab.login, null)
   assert.equal(fs.existsSync(path.dirname(door.socketPath)), false)
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('a sidebar run that ended well is cleaned up after, but for its tab on show', async () => {
+  const { agents, windows, folder } = setUp()
+  const controls = windows.createWindow({ profile: PROFILES[0], url: 'https://mine.example/' })
+  controls.tabs[0].agent = null
+  const door = await agents.openDoor({ profile: PROFILES[0], controls })
+  const client = await connect(door.socketPath)
+  await client.call('open', { url: 'https://one.example/' })
+  await client.call('open', { url: 'https://two.example/' })
+  // The bridge can go before the run says how it ended, which decides.
+  client.connection.destroy()
+  await client.closed
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(controls.kept, [])
+  door.close(true)
+  assert.deepEqual(controls.kept, [[controls.tabs[2].id]])
   fs.rmSync(folder, { recursive: true })
 })
 
@@ -491,4 +669,220 @@ test('turning Allow agents off leaves an agent let in by a door working', async 
   door.close()
   await client.closed
   fs.rmSync(folder, { recursive: true })
+})
+
+test('profile asks only for the requested name, keeps refusals private and starts fresh on a switch', async (t) => {
+  const requests = []
+  const { agents, socket, folder, windows } = setUp((name, signal, request) => {
+    requests.push(request.choices)
+    return requests.length === 1 ? PROFILES[0] : PROFILES[1]
+  })
+  t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  for (const args of [{ name: ' ' }, { name: 'Work', pick: true }, { pick: 1 }, { list: true }]) {
+    assert.ok((await client.call('profile', args)).isError)
+  }
+  assert.match((await client.call('profile', { name: ' personal ' })).content[0].text, /Personal/)
+  assert.deepEqual(requests, [[PROFILES[0]]])
+  await client.call('open', { url: 'https://old.example/' })
+  const [old] = windows.opened
+  const missing = await client.call('profile', { name: 'Missing' })
+  assert.ok(missing.isError)
+  assert.deepEqual(requests.at(-1), [])
+  assert.doesNotMatch(JSON.stringify(missing), /Work/)
+  assert.match((await client.call('tabs')).content[0].text, /old.example/)
+  assert.match((await client.call('profile', { pick: true })).content[0].text, /Work/)
+  assert.deepEqual(requests.at(-1), PROFILES)
+  assert.equal(old.tabs[0].agent, null)
+  assert.equal(old.tabs[0].page.debugger.attached, false)
+  old.win.emit('closed')
+  assert.ok((await client.call('tabs', { select: old.tabs[0].id })).isError)
+  await client.call('open', { url: 'news' })
+  assert.equal(windows.opened[1].profile, PROFILES[1])
+  // The new answer is kept, and one asking for just that isn't asked about.
+  const sibling = await connect(socket)
+  assert.match((await sibling.call('profile', { name: 'WORK' })).content[0].text, /Work/)
+  assert.equal(requests.length, 3)
+})
+
+test('cancellation and Stop discard late consent, including a sibling’s pending switch', async (t) => {
+  let question = Promise.withResolvers()
+  const { agents, socket, folder, windows } = setUp((name, signal, request) => {
+    if (!request) return PROFILES[0]
+    return new Promise((resolve) => question.resolve({ signal, resolve }))
+  })
+  t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  await client.call('open', { url: 'news' })
+  const sibling = await connect(socket)
+  sibling.call('profile', { name: 'Work' })
+  const first = await question.promise
+  assert.ok((await sibling.call('open', { url: 'news' })).isError)
+  sibling.connection.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 } }) + '\n')
+  await sibling.request('ping')
+  assert.ok(first.signal.aborted)
+  first.resolve(PROFILES[1])
+  assert.match((await sibling.call('profile')).content[0].text, /Personal/)
+  question = Promise.withResolvers()
+  sibling.call('profile', { pick: true })
+  const second = await question.promise
+  agents.stopIn(windows.opened[0])
+  assert.ok(second.signal.aborted)
+  second.resolve(PROFILES[1])
+  await sibling.closed
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder, 'agents.json'))), {})
+})
+
+test('an agent already let in isn’t kept waiting by a question about another', async (t) => {
+  let hold = null
+  const { agents, socket, folder } = setUp((name) => (name === 'Codex' ? new Promise((resolve) => { hold = resolve }) : PROFILES[0]))
+  t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
+  agents.enable(true)
+  await listening(agents)
+  await (await connect(socket)).call('profile')
+  const codex = await connect(socket, 'codex-mcp-client')
+  codex.call('profile')
+  while (!hold) await new Promise((resolve) => setTimeout(resolve, 5))
+  const again = await connect(socket)
+  assert.match((await again.call('profile')).content[0].text, /Personal/)
+  hold(null)
+})
+
+test('a first request for a profile by name never lets an agent in as another', async (t) => {
+  const answers = [PROFILES[0], null, null]
+  const { agents, socket, folder, windows } = setUp(() => answers.shift())
+  t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
+  agents.enable(true)
+  await listening(agents)
+  // Whether declined, answered with one it didn't ask for, or not a profile
+  // Lit has, the agent hears the same, and is let go.
+  const heard = []
+  for (const name of ['Work', 'Work', 'Missing']) {
+    const client = await connect(socket)
+    const refused = await client.call('profile', { name })
+    assert.equal(refused.isError, true)
+    heard.push(refused.content[0].text)
+    await client.closed
+  }
+  assert.equal(new Set(heard).size, 1)
+  assert.equal(windows.opened.length, 0)
+  assert.equal(fs.existsSync(path.join(folder, 'agents.json')), false)
+})
+
+test('ask_user before browsing ends with MCP cancellation, disconnect or sidebar Stop', async (t) => {
+  let started
+  const { agents, folder, socket, windows, asked } = setUp(undefined, (question, signal) => new Promise((resolve) => {
+    started({ ...question, signal })
+    signal.addEventListener('abort', () => resolve({ isError: true, content: [] }))
+  }))
+  t.after(() => {
+    agents.enable(false)
+    fs.rmSync(folder, { recursive: true })
+  })
+  const question = (client) => new Promise((resolve) => {
+    started = resolve
+    client.call('ask_user', { question: 'Which branch?' })
+  })
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  const first = await question(client)
+  assert.deepEqual(asked, ['Claude Code'])
+  assert.equal(first.sidebar, false)
+  assert.equal(first.profile, PROFILES[0])
+  assert.equal(windows.opened.length, 0)
+  client.connection.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 } }) + '\n')
+  const second = await question(client)
+  assert.ok(first.signal.aborted)
+  const disconnected = new Promise((resolve) => second.signal.addEventListener('abort', resolve))
+  client.connection.destroy()
+  await disconnected
+
+  const controls = windows.createWindow({ profile: PROFILES[1] })
+  const door = await agents.openDoor({ profile: PROFILES[1], controls })
+  t.after(door.close)
+  const sidebar = await question(await connect(door.socketPath, 'codex'))
+  assert.equal(sidebar.sidebar, true)
+  assert.equal(sidebar.name, 'Codex')
+  assert.equal(sidebar.parent, controls.win)
+  assert.equal(sidebar.profile, PROFILES[1])
+  door.close()
+  assert.ok(sidebar.signal.aborted)
+})
+
+test('Stop from a question, before a window, lets the agent go and forgets it', async () => {
+  let shown
+  const { agents, folder, socket, windows, asked } = setUp(undefined, (question) => {
+    shown(question)
+    return new Promise(() => {})
+  })
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  const question = new Promise((resolve) => { shown = resolve })
+  client.call('ask_user', { question: 'Which?' })
+  ;(await question).stop()
+  await client.closed
+  assert.equal(windows.opened.length, 0)
+  const again = await connect(socket)
+  await again.call('tabs')
+  assert.deepEqual(asked, ['Claude Code', 'Claude Code'])
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
+test('Settings revokes all connections by exact client name, including those without a window', async (t) => {
+  const { agents, socket, folder, asked, windows } = setUp()
+  t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
+  agents.enable(true)
+  await listening(agents)
+  const first = await connect(socket)
+  const second = await connect(socket)
+  const other = await connect(socket, '__proto__')
+  await first.call('open', { url: 'https://example.com/' })
+  await second.call('tabs')
+  await other.call('tabs')
+  const grant = agents.grants().items.find((item) => item.client === 'claude-code')
+  assert.equal(grant.connected, true)
+  agents.revoke(grant.id)
+  await Promise.all([first.closed, second.closed])
+  assert.equal(windows.opened[0].released.length, 1)
+  assert.ok(!(await other.call('tabs')).isError)
+  assert.deepEqual(agents.grants().items.map((item) => item.name), ['__proto__'])
+  const again = await connect(socket)
+  await again.call('tabs')
+  assert.deepEqual(asked, ['Claude Code', '__proto__', 'Claude Code'])
+  agents.forgetProfile('default')
+  await Promise.all([again.closed, other.closed])
+  assert.deepEqual(agents.grants().items, [])
+})
+
+test('offline grants stay distinct after cleaning names and report persistence failures', (t) => {
+  const { agents, folder } = setUp()
+  t.after(() => fs.rmSync(folder, { recursive: true }))
+  const file = path.join(folder, 'agents.json')
+  fs.writeFileSync(file, JSON.stringify({ 'a\u202eb': 'gone', ab: 'work', constructor: 'default' }))
+  const { items } = agents.grants()
+  assert.equal(items.length, 3)
+  assert.ok(!JSON.stringify(items).includes('\u202e'))
+  assert.equal(nameOf({ name: { toString: null } }), 'An agent')
+  assert.equal(nameOf({ name: '\u3164\u200b' }), 'An agent')
+  agents.revoke(items.find((item) => item.profileId === 'gone').id)
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { ab: 'work', constructor: 'default' })
+  fs.chmodSync(folder, 0o500)
+  try {
+    agents.revoke(items.find((item) => item.name === 'constructor').id)
+    assert.match(agents.grants().warning, /may return/)
+    assert.deepEqual(agents.grants().items.map((item) => item.name), ['ab'])
+  } finally {
+    fs.chmodSync(folder, 0o700)
+  }
+  fs.mkdirSync(`${file}.tmp`)
+  agents.revoke(agents.grants().items[0].id)
+  assert.match(agents.grants().warning, /removed agents.json/)
+  assert.equal(fs.existsSync(file), false)
 })

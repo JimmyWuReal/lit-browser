@@ -692,6 +692,49 @@ test('a tab only sleeps once out of sight long enough, and not while asking', ()
   assert.equal(tab.maySleep(later, 30, false), false)
 })
 
+test('cleaning up after an agent closes its tab, unless the person may miss it', () => {
+  const agent = { name: 'Claude Code', inputPage: null }
+  const temporary = (prepare = () => {}) => {
+    const host = fakeHost()
+    const tab = openTab(host, { url: 'https://a.test/' })
+    const [page] = host.pages
+    tab.agent = agent
+    page.visit('https://a.test/', 'A')
+    prepare(tab, page, host)
+    tab.agent = null
+    tab.closeTemporary()
+    return { tab, page, host }
+  }
+  const { tab, page, host } = temporary((_tab, page) => {
+    // The agent's own click and key are not the person's.
+    agent.inputPage = page
+    page.emit('input-event', {}, { type: 'mouseDown' })
+    page.emit('input-event', {}, { type: 'keyDown' })
+    agent.inputPage = null
+  })
+  assert.deepEqual(page.closed, { waitForBeforeUnload: true })
+  assert.ok(!tab.closedByUser, 'Not one to reopen')
+  // Objecting, it stays, with nothing asked.
+  host.confirmLeave = () => assert.fail('asked')
+  page.emit('will-prevent-unload', { preventDefault: () => assert.fail('closed') })
+  page.closed = null
+  tab.closeTemporary()
+  assert.equal(page.closed, null)
+  // Typed in by the agent and sent, the next page holds nothing.
+  assert.ok(temporary((tab, page) => { tab.edited = true; page.visit('https://a.test/next') }).page.closed)
+  for (const [why, prepare] of Object.entries({
+    clicked: (_tab, page) => page.emit('input-event', {}, { type: 'mouseDown' }),
+    scrolled: (_tab, page) => page.emit('input-event', {}, { type: 'mouseWheel' }),
+    'used, then on another page': (_tab, page) => { page.emit('input-event', {}, { type: 'keyDown' }); page.visit('https://a.test/next') },
+    pinned: (tab) => { tab.pinned = true },
+    edited: (tab) => { tab.edited = true },
+    'editing a field': (tab) => { tab.preparingField = true },
+    asking: (tab) => tab.askPermission('https://a.test', ['camera'], () => {}),
+    audible: (_tab, page) => { page.isCurrentlyAudible = () => true },
+    'full screen': (tab) => { tab.fullScreen = 'on' },
+  })) assert.equal(temporary(prepare).page.closed, null, why)
+})
+
 test('zoom steps through the site\'s zoom, and a PDF zooms in its viewer', () => {
   const host = fakeHost()
   const changes = []

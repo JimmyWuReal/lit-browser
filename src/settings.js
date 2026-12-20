@@ -12,6 +12,7 @@ const quickSearch = require('./quicksearch')
 const { SIDEBAR } = require('./tabs')
 const background = require('./background')
 const theme = require('./theme')
+const { WAITS, WAIT } = require('./questions')
 
 // Settings has two kinds of section, Profile and General. A Profile one
 // (`scope: 'profile'`) holds each profile's own values, and the popup says
@@ -23,7 +24,7 @@ const theme = require('./theme')
 // Profile section that can't differ between profiles (one Lit reads before
 // any profile is open) is marked `shared: true` and says so.
 // A section can also name a `list` the popup draws after its settings, from
-// state main sends with them (sitePermissions, passwords, autofill, extensions, quickSearchSites, profiles, defaultBrowser)
+// state main sends with them (sitePermissions, passwords, autofill, extensions, quickSearchSites, profiles, defaultBrowser, agentClients, agentGrants)
 // or, for cookies and importing from other browsers, asked for on their own,
 // with `listWords`, the words that find it in Settings' search.
 // Each setting: { key, label, description?, group?, type, default, ...type
@@ -471,6 +472,10 @@ const SECTIONS = [
     id: 'agents',
     title: 'Agents',
     scope: 'profile',
+    lists: [
+      { key: 'agentSetup', words: 'Other agents set up setup connect MCP server stdio bridge T3 Code Codex app CLI Claude Code Antigravity copy' },
+      { key: 'agentGrants', words: 'Remembered agents external clients access permissions revoke connected profile MCP' },
+    ],
     settings: [
       // The agent sidebar (src/chat-panel.js).
       ...group('Sidebar', [
@@ -502,7 +507,7 @@ const SECTIONS = [
         {
           key: 'chatBrowsing',
           label: 'Let agents browse for you',
-          description: 'The agent can open tabs in its window, beside the chat, and read, click and type in them, signed in to sites as this profile. Never your other tabs, and never with your saved passwords, addresses or cards. Its tabs become yours once it answers.',
+          description: 'The agent can open tabs in its window, beside the chat, and read, click and type in them, signed in to sites as this profile. Never your other tabs, and never with your saved passwords, addresses or cards. It can leave result tabs open for you.',
           type: 'toggle',
           default: true,
         },
@@ -513,6 +518,25 @@ const SECTIONS = [
           type: 'text',
           placeholder: 'Home folder',
           default: '',
+        },
+      ]),
+      ...group('Questions', [
+        {
+          key: 'agentQuestionWait',
+          label: 'Wait for answers',
+          description: 'How long Lit leaves a question from a sidebar or external agent open. The agent may cancel sooner.',
+          type: 'choice',
+          options: WAITS.map((value) => ({ value, label: `${value} minutes` })),
+          default: WAIT,
+        },
+      ]),
+      ...group('Agent tabs', [
+        {
+          key: 'closeAgentTabs',
+          label: 'Close temporary agent tabs',
+          description: 'When an agent finishes or disconnects, the tabs it opened close, except results it leaves for you and any you used, pinned or have in front of you. When you press Stop, they all stay. Turn this off to always keep them.',
+          type: 'toggle',
+          default: true,
         },
       ]),
       ...group('Other agents', [

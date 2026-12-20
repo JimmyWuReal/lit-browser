@@ -7,7 +7,7 @@
 //
 // Each test opens a window of its own and closes it when done. Nothing here
 // needs the network, the Keychain or a window on screen.
-const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell, systemPreferences, webContents } = require('electron')
+const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, safeStorage, session, shell, systemPreferences, webContents } = require('electron')
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const crypto = require('node:crypto')
@@ -98,8 +98,8 @@ let launchQuestion = null
 const agentQuestions = []
 const showMessageBox = dialog.showMessageBox
 dialog.showMessageBox = (...args) => {
-  if (/^Let .* control Lit\?$/.test(args.at(-1).message)) {
-    agentQuestions.push(args.at(-1))
+  if (/^Let .* (control Lit|switch profiles)\?$/.test(args.at(-1).message)) {
+    agentQuestions.push({ ...args.at(-1), parent: args.length > 1 ? args[0] : null })
     return Promise.resolve({ response: 0 })
   }
   if (!args.at(-1).message?.includes('Lit Pending')) return showMessageBox(...args)
@@ -157,6 +157,16 @@ const server = http.createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end('<!doctype html><title>Sign in by email</title><form action="/login"><input id="email" type="email" autocomplete="email"><button>Next</button></form>')
   }
+  // A menu that shows on hover, and a list taller than the box it scrolls
+  // in, on a page that scrolls too.
+  if (pathname === '/wheel') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end(`<!doctype html><title>Wheel</title>
+      <style>body { height: 300vh } button:not(:hover) + span { display: none }</style>
+      <button>Menu</button><span>Hover choices</span>
+      <div style="width: 140px; height: 100px; overflow: auto" onscroll="document.title = 'Rows ' + this.scrollTop">
+        <ul aria-label="Rows" style="margin: 0; height: 800px"><li>First</ul></div>`)
+  }
   if (pathname === '/agent') {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(AGENT_PAGE)
@@ -169,6 +179,18 @@ const server = http.createServer((request, response) => {
   if (pathname === '/read') {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     return response.end(READ_PAGE)
+  }
+  // An answer that takes longer than a page takes to settle.
+  if (pathname === '/slow') return setTimeout(() => response.end('ok'), 500)
+  // A page whose image never comes, so it never finishes loading.
+  if (pathname === '/unfinished') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end('<!doctype html><title>Unfinished</title><p>Already here</p><img src="/never">')
+  }
+  if (pathname === '/never') return
+  if (pathname === '/fill') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end(FILL_PAGE)
   }
   // Nothing to show: a navigation here leaves the page where it was.
   if (pathname === '/nothing') {
@@ -187,12 +209,12 @@ const server = http.createServer((request, response) => {
     response.writeHead(404)
     return response.end()
   }
-  if (pathname === '/auth') {
+  if (pathname === '/auth' || pathname === '/handoff/auth') {
     if (request.headers.authorization === `Basic ${Buffer.from('user:pass').toString('base64')}`) {
       response.writeHead(200, { 'Content-Type': 'text/html' })
       return response.end('<!doctype html><title>Signed in</title>')
     }
-    response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Lit test"' })
+    response.writeHead(401, { 'WWW-Authenticate': `Basic realm="Lit ${pathname}"` })
     return response.end()
   }
   response.writeHead(404, { 'Content-Type': 'text/plain' })
@@ -226,11 +248,32 @@ const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <form action="/page/Greeted"><label>Name <input name="name" value="old"></label><input type="password" aria-label="Secret" value="hunter2secret"><label>Size <select name="size"><option>S</option><option>L</option></select></label><button name="via" value="send">Send</button></form>
 <div style="position: relative"><button>Covered</button><div class="cover" style="position: absolute; inset: 0; background: white"><input type="password" value="coversecret" style="width: 0; padding: 0; border: 0"></div></div>
 <button onclick="document.documentElement.requestFullscreen()">Full screen</button>
+<button onclick="count.textContent = 'Loading'; fetch('/slow').then(() => { count.textContent = 'Fetched' })">Fetch</button>
+<button onclick="count.textContent = 'Signing in'; fetch('/slow').then(() => { location.href = '/page/Later' })">Go later</button>
 <button onclick="onbeforeunload = (event) => { event.preventDefault(); event.returnValue = '' }">Keep me</button>
 <div id="host"></div>
 <div contenteditable></div>
 <script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow field">'</script>
 <script>window.clicks = 0</script>`
+const FILL_PAGE = `<!doctype html><title>Fill page</title>
+<form action="/page/Sent" onsubmit="window.sent = true">
+  <label>Name <input name="name" value="old" oninput="window.heard = this.value; history.replaceState(null, '', '?name=' + this.value)"></label>
+  <label>Email <input name="email" type="email"></label>
+  <label>Phone <input name="phone" type="tel" oninput="this.value = this.value.replace(/^(\\d{4})(\\d{3})(\\d{3})$/, '$1-$2-$3')"></label>
+  <label>Guests <input name="guests" type="number"></label>
+  <label>Arrival <input name="arrival" type="date"></label>
+  <label for="country">Country</label><select id="country" onchange="city.disabled = false; city.add(new Option('Taipei'))"><option>Choose</option><option value="TW">Taiwan</option></select>
+  <label>City <select id="city" disabled><option>Choose</option></select></label>
+  <label>Notes <textarea name="notes"></textarea></label>
+  <div id="host"></div>
+  <label>Password <input type="password"></label>
+  <label>API key <input name="apiKey"></label>
+  <label>Redirect <input onfocus="document.querySelector('[name=name]').focus()"></label>
+  <label>Reject <input oninput="this.value = ''"></label>
+  <label>Leave <input oninput="location.href = '/page/Left'"></label>
+  <button>Send</button>
+</form>
+<script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow field">'</script>`
 // A page for the agent sidebar to read: words hidden and shown, a field to
 // type in, a select, and what must never be sent (a password, a card's
 // number, a one-time code, fields the person can't see), a field in a
@@ -243,6 +286,10 @@ const READ_PAGE = `<!doctype html><title>Read me</title>
 <input type="password" aria-label="Secret" value="hunter2secret">
 <input aria-label="Card" autocomplete="cc-number" value="4111111111111111">
 <input aria-label="Code" autocomplete="one-time-code" value="987654">
+<input aria-label="2FA" value="twofactorsecret">
+<input aria-label="Login verification code" value="loginsecret">
+<button type="button">Pay <input name="cvv" value="661234"></button>
+<div><span><input maxlength="1" autocomplete="one-time-code" value="Q"></span><span><input maxlength="1" aria-label="Box 2" value="Z"></span></div>
 <input aria-label="Ghost" value="ghostvalue" style="visibility: hidden">
 <input aria-label="Faint" value="faintvalue" style="opacity: 0">
 <label>Card number <input id="plain-card" value="5555444433331111"></label>
@@ -843,6 +890,41 @@ test('Switch to tab in the address bar returns to a pinned page without reloadin
   await waitForActive(win, (tab) => tab.id === mail.id, 'back to Mail')
   assert.equal((await state(win)).tabs.length, 2)
   assert.equal(await page.executeJavaScript('window.draft'), 'unsent')
+})
+
+test('Settings copies how to add this Lit to another agent, without letting agents in', async (win) => {
+  // Leave the Mac's clipboard alone.
+  const { writeText } = clipboard
+  const copied = []
+  clipboard.writeText = (text) => copied.push(text)
+  try {
+    await lit(win, 'openSettings')
+    const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+    const copy = (name) => settings.executeJavaScript(`(() => {
+      [...document.querySelectorAll('.nav button')].find((button) => button.textContent.trim() === 'Agents').click()
+      const select = document.querySelector('.agent-setup select')
+      select.value = ${JSON.stringify(name)}
+      select.dispatchEvent(new Event('change'))
+      document.querySelector('.agent-setup button').click()
+    })()`)
+    await waitFor(() => settings.executeJavaScript('Boolean(state)'), 'the settings')
+    await copy('T3 Code')
+    await waitFor(() => copied.length === 1, 'the first copy')
+    const server = JSON.parse(copied[0]).mcpServers.lit
+    assert.deepEqual(server, {
+      command: process.execPath,
+      args: [path.resolve(__dirname, '../src/agent-bridge.js')],
+      env: { ELECTRON_RUN_AS_NODE: '1', LIT_AGENT_SOCKET: path.join(userData, 'agent.sock') },
+    })
+    await copy('Claude Code CLI')
+    await waitFor(() => copied.length === 2, 'the second copy')
+    assert.match(copied[1], /^claude mcp add --scope user lit /)
+    assert.equal(await settings.executeJavaScript('window.lit.settings.copyAgentSetup("Nobody")'), false)
+    assert.equal(await settings.executeJavaScript('state.values.allowAgents'), false)
+    clickMenu('Settings…', win)
+  } finally {
+    clipboard.writeText = writeText
+  }
 })
 
 test('a wide segmented setting goes under its note, and a toggle stays beside its own', async (win) => {
@@ -1812,6 +1894,62 @@ test('with two profiles, the Dock icon and New Window open the profile picker, w
   await closeWindow(plain)
 })
 
+test('wait_for follows rendered text and URL changes in a hidden tab', async (win) => {
+  const { createBrowserTools } = require('../src/browser-tools')
+  const tab = await visit(win, 'Updating')
+  const updating = await pageAt(tab.url)
+  const tools = createBrowserTools({ current: () => ({ id: tab.id, page: updating }), describeError: () => null })
+  try {
+    // A hidden page updates without an action. Its own getter can't
+    // counterfeit a match, nor can the hidden text left in the DOM.
+    await updating.executeJavaScript(`
+      Object.defineProperty(HTMLElement.prototype, 'innerText', { get: () => 'Counterfeit' })
+      const statusLine = document.createElement('button')
+      document.body.append(statusLine)
+      setTimeout(() => { statusLine.textContent = 'Order   ready' }, 350)
+    `)
+    const ready = textOf(await tools.call('wait_for', { text: 'Order ready' }))
+    assert.ok(refOf(ready, 'button "Order ready"'))
+    await updating.executeJavaScript('setTimeout(() => { statusLine.hidden = true }, 350)')
+    assert.doesNotMatch(textOf(await tools.call('wait_for', { textGone: 'Order ready' })), /Order ready/)
+    const missing = await tools.call('wait_for', { text: 'Order ready', timeoutMs: 250 })
+    assert.equal(missing.isError, true)
+    assert.match(missing.content[0].text, /Timed out after 250 ms/)
+    await updating.executeJavaScript("setTimeout(() => { location.hash = 'saved' }, 350)")
+    assert.match(textOf(await tools.call('wait_for', { urlChanged: true })), /#saved/)
+    await updating.executeJavaScript("setTimeout(() => { location.href = '/page/Arrived' }, 350)")
+    assert.match(textOf(await tools.call('wait_for', { urlContains: '/page/Arrived' })), /Page Title: Arrived/)
+    // Text in shadow roots, which a snapshot shows: there, but not while it
+    // or the element it is in is hidden.
+    await updating.executeJavaScript(`
+      document.body.insertAdjacentHTML('beforeend', '<div id="outer"></div>')
+      const inner = outer.attachShadow({ mode: 'open' })
+      inner.innerHTML = '<style>.unseen { color: red }</style><p hidden>Not yet</p><div style="display: contents"><b>Deep</b> inside</div>'
+    `)
+    const deep = textOf(await tools.call('wait_for', { text: 'Deep inside' }))
+    assert.match(deep, /inside/)
+    for (const unseen of ['Not yet', '.unseen']) assert.equal((await tools.call('wait_for', { text: unseen, timeoutMs: 300 })).isError, true, unseen)
+    await updating.executeJavaScript('setTimeout(() => { outer.hidden = true }, 350)')
+    assert.doesNotMatch(textOf(await tools.call('wait_for', { textGone: 'Deep inside' })), /inside/)
+    // Across a load, on a page that never finishes its own.
+    await updating.executeJavaScript("setTimeout(() => { location.href = '/unfinished' }, 350); null")
+    assert.match(textOf(await tools.call('wait_for', { text: 'Already here' })), /- Page Title: Unfinished/)
+    assert.equal(updating.isLoadingMainFrame(), true)
+    // Let go while it waits, it stops at once and lets go of the page.
+    const left = tools.call('wait_for', { text: 'Never', timeoutMs: 30_000 })
+    await sleep(300)
+    assert.equal(updating.debugger.isAttached(), true)
+    const released = realNow()
+    tools.release()
+    assert.match((await left).content[0].text, /stopped you/)
+    assert.ok(realNow() - released < 1000, 'it stops at once')
+    await sleep(500)
+    assert.equal(updating.debugger.isAttached(), false)
+  } finally {
+    tools.release()
+  }
+})
+
 test('an agent drives tabs of its own through the MCP bridge, until Stop lets it go', async (win) => {
   const socket = path.join(userData, 'agent.sock')
   // Off by default: nothing listens, and the bridge says why.
@@ -1837,14 +1975,25 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(result.serverInfo.name, 'lit')
     client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
     const { result: { tools } } = await client.request('tools/list')
-    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'hover', 'scroll', 'type', 'fill', 'press', 'screenshot', 'request_login', 'finish', 'profile', 'ask_user'])
     assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
 
-    // The first tool asks the person; the page opens in a window of the
-    // agent's own, its tab marked as the agent's.
+    // A question can be the first tool. Only the trusted window opens.
+    const answer = client.call('ask_user', { question: 'Which <b>branch</b>?', options: ['main', 'release'] })
+    const prompt = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/question.html')), 'the question')
+    await waitFor(() => prompt.executeJavaScript("document.querySelectorAll('#options button').length === 2"), 'the options')
+    assert.equal(await prompt.executeJavaScript("document.querySelector('h1').textContent"), 'Which <b>branch</b>?')
+    assert.equal(await prompt.executeJavaScript("document.querySelector('#agent').textContent"), 'Claude Code')
+    assert.equal(await win.webContents.executeJavaScript('window.lit.question.get().then(() => true, () => false)'), false)
+    await prompt.executeJavaScript("document.querySelector('#options button:last-child').click()")
+    assert.match(textOf(await answer), /release/)
+    assert.equal(litWindows().length, before.size)
+
     const opened = textOf(await client.call('open', { url: `${base}/agent` }))
     assert.equal(agentQuestions.length, 1)
     assert.equal(agentQuestions[0].message, 'Let Claude Code control Lit?')
+    // No window is on show, so one was made to ask on, and is gone.
+    assert.ok(agentQuestions[0].parent?.isDestroyed())
     assert.match(opened, /- heading "Agent page" \[level=1\] \[ref=e\d+\]/)
     assert.match(opened, /- paragraph \[ref=e\d+\]: "Count: 0"/)
     // A password is never read out.
@@ -1865,9 +2014,34 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     await waitFor(async () => (await state(win)).tabs.some((tab) => tab.url === external), 'the link in the person’s window')
     assert.equal((await state(agentWindow)).tabs.length, 1)
 
-    // Click, by ref.
-    const clicked = textOf(await client.call('click', { ref: refOf(opened, 'button "Add one"') }))
+    // The person signs in themselves: a row in the toolbar asks, the agent is
+    // let go of the page, and it learns nothing of what was typed.
+    const askedIn = () => waitFor(async () => { const { tabs, activeId } = await state(agentWindow); return tabs.find((tab) => tab.id === activeId).prompt }, 'the request to sign in')
+    const answerIn = (button) => agentWindow.webContents.executeJavaScript(`document.getElementById('prompt-${button}').click()`)
+    const signIn = client.call('request_login')
+    const asks = await askedIn()
+    assert.equal(asks.site, base)
+    assert.equal(asks.says, 'Sign in for Claude Code · Personal profile')
+    const loginPage = await pageAt(`${base}/agent`)
+    assert.equal(loginPage.debugger.isAttached(), false)
+    await loginPage.executeJavaScript("document.querySelector('[name=name]').value = 'typedcode'")
+    assert.match((await client.call('snapshot')).content[0].text, /still signing in/)
+    await answerIn('allow')
+    const resumed = textOf(await signIn)
+    assert.match(resumed, /done signing in/)
+    assert.doesNotMatch(resumed, /typedcode|Page Snapshot/)
+    assert.equal((await client.call('click', { ref: refOf(opened, 'button "Add one"') })).isError, true)
+    await loginPage.executeJavaScript("document.querySelector('[name=name]').value = 'old'")
+    // Click by ref from a filtered snapshot.
+    const found = textOf(await client.call('snapshot', { query: 'ADD ONE' }))
+    const [, addRef] = found.match(/\* \d+ +- button "Add one" .*?\[ref=(e\d+)\]/)
+    const clicked = textOf(await client.call('click', { ref: addRef }))
     assert.match(clicked, /Count: 1/)
+    // And further down the page than it shows, once scrolled to.
+    const agentPage = await pageAt(`${base}/agent`)
+    await agentPage.executeJavaScript("document.querySelector('button').style.marginTop = '3000px', null")
+    assert.match(textOf(await client.call('click', { ref: refOf(clicked, 'button "Add one"') })), /Count: 2/)
+    assert.ok(await agentPage.executeJavaScript('scrollY') > 0)
     // Something over an element keeps the click from it.
     const covered = await client.call('click', { ref: refOf(clicked, 'button "Covered"') })
     assert.equal(covered.isError, true)
@@ -1888,10 +2062,34 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     const greeted = textOf(await client.call('type', { ref: refOf(picked, 'textbox "Name"'), text: 'Ada Lovelace', submit: true }))
     assert.match(greeted, /- Page Title: Greeted/)
     assert.match(greeted, /name=Ada\+Lovelace/)
+    // Hover reveals content. Wheel input over a ref reaches the inner
+    // list, while an untargeted wheel reaches the page at its centre.
+    const wheel = textOf(await client.call('navigate', { url: `${base}/wheel` }))
+    assert.doesNotMatch(wheel, /Hover choices/)
+    const hovered = textOf(await client.call('hover', { ref: refOf(wheel, 'button "Menu"') }))
+    assert.match(hovered, /Hover choices/)
+    const rows = textOf(await client.call('scroll', { ref: refOf(hovered, 'list "Rows"'), distance: 120 }))
+    assert.match(rows, /- Page Title: Rows 120/)
+    // Left to itself, most of the box, not of the list in it.
+    assert.match(textOf(await client.call('scroll', { ref: refOf(rows, 'list "Rows"') })), /- Page Title: Rows 200/)
+    const wheelPage = await pageAt(`${base}/wheel`)
+    assert.equal(await wheelPage.executeJavaScript('scrollY'), 0)
+    textOf(await client.call('scroll', { distance: 200 }))
+    assert.equal(await wheelPage.executeJavaScript('scrollY'), 200)
+    // Sideways where nothing scrolls is no swipe back, as a person's is.
+    const sideways = textOf(await client.call('scroll', { direction: 'left', distance: 1000 }))
+    assert.match(sideways, /- Page URL: .*\/wheel\n/)
     // A select's form is sent by submitting it, not by Enter.
     const sized = textOf(await client.call('navigate', { url: `${base}/agent` }))
     const sent = textOf(await client.call('type', { ref: refOf(sized, 'combobox "Size"'), text: 'L', submit: true }))
     assert.match(sent, /- Page URL: .*\/page\/Greeted\?name=old&size=L&via=send/)
+    // What a click asked the server for is waited for, though the page has
+    // already shown that it is on its way, and so is where that leads.
+    const asking = textOf(await client.call('navigate', { url: `${base}/agent` }))
+    const delayed = textOf(await client.call('click', { ref: refOf(asking, 'button "Fetch"') }))
+    assert.match(delayed, /: Fetched/)
+    const later = textOf(await client.call('click', { ref: refOf(delayed, 'button "Go later"') }))
+    assert.match(later, /- Page Title: Later/)
     // A page can't go full screen in an agent's tab, where it would hide Stop.
     const full = textOf(await client.call('navigate', { url: `${base}/agent` }))
     await client.call('click', { ref: refOf(full, 'button "Full screen"') })
@@ -1910,7 +2108,25 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     // latest snapshot.
     const reloaded = textOf(await client.call('navigate', { url: `${base}/agent` }))
     assert.match(reloaded, /Count: 0/)
-    const pressed = textOf(await client.call('press', { ref: refOf(reloaded, 'textbox "Name"'), key: 'Enter' }))
+    const oldButton = refOf(reloaded, 'button "Add one"')
+    assert.notEqual(oldButton, refOf(stayed, 'button "Add one"'))
+    await fullPage.executeJavaScript(`{
+      const button = [...document.querySelectorAll('button')].find(b => b.textContent === 'Add one')
+      button.replaceWith(button.cloneNode(true))
+    }`)
+    const refreshed = textOf(await client.call('snapshot'))
+    assert.notEqual(refOf(refreshed, 'button "Add one"'), oldButton)
+    assert.equal(refOf(refreshed, 'textbox "Name"'), refOf(reloaded, 'textbox "Name"'))
+    assert.equal((await client.call('click', { ref: oldButton })).isError, true)
+    // Text goes in the field named, but Enter not to where the page moves
+    // focus as it does.
+    await fullPage.executeJavaScript(`document.querySelector('[name=name]').addEventListener('input', () => document.querySelector('[name=via]').focus(), { once: true }), null`)
+    const moved = await client.call('type', { ref: refOf(reloaded, 'textbox "Name"'), text: 'old', submit: true })
+    assert.equal(moved.isError, true)
+    assert.match(moved.content[0].text, /Enter wasn’t pressed/)
+    const counted = textOf(await client.call('wait_for', { text: 'Count: 0' }))
+    assert.match(counted, /Count: 0/)
+    const pressed = textOf(await client.call('press', { ref: refOf(counted, 'textbox "Name"'), key: 'Enter' }))
     assert.match(pressed, /- Page URL: .*\/page\/Greeted\?name=old/)
     const stale = await client.call('click', { ref: 'e999' })
     assert.equal(stale.isError, true)
@@ -1924,6 +2140,13 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     // Only web pages.
     const file = await client.call('navigate', { url: 'file:///etc/hosts' })
     assert.equal(file.isError, true)
+    // Real AX values, including a card inside a closed shadow root.
+    const checkout = textOf(await client.call('navigate', { url: `${base}/read` }))
+    assert.match(checkout, /textbox "Code" \[value hidden\] \[ref=e\d+\]/)
+    assert.match(checkout, /button "Pay" /)
+    assert.match(checkout, /ada@example.com/)
+    assert.match(checkout, /textbox "Box 2" \[value hidden\]/)
+    assert.doesNotMatch(checkout, /hunter2secret|661234|•{3}|4111111111111111|987654|5555444433331111|4000056655665556|twofactorsecret|loginsecret|4321/)
     // A second tab, listed and picked.
     textOf(await client.call('open', { url: `${base}/page/Second` }))
     const listed = textOf(await client.call('tabs'))
@@ -1948,12 +2171,95 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     }
     assert.deepEqual(leaveAnswers, ['Stay', 'Leave'])
 
+    // Cancel gives the person all its tabs, since sign-in can reuse an existing one.
+    // The earlier HTTP sign-in test can leave a cached Basic credential for this server.
+    await agentWindow.webContents.session.clearAuthCache()
+    const canceled = client.call('request_login')
+    const initialPrompt = await askedIn()
+    await lit(agentWindow, 'navigate', `${base}/handoff/auth`)
+    const both = await waitForActive(agentWindow, (tab) => tab.signIn && tab.prompt, 'the sign-in form alongside the handoff')
+    assert.equal(both.prompt.site, base)
+    assert.notEqual(both.prompt.id, initialPrompt.id)
+    assert.equal(both.prompt.allow, false)
+    assert.equal(await agentWindow.webContents.executeJavaScript(
+      "['prompt', 'sign-in'].every(id => document.getElementById(id).offsetHeight > 0)"), true)
+    await answerIn('block')
+    assert.match((await canceled).content[0].text, /kept your tabs/)
+    assert.match(textOf(await client.call('tabs')), /no tabs/)
+    assert.equal((await state(agentWindow)).tabs.filter((tab) => tab.agent).length, 0)
+
     // Let in once, a harness isn't asked again.
     const again = agentClient()
     await again.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
     textOf(await again.call('tabs'))
     assert.equal(agentQuestions.length, 1)
-    again.close()
+    // Closing its window while the person is asked to sign in lets it go.
+    const already = new Set(litWindows())
+    textOf(await again.call('open', { url: `${base}/page/Third` }))
+    const closing = litWindows().find((each) => !already.has(each))
+    again.call('request_login')
+    await waitFor(async () => (await state(closing)).tabs[0].prompt, 'the request to sign in')
+    await closeWindow(closing)
+    assert.equal(await again.exited, 0)
+    const cleanup = agentClient()
+    await cleanup.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
+    // Finish validates the entire list before handing over any tabs.
+    const open = async (page) => textOf(await cleanup.call('open', { url: base + page }))
+    const idOf = (snapshot) => Number(snapshot.match(/- Tab: (\d+)/)[1])
+    const resultId = idOf(await open('/page/Result'))
+    const results = litWindows().find((each) => !before.has(each) && each !== agentWindow)
+    const claimed = idOf(await open('/page/Claimed'))
+    clickMenu('Split View', results)
+    const split = await waitFor(async () => (await state(results)).split, 'the agent’s tab to enter Split View')
+    const other = split.find((id) => id !== claimed)
+    clickMenu('Split View', results)
+    await waitFor(async () => (await state(results)).split === null, 'Split View to end')
+    await lit(results, 'closeTab', other)
+    const temporary = await open('/agent')
+    textOf(await cleanup.call('click', { ref: refOf(temporary, 'button "Add one"') }))
+    // A form it filled and sent holds nothing of the person's.
+    const form = await open('/agent')
+    textOf(await cleanup.call('type', { ref: refOf(form, 'textbox "Name"'), text: 'Ada', submit: true }))
+    // The page can cancel submission. The selected option stays as a draft.
+    const draftSize = await open('/agent?cancel-submit')
+    const sizePage = await pageAt(base + '/agent?cancel-submit')
+    await sizePage.executeJavaScript("document.querySelector('form').addEventListener('submit', event => event.preventDefault())")
+    textOf(await cleanup.call('type', { ref: refOf(draftSize, 'combobox "Size"'), text: 'L', submit: true }))
+    for (const args of [{ keep: [resultId, keptId] }, { keep: 'all' }, { keeps: [] }]) {
+      assert.equal((await cleanup.call('finish', args)).isError, true)
+    }
+    assert.equal(textOf(await cleanup.call('tabs')).split('\n').length, 5)
+    textOf(await cleanup.call('finish', { keep: [resultId] }))
+    await waitFor(async () => (await state(results)).tabs.length === 3, 'only the result, claimed and edited tabs')
+    assert.deepEqual((await state(results)).tabs.map((tab) => [tab.id, tab.agent]), [[resultId, null], [claimed, null], [idOf(draftSize), null]])
+    assert.equal(await sizePage.executeJavaScript('document.querySelector("select[name=size]").value'), 'L')
+    assert.equal((await cleanup.call('tabs', { select: resultId })).isError, true)
+    await closeWindow(results)
+
+    // A page can object quietly. After handoff, the same connection can
+    // start again, and a normal disconnect leaves no blank window.
+    const draft = await open('/agent?draft')
+    const draftWindow = litWindows().find((each) => !before.has(each) && each !== agentWindow)
+    textOf(await cleanup.call('click', { ref: refOf(draft, 'button "Keep me"') }))
+    const draftPage = await pageAt(base + '/agent?draft')
+    const objection = new Promise((resolve) => draftPage.once('will-prevent-unload', resolve))
+    textOf(await cleanup.call('finish'))
+    await objection
+    assert.equal(draftPage.isDestroyed(), false)
+    await closeWindow(draftWindow)
+    // Turned off in Settings, its tabs all stay.
+    await settings.executeJavaScript("window.lit.settings.set('closeAgentTabs', false)")
+    await open('/page/Left')
+    const left = litWindows().find((each) => !before.has(each) && each !== agentWindow)
+    textOf(await cleanup.call('finish'))
+    await sleep(500)
+    assert.deepEqual((await state(left)).tabs.map((tab) => [tab.title, tab.agent]), [['Left', null]])
+    await settings.executeJavaScript("window.lit.settings.set('closeAgentTabs', true)")
+    await closeWindow(left)
+    await open('/page/Temporary')
+    const scratch = litWindows().find((each) => !before.has(each) && each !== agentWindow)
+    cleanup.close()
+    await waitFor(() => scratch.isDestroyed(), 'temporary window to close')
 
     // Stop lets the agent go: its bridge ends, its tabs stay as plain ones,
     // and it is asked about again next time.
@@ -1966,13 +2272,187 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     textOf(await returning.call('tabs'))
     assert.equal(agentQuestions.length, 2)
 
+    // This test can also run alone, without the picker test above.
+    if (!fs.existsSync(path.join(userData, 'profiles.json')) || JSON.parse(fs.readFileSync(path.join(userData, 'profiles.json'))).profiles.length === 1) {
+      await settings.executeJavaScript("window.lit.settings.set('profilePicker', false)")
+      clickMenu('New Profile…', win)
+      await waitFor(() => JSON.parse(fs.readFileSync(path.join(userData, 'profiles.json'))).profiles.length === 2, 'a second profile')
+    }
+    const prior = new Set(litWindows())
+    assert.match(textOf(await returning.call('profile')), /Personal/)
+    assert.match(textOf(await returning.call('profile', { name: 'Profile 2' })), /Profile 2/)
+    assert.deepEqual(agentQuestions.at(-1).buttons, ['Switch to Profile 2', 'Keep Personal'])
+    textOf(await returning.call('open', { url: `${base}/agent` }))
+    const switched = await waitFor(() => litWindows().find((each) => !prior.has(each)), 'a new profile window')
+    assert.notEqual(switched.webContents.session, agentWindow.webContents.session)
+    assert.match(textOf(await returning.call('profile', { pick: true })), /Personal/)
+    assert.deepEqual(agentQuestions.at(-1).buttons, ['Switch to Personal', 'Keep Profile 2'])
+    await closeWindow(switched)
+
     // Turning the setting off lets every agent go, and stops listening.
     await settings.executeJavaScript("window.lit.settings.set('allowAgents', false)")
     assert.equal(await returning.exited, 0)
     assert.equal(fs.existsSync(socket), false)
+
+    // With no agent running and the socket off, revoke from Settings.
+    await lit(win, 'openSettings')
+    await settings.executeJavaScript("showSection('agents')")
+    const grants = () => settings.executeJavaScript("document.querySelector('.agent-grants')?.innerText")
+    await waitFor(async () => (await grants())?.includes('Disconnected'), 'remembered agent')
+    assert.match(await grants(), /Claude Code · claude-code/)
+    await settings.executeJavaScript("document.querySelector('.agent-grants button').click()")
+    await waitFor(async () => (await grants())?.includes('No remembered agents.'), 'grant removed')
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(userData, 'agents.json'), 'utf8')), {})
   } finally {
     client.close()
     if (agentWindow) await closeWindow(agentWindow)
+  }
+})
+
+test('an agent goes back, forward and reloads in its tab, only on the web', async (win) => {
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  await settings.executeJavaScript("window.lit.settings.set('allowAgents', true)")
+  await waitFor(() => fs.existsSync(path.join(userData, 'agent.sock')), 'Lit to listen')
+  const before = new Set(litWindows())
+  const client = agentClient()
+  const askSync = dialog.showMessageBoxSync
+  let agentWindow = null
+  try {
+    await client.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
+    const go = async (where) => textOf(await client.call('navigate', { go: where }))
+    const form = textOf(await client.call('open', { url: `${base}/agent` }))
+    agentWindow = await waitFor(() => litWindows().find((each) => !before.has(each)), 'the agent’s window')
+    const page = await pageAt(`${base}/agent`)
+    textOf(await client.call('type', { ref: refOf(form, 'textbox "Name"'), text: 'Ada', submit: true }))
+    assert.match(await go('back'), /- Page Title: Agent page/)
+    assert.match(await go('forward'), /- Page Title: Greeted/)
+    await go('back')
+    // Within the page, at the same address: only its state tells them apart.
+    await page.executeJavaScript(`
+      onpopstate = (event) => { document.querySelector('h1').textContent = event.state ?? 'Results' }
+      history.pushState('Detail', '')
+    `)
+    assert.match(await go('back'), /heading "Results"/)
+    assert.match(await go('forward'), /heading "Detail"/)
+    assert.match(await go('reload'), /heading "Agent page"/)
+
+    // A page sent by a form isn't sent again.
+    await page.executeJavaScript(`{
+      const form = Object.assign(document.createElement('form'), { method: 'post', action: '/page/Posted' })
+      document.body.append(form)
+      form.submit()
+    }`)
+    await waitFor(() => page.getTitle() === 'Posted', 'the form to be sent')
+    const posts = () => served.filter((each) => each === '/page/Posted').length
+    assert.equal(posts(), 1)
+    assert.match(await go('reload'), /^The page didn’t reload/)
+    assert.equal(posts(), 1)
+
+    // A page that asks before it is left stays, if the person says so.
+    const asking = textOf(await client.call('navigate', { url: `${base}/agent` }))
+    await client.call('click', { ref: refOf(asking, 'button "Keep me"') })
+    dialog.showMessageBoxSync = () => 1
+    assert.match(await go('back'), /^The page didn’t go back.*\n.*\n- Page URL: .*\/agent\n/)
+    assert.match(await go('reload'), /^The page didn’t reload/)
+    dialog.showMessageBoxSync = () => 0
+    assert.match(await go('back'), /^- Tab: .*\n- Page URL: .*\/page\/Posted\n/)
+
+    // One that can't load says so, and not that it stayed.
+    await client.call('navigate', { url: `http://127.0.0.1:${closedPort}/` })
+    assert.match(await go('reload'), /^- Tab: .*\n- Page URL: .*\n- Page Title: .*\n- Error: /)
+    assert.match(await go('back'), /^- Tab: .*\n- Page URL: .*\/page\/Posted\n/)
+
+    // Off the web, where only the person can have taken the tab, is refused.
+    await page.loadURL('data:text/html,secret')
+    for (const where of ['back', 'reload']) assert.equal((await client.call('navigate', { go: where })).isError, true)
+    page.navigationHistory.goBack()
+    await waitFor(() => page.getURL() === `${base}/page/Posted`, 'the page before')
+    const refused = await client.call('navigate', { go: 'forward' })
+    assert.equal(refused.isError, true)
+    assert.match(refused.content[0].text, /only go to, or reload, web pages/)
+    assert.equal(page.getURL(), `${base}/page/Posted`)
+    assert.equal((await state(agentWindow)).tabs.length, 1)
+  } finally {
+    dialog.showMessageBoxSync = askSync
+    client.close()
+    await settings.executeJavaScript("window.lit.settings.set('allowAgents', false)")
+    if (agentWindow) await closeWindow(agentWindow)
+  }
+})
+
+test('an agent fills several fields of a page in one call', async (win) => {
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  await settings.executeJavaScript("window.lit.settings.set('allowAgents', true)")
+  await waitFor(() => fs.existsSync(path.join(userData, 'agent.sock')), 'Lit to listen')
+  await lit(win, 'closePopup').catch(() => {})
+  const before = new Set(litWindows())
+  const client = agentClient()
+  try {
+    await client.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
+    const opened = textOf(await client.call('open', { url: `${base}/fill` }))
+    const page = await pageAt(`${base}/fill`)
+    const field = (name, text, role = 'textbox') => ({ ref: refOf(opened, `${role} "${name}"`), text })
+    const values = () => page.executeJavaScript(`Object.fromEntries([...document.querySelectorAll('input[name], textarea, select')].map((each) => [each.name || each.id, each.value]))`)
+
+    // A secret's field keeps the whole call from filling anything.
+    for (const name of ['Password', 'API key']) {
+      const refused = await client.call('fill', { fields: [field('Name', 'Ada'), field(name, 'dummy')] })
+      assert.equal(refused.isError, true)
+      assert.match(refused.content[0].text, /password, code, card or other secret.*Filled 0 of 2\.$/)
+    }
+    assert.equal((await values()).name, 'old')
+
+    // Every kind of field, in one call and one snapshot, and nothing sent:
+    // City can be picked only once Country is.
+    const ref = (name) => opened.split('\n').find((line) => line.includes(`"${name}"`)).match(/ref=(e\d+)/)[1]
+    const filled = textOf(await client.call('fill', { fields: [
+      field('Name', 'Ada'), field('Email', 'ada@example.com'), field('Phone', '0912345678'),
+      { ref: ref('Guests'), text: '3' }, { ref: ref('Arrival'), text: '2027-01-31' },
+      field('Country', 'taiwan', 'combobox'), field('City', 'Taipei', 'combobox'), field('Notes', 'Two lines\nhere'), field('Shadow field', 'deep'),
+    ] }))
+    assert.deepEqual(await values(), { name: 'Ada', email: 'ada@example.com', phone: '0912-345-678', guests: '3', arrival: '2027-01-31', country: 'TW', city: 'Taipei', notes: 'Two lines\nhere', apiKey: '' })
+    assert.match(filled, /"Shadow field".*: deep/)
+    assert.equal(filled.match(/- Page Snapshot:/g).length, 1)
+    assert.equal(await page.executeJavaScript('window.heard'), 'Ada')
+    assert.equal(await page.executeJavaScript('window.sent'), undefined)
+
+    // It stops at a field that gives its focus away, or won't keep the
+    // text, and no other field gets it.
+    for (const [name, why] of [['Redirect', 'wouldn’t take focus'], ['Reject', 'didn’t keep the text']]) {
+      const now = textOf(await client.call('snapshot'))
+      const stop = { ref: refOf(now, `textbox "${name}"`), text: 'wrong' }
+      const email = { ref: refOf(now, 'textbox "Email"'), text: `${name}@example.com` }
+      const notes = { ref: refOf(now, 'textbox "Notes"'), text: 'too far' }
+      const stopped = await client.call('fill', { fields: [email, stop, notes] })
+      assert.equal(stopped.isError, true)
+      assert.match(stopped.content[0].text, new RegExp(`^Stopped at ${stop.ref}: .*${why}.* Filled 1 of 3: ${email.ref}, left as filled\\.$`))
+      const { name: kept, email: sent, notes: untouched } = await values()
+      assert.deepEqual([kept, sent, untouched], ['Ada', `${name}@example.com`, 'Two lines\nhere'])
+    }
+
+    // One call against one for each field.
+    const now = textOf(await client.call('snapshot'))
+    const timed = ['Name', 'Email', 'Phone', 'Notes', 'Shadow field'].map((name) => ({ ref: refOf(now, `textbox "${name}"`), text: 'again' }))
+    let start = realNow()
+    textOf(await client.call('fill', { fields: timed }))
+    const together = realNow() - start
+    start = realNow()
+    for (const each of timed) textOf(await client.call('type', each))
+    const apart = realNow() - start
+    console.log(`  five fields: fill ${together}ms, type ${apart}ms`)
+    assert.ok(together < apart, `fill took ${together}ms, type ${apart}ms`)
+
+    // A page that leaves as it is filled stops it.
+    const leaving = textOf(await client.call('snapshot'))
+    const left = await client.call('fill', { fields: ['Leave', 'Name'].map((name) => ({ ref: refOf(leaving, `textbox "${name}"`), text: 'x' })) })
+    assert.equal(left.isError, true)
+    assert.match(left.content[0].text, /^Stopped at e\d+: The page changed/)
+  } finally {
+    await settings.executeJavaScript("window.lit.settings.set('allowAgents', false)")
+    client.close()
+    for (const each of litWindows()) if (!before.has(each)) await closeWindow(each)
   }
 })
 
@@ -1991,7 +2471,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   let shown = await chatState()
   assert.equal(shown.agent, 'claude')
   assert.deepEqual(shown.agents.map(({ id, installed, signedIn }) => [id, installed, signedIn]), [['claude', true, true], ['codex', true, false]])
-  assert.deepEqual(shown.page, { title: 'Context', url: `${base}/page/Context` })
+  assert.deepEqual(shown.page, { active: true, pageId: shown.page.pageId, title: 'Context', url: `${base}/page/Context` })
   assert.equal(shown.browsing, true)
   assert.equal(await chat.executeJavaScript("document.getElementById('setup').hidden"), true)
 
@@ -2002,17 +2482,17 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   }, 'the reply')
   // A suggestion about the page fills in the message field and adds the
   // page, sending nothing; the chip under the field takes it out again.
-  const pressed = () => chat.executeJavaScript("document.getElementById('attach').getAttribute('aria-pressed')")
+  const pressed = () => chat.executeJavaScript("String(!!document.querySelector('.page-chip'))")
   await chat.executeJavaScript("[...document.querySelectorAll('.idea')].find((idea) => /this page/.test(idea.textContent)).click()")
   assert.match(await chat.executeJavaScript("document.getElementById('input').value"), /this page/)
   await waitFor(async () => (await pressed()) === 'true', 'the page to be added')
-  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await chat.executeJavaScript("document.querySelector('.page-chip button').click()")
   await waitFor(async () => (await pressed()) === 'false', 'the page to be left out')
   assert.equal(fs.existsSync(agentRuns), false, 'Nothing sent')
 
   // A message, typed and sent with the page added, which goes with it (and
   // only it), its text too. The reply streams in, drawn as Markdown.
-  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await chat.executeJavaScript("attach.click(); results.firstElementChild.click(); document.getElementById('done').click()")
   await waitFor(async () => (await pressed()) === 'true', 'the page to be added')
   await chat.executeJavaScript(`
     document.getElementById('input').value = 'Hello there'
@@ -2021,7 +2501,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   shown = await reply()
   assert.equal(await chat.executeJavaScript('input.value'), '', 'An accepted message clears the draft')
   assert.equal(await pressed(), 'false', 'Sent with the message, then off')
-  assert.deepEqual(shown.messages.at(-2).page, { title: 'Context', url: `${base}/page/Context`, quote: null })
+  assert.deepEqual(shown.messages.at(-2).pages[0], { title: 'Context', url: `${base}/page/Context`, quote: null })
   assert.deepEqual(shown.messages.at(-1).parts.map((part) => part.text), ['You said: **Hello there**'])
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-agent strong')?.textContent"), 'Hello there')
   // Markdown as agents write it, indented headings too.
@@ -2029,31 +2509,57 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user .sent-page')?.textContent"), 'With “Context”')
   let [run] = runs()
   assert.equal(run.name, 'claude')
-  assert.match(run.prompt, /^Hello there\n\nIn Lit, the person is looking at “Context” <http:\/\/127\.0\.0\.1:\d+\/page\/Context>\. Here is its text as they see it, .*\n\n<page>\nneedle, needle and needle\n<\/page>$/)
+  assert.match(run.prompt, /^Hello there\n\nIn Lit,[^]*“Context” <http:\/\/127\.0\.0\.1:\d+\/page\/Context>, its text as they see it, .*\n\n<page>\nneedle, needle and needle\n<\/page>$/)
   assert.equal(run.cwd, fs.realpathSync(os.homedir()))
   assert.ok(!run.args.includes('--resume'))
   assert.ok(run.args.includes('--mcp-config'))
 
   // Asked to, it browses: its tab opens in this window, marked as its own
-  // while it works, and the person's once it has answered.
+  // while it works, and cleaned up once it has answered.
   await chat.executeJavaScript(`window.lit.chatAsk(${JSON.stringify(`browse ${base}/page/Browsed`)}, state.agent, state.model.id)`)
   await waitFor(async () => (await state(win)).tabs.some((tab) => tab.agent === 'Claude Code' && tab.url.endsWith('/page/Browsed')), 'the agent’s tab here')
+  const site = new URL(base).host
+  await waitFor(async () => await chat.executeJavaScript("list.querySelector('.steps .step-name')?.textContent") === `Opening ${site}`, 'live browser progress')
   // The window is still the person's: a link from another app opens in it.
   const external = `${base}/page/Elsewhere`
   app.emit('open-url', { preventDefault() {} }, external)
   await waitFor(async () => (await state(win)).tabs.some((tab) => tab.url === external), 'the link in this window')
   shown = await reply()
   const parts = shown.messages.at(-1).parts
-  assert.deepEqual(parts.map((part) => [part.kind, part.label ?? part.text, part.state ?? null]), [['tool', 'Opened', 'done'], ['text', 'Opened Browsed', null]])
+  assert.equal(await chat.executeJavaScript("list.querySelector('.steps .step-name').textContent"), 'Opened ' + site)
+  assert.deepEqual(parts.map((part) => [part.kind, part.label ?? part.text, part.state ?? null]), [['tool', 'Opened ' + site, 'done'], ['text', 'Opened Browsed', null]])
   assert.equal(shown.messages.at(-1).error, null)
   await waitFor(async () => (await state(win)).agents.length === 0, 'the agent to go')
-  const tabs = (await state(win)).tabs
-  assert.equal(tabs.length, 3)
-  assert.ok(tabs.every((tab) => tab.agent === null))
+  const tabs = await waitFor(async () => {
+    const { tabs } = await state(win)
+    return tabs.length === 2 && tabs
+  }, 'the temporary tab to close')
+  assert.ok(tabs.every((tab) => tab.agent === null && !tab.url.endsWith('/page/Browsed')))
+  assert.ok(tabs.some((tab) => tab.url === external))
   // It went on with the same session.
   run = runs()[1]
   assert.equal(run.prompt, `browse ${base}/page/Browsed`, 'No page unless added')
   assert.deepEqual(run.args.slice(run.args.indexOf('--resume'), run.args.indexOf('--resume') + 2), ['--resume', `session-${runs()[0].pid}`])
+
+  // Finishing closes even its tab on show and leaves the sidebar available.
+  const finish = async (page) => {
+    await chat.executeJavaScript(`window.lit.chatAsk(${JSON.stringify(`finish ${base}/page/${page}`)}, state.agent, state.model.id)`)
+    await waitFor(async () => (await state(win)).tabs.some((tab) => tab.agent && tab.url.endsWith(page)), 'the agent’s tab here')
+  }
+  await finish('Scratch')
+  await reply()
+  await waitFor(async () => (await state(win)).tabs.length === 2, 'the finished tab to close')
+  assert.ok((await state(win)).tabs.every((tab) => !tab.url.endsWith('Scratch')))
+  await finish('Alone')
+  for (const tab of tabs) await lit(win, 'closeTab', tab.id)
+  await reply()
+  await waitFor(async () => (await state(win)).agents.length === 0, 'the agent to go')
+  assert.equal(win.isDestroyed(), false)
+  await waitFor(async () => {
+    const { tabs } = await state(win)
+    return tabs.length === 1 && !tabs[0].agent && !tabs[0].started
+  }, 'a new tab to replace the last temporary tab')
+  await visit(win, 'After cleanup')
 
   // Stop ends a run that is still going.
   // Send again before the running state reaches the sidebar. Main refuses
@@ -2064,11 +2570,15 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
     input.value = 'Follow up'
     document.getElementById('composer').requestSubmit()
   `)
-  await waitFor(async () => runs().length === 3, 'the run to start')
+  await waitFor(async () => runs().length === 5, 'the run to start')
   assert.equal((await chatState()).running, true)
   assert.equal(await chat.executeJavaScript('input.value'), 'Follow up')
+  await waitFor(() => chat.executeJavaScript("document.querySelector('.plan summary')?.textContent === 'Plan · 1 of 2 done'"), 'the updated plan')
+  assert.equal(await chat.executeJavaScript("document.querySelectorAll('.plan').length"), 1)
+  assert.equal(await chat.executeJavaScript("document.querySelector('.plan [aria-current]').lastChild.textContent"), 'Test <code>')
+  await chat.executeJavaScript("document.querySelector('.plan summary').click()")
   // Browsing turned off, a run going on can't browse from then on.
-  const waiting = runs()[2]
+  const waiting = runs().at(-1)
   const door = JSON.parse(waiting.args[waiting.args.indexOf('--mcp-config') + 1]).mcpServers.lit.env.LIT_AGENT_SOCKET
   assert.equal(fs.existsSync(door), true)
   await lit(win, 'openSettings')
@@ -2080,8 +2590,11 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await chat.executeJavaScript('window.lit.chatStop()')
   shown = await reply()
   assert.equal(shown.messages.at(-1).stopped, true)
+  assert.equal(await chat.executeJavaScript("document.querySelector('.plan').open"), false)
+  assert.equal(await chat.executeJavaScript("document.querySelector('.plan [aria-current]')"), null)
+  assert.equal(await chat.executeJavaScript("document.querySelector('.plan summary').textContent"), 'Plan · 1 of 2 done')
   assert.equal(shown.messages.at(-1).error, null)
-  await waitFor(() => { try { process.kill(runs()[2].pid, 0); return false } catch { return true } }, 'the stopped run to end')
+  await waitFor(() => { try { process.kill(waiting.pid, 0); return false } catch { return true } }, 'the stopped run to end')
 
   // Codex isn't signed in: the sidebar offers to, in Terminal.
   // Selecting another agent and hitting Enter in the same frame must
@@ -2093,6 +2606,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await waitFor(async () => (await chatState()).agent === 'codex' && !(await chatState()).checking, 'Codex to be chosen')
   assert.equal(await chat.executeJavaScript("document.getElementById('setup-title').textContent"), 'Sign in to Codex')
   assert.equal(await chat.executeJavaScript('input.value'), 'Follow up')
+  assert.deepEqual((await chatState()).tasks, [])
   assert.equal((await chatState()).messages.length, 0, 'Each agent has its own conversation')
   await chat.executeJavaScript("document.getElementById('set-up').click()")
   await waitFor(() => openedFiles.length === 1, 'Terminal to be opened')
@@ -2104,7 +2618,66 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   // New windows start with the agent chosen last.
   await waitFor(() => JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).chatAgent === 'codex', 'the choice to be saved')
   await chat.executeJavaScript("window.lit.chatChoose('claude')")
-  assert.equal((await waitFor(async () => (await chatState()).agent === 'claude' && chatState(), 'Claude Code again')).messages.length, 6)
+  assert.equal((await waitFor(async () => (await chatState()).agent === 'claude' && chatState(), 'Claude Code again')).messages.length, 10)
+
+  // New keeps the task and takes the draft along; a message for the task
+  // left is refused.
+  assert.equal(await chat.executeJavaScript('input.value'), 'Follow up')
+  const first = (await chatState()).task
+  const ui = (code) => chat.executeJavaScript(code)
+  assert.equal(await ui("api.chatReset(); api.chatAsk('stale', state.agent, state.model.id, null, state.task)"), false)
+  await waitFor(async () => (await chatState()).task !== first, 'a fresh task')
+  assert.equal(await ui('input.value'), 'Follow up')
+  // The new one runs on its own, going on while the first is on show again,
+  // and each has its draft.
+  await ui("input.value = 'wait'; document.getElementById('composer').requestSubmit()")
+  await waitFor(async () => runs().length === 6 && (await chatState()).running, 'another independent run')
+  assert.ok(!runs().at(-1).args.includes('--resume'))
+  await ui("input.value = 'Later'; historyButton.click(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); document.activeElement.click()")
+  await waitFor(async () => (await chatState()).task === first, 'the earlier task')
+  assert.equal(await ui('input.value'), '')
+  assert.equal((await chatState()).running, false)
+  assert.equal(await ui("whoButton.classList.contains('is-running')"), false, 'The head is the task on show’s')
+  assert.equal(await ui("historyButton.classList.contains('has-update')"), true)
+  await ui("historyPanel.hidden && historyButton.click(); document.querySelectorAll('.task-open')[0].click()")
+  await waitFor(async () => (await ui('input.value')) === 'Later', 'its draft')
+  await ui("historyButton.click(); document.querySelectorAll('.task-open')[1].click()")
+  await waitFor(async () => (await chatState()).task === first, 'the earlier task again')
+  // Stopped from the list, it can then be cleared, but not by a double-click.
+  // Focus stays on the other row's Clear meanwhile.
+  await ui("historyButton.click(); document.querySelectorAll('.task-action')[1].focus(); historyPanel.querySelector('.stop').click()")
+  await waitFor(async () => !(await chatState()).tasks[0].running, 'the background task to stop')
+  assert.equal((await chatState()).tasks[0].unseen, false)
+  assert.equal(await ui("document.activeElement === document.querySelectorAll('.task-action')[1]"), true)
+  await ui("historyPanel.querySelector('.task-action').dispatchEvent(new MouseEvent('click', { detail: 2, bubbles: true }))")
+  assert.equal((await chatState()).tasks.length, 2)
+  await ui("historyPanel.querySelector('.task-action').click()")
+  await waitFor(async () => (await chatState()).tasks.length === 1, 'only the first task left')
+  await ui("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
+  assert.equal(await ui('historyPanel.hidden && document.activeElement === historyButton'), true)
+  // The first goes on with its own session.
+  await ui("input.value = 'Follow up'; document.getElementById('composer').requestSubmit()")
+  await waitFor(async () => runs().length === 7 && !(await chatState()).running && (await chatState()).messages.length === 12, 'the resumed reply')
+  assert.ok(runs().at(-1).args.includes(`session-${runs()[0].pid}`))
+  // New can restore an unsent draft. Never mix it with another draft's page.
+  await ui("api.chatReset()")
+  await waitFor(async () => (await chatState()).task !== first, 'a blank task')
+  await ui("input.value = 'Parked'; api.chatOpenTask(state.tasks[0].id)")
+  await waitFor(async () => (await chatState()).task === first, 'the first task')
+  await ui("input.value = 'With page'; api.chatAttach(state.page.pageId, state.page.url, false)")
+  await waitFor(async () => (await chatState()).attached.length, 'the draft page')
+  await ui("document.getElementById('reset').click()")
+  await waitFor(async () => (await ui('input.value')) === 'Parked', 'the parked draft')
+  await waitFor(async () => (await chatState()).attached.length === 0, 'the unrelated page to be detached')
+  await ui("input.value = ''; api.chatOpenTask(state.tasks[0].id)")
+  await waitFor(async () => (await ui('input.value')) === 'With page', 'the other draft')
+  // Cleared while on show, its draft and the page added go with it.
+  await ui("input.value = 'Gone'; api.chatAttach(state.page.pageId, state.page.url, false)")
+  await waitFor(async () => (await chatState()).attached.length, 'the page to be added')
+  await ui("historyButton.click(); historyPanel.querySelector('.task-action').click()")
+  await waitFor(async () => (await chatState()).tasks.length === 0, 'it to be cleared')
+  assert.equal(await ui('input.value'), '')
+  assert.equal((await chatState()).attached.length, 0)
 
   // Closing it gives the pages their room back.
   await chat.executeJavaScript('window.lit.chatClose()')
@@ -2129,7 +2702,7 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
     const lines = fs.existsSync(agentRuns) ? fs.readFileSync(agentRuns, 'utf8').trim().split('\n') : []
     return lines.length > before && JSON.parse(lines.at(-1))
   }
-  const attached = (check, what) => waitFor(async () => { const now = await chatState(); return check(now.attached) && now }, what)
+  const attached = (check, what) => waitFor(async () => { const now = await chatState(); return check(now.attached[0] ?? null) && now }, what)
   let runs = 0
   // Sends `text` as the person does, or by `code` in the sidebar.
   const send = async (text, code = `input.value = ${JSON.stringify(text)}; document.getElementById('composer').requestSubmit()`) => {
@@ -2142,46 +2715,46 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
 
   // Nothing selected: the paperclip adds the page's text, read as it goes,
   // what is typed in its fields too; never what is hidden or secret.
-  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await chat.executeJavaScript("attach.click(); results.firstElementChild.click(); document.getElementById('done').click()")
   await attached((it) => it && it.quote === null, 'the page to be added')
-  assert.equal(await chat.executeJavaScript("document.getElementById('page-title').textContent"), 'Read me')
+  assert.equal(await chat.executeJavaScript("document.querySelector('.page-title').textContent"), 'Read me')
   let run = await send('What is this?')
-  assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Card number CVV Security code[^]*\n\nIn its fields:\nComment: Typed by hand\nSize: L\nShadow note: Shadow draft\nEmail: ada@example.com\n<\/page>$/)
-  for (const secret of ['hunter2secret', '4111111111111111', '987654', 'Hidden words', 'ghostvalue', 'faintvalue', '5555444433331111', ': 321', '4321', 'awayvalue', 'tinyvalue']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
+  assert.match(run.prompt, /<page>\nRelease notes\n\nThe old flag is gone\.\n\nComment Pay\s+Card number CVV Security code[^]*\n\nIn its fields:\nComment: Typed by hand\nSize: L\nShadow note: Shadow draft\nEmail: ada@example.com\n<\/page>$/)
+  for (const secret of ['hunter2secret', '4111111111111111', '987654', 'twofactorsecret', 'loginsecret', '661234', 'Box 2', 'Hidden words', 'ghostvalue', 'faintvalue', '5555444433331111', ': 321', '4321', 'awayvalue', 'tinyvalue']) assert.ok(!run.prompt.includes(secret), `Not ${secret}`)
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user:nth-last-child(2) .sent-page').textContent"), 'With “Read me”')
 
   // Text selected: the paperclip adds that, shown as an excerpt.
   await page.executeJavaScript("document.activeElement.blur(); getSelection().selectAllChildren(document.getElementById('pick')); null")
-  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await chat.executeJavaScript("attach.click(); results.firstElementChild.click(); document.getElementById('done').click()")
   await attached((it) => it?.quote === 'The old flag is gone.', 'the selection to be added')
-  assert.equal(await chat.executeJavaScript("document.getElementById('page-title').textContent"), '“The old flag is gone.”')
+  assert.equal(await chat.executeJavaScript("document.querySelector('.page-title').textContent"), '“The old flag is gone.”')
   run = await send('Explain')
-  assert.match(run.prompt, /^Explain\n\nIn Lit, the person is looking at “Read me” <[^>]+> and selected this text on it\. [^\n]+\n\n<selection>\nThe old flag is gone\.\n<\/selection>$/)
+  assert.match(run.prompt, /^Explain\n\nIn Lit,[^]*“Read me” <[^>]+>, the text they selected on it:\n\n<selection>\nThe old flag is gone\.\n<\/selection>$/)
   assert.equal(await chat.executeJavaScript("document.querySelector('.message.is-user:nth-last-child(2) .sent-page').textContent"), 'With text selected on “Read me”')
   // Selected in a text field.
   await page.executeJavaScript("const note = document.getElementById('note'); note.focus(); note.setSelectionRange(0, 5); null")
-  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await chat.executeJavaScript("attach.click(); results.firstElementChild.click(); document.getElementById('done').click()")
   await attached((it) => it?.quote === 'Typed', 'the field’s selection to be added')
   // In an email field, which has no selection offsets.
-  await chat.executeJavaScript("window.lit.chatAttach(null)")
+  await chat.executeJavaScript("chips.firstElementChild?.lastElementChild.click()")
   await attached((it) => it === null, 'it to be taken out')
   await page.executeJavaScript("{ const email = document.getElementById('email'); email.focus(); email.select() } null")
-  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await chat.executeJavaScript("attach.click(); results.firstElementChild.click(); document.getElementById('done').click()")
   await attached((it) => it?.quote === 'ada@example.com', 'the email field’s selection to be added')
   // In a card's field inside a closed shadow root, which can't be checked:
   // not that, but the page.
-  await chat.executeJavaScript("window.lit.chatAttach(null)")
+  await chat.executeJavaScript("chips.firstElementChild?.lastElementChild.click()")
   await attached((it) => it === null, 'it to be taken out')
   await page.executeJavaScript('closedCard.focus(); closedCard.select(); String(getSelection())').then((selected) => assert.equal(selected, '4000056655665556', 'Chromium’s selection has it'))
-  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await chat.executeJavaScript("attach.click(); results.firstElementChild.click(); document.getElementById('done').click()")
   await attached((it) => it && it.quote === null, 'the page, not the closed field’s selection')
   // In a field the person can't see, which the page selected itself: the page.
-  await chat.executeJavaScript("window.lit.chatAttach(null)")
+  await chat.executeJavaScript("chips.firstElementChild?.lastElementChild.click()")
   await attached((it) => it === null, 'it to be taken out')
   await page.executeJavaScript("{ const faint = document.querySelector('[aria-label=Faint]'); faint.focus(); faint.select() } null")
-  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await chat.executeJavaScript("attach.click(); results.firstElementChild.click(); document.getElementById('done').click()")
   await attached((it) => it && it.quote === null, 'the page, not the hidden field’s selection')
-  await chat.executeJavaScript("window.lit.chatAttach(null)")
+  await chat.executeJavaScript("chips.firstElementChild?.lastElementChild.click()")
   await attached((it) => it === null, 'it to be taken out')
 
   // The page's right-click menu asks, opening the sidebar: about the
@@ -2207,34 +2780,34 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
     await attached((it) => it?.quote === 'Inside the frame', 'the frame’s selection to be added')
     assert.equal((await state(win)).chatOpen, true)
     // A selection the page changed from what the menu quoted: nothing.
-    await chat.executeJavaScript('window.lit.chatAttach(null)')
+    await chat.executeJavaScript('chips.firstElementChild?.lastElementChild.click()')
     await attached((it) => it === null, 'it to be taken out')
     rightClick({ selectionText: 'Something else', frame }).click()
     await sleep(500)
-    assert.equal((await chatState()).attached, null, 'Nothing but what the menu quoted')
+    assert.equal((await chatState()).attached.length, 0, 'Nothing but what the menu quoted')
     rightClick({}).click()
     await attached((it) => it && it.quote === null, 'the page to be added')
     // The page moved on while its menu was open: Ask adds nothing.
-    await chat.executeJavaScript('window.lit.chatAttach(null)')
+    await chat.executeJavaScript('chips.firstElementChild?.lastElementChild.click()')
     await attached((it) => it === null, 'it to be taken out')
     const stale = rightClick({})
     await page.executeJavaScript("history.pushState({}, '', '/read?moved'); null")
     await waitFor(() => page.getURL().endsWith('?moved'), 'the page to move')
     stale.click()
     await sleep(500)
-    assert.equal((await chatState()).attached, null, 'Nothing from a page the menu wasn’t on')
+    assert.equal((await chatState()).attached.length, 0, 'Nothing from a page the menu wasn’t on')
     await page.executeJavaScript("history.replaceState({}, '', '/read'); null")
     await waitFor(async () => (await activeTab(win)).url === tab.url, 'the page back')
     // A card's number, selected, never goes, though Chromium's copy has
     // it, whether the site marks the field as a card's or only labels it
     // so; nor does the page in its place.
     for (const field of ['[aria-label=Card]', '#plain-card']) {
-      await chat.executeJavaScript('window.lit.chatAttach(null)')
+      await chat.executeJavaScript('chips.firstElementChild?.lastElementChild.click()')
       await attached((it) => it === null, 'it to be taken out')
       await page.executeJavaScript(`{ const card = document.querySelector('${field}'); card.focus(); card.select() } null`)
       rightClick({ selectionText: await page.executeJavaScript(`document.querySelector('${field}').value`), isEditable: true }).click()
       await sleep(500)
-      assert.equal((await chatState()).attached, null, `Nothing from ${field}`)
+      assert.equal((await chatState()).attached.length, 0, `Nothing from ${field}`)
     }
   } finally {
     Menu.buildFromTemplate = buildFromTemplate
@@ -2243,31 +2816,43 @@ test('the agent sidebar reads the page you’re on: its text and fields, or what
   await page.executeJavaScript("document.activeElement.blur(); getSelection().selectAllChildren(document.getElementById('pick')); null")
   clickMenu('Ask Agent About This Page', win)
   await attached((it) => it?.quote === 'The old flag is gone.', 'the selection from the View menu')
-  assert.equal(await chat.executeJavaScript("window.lit.chatAsk('Stale chip', state.agent, state.model.id, state.attached.id - 1)"), false)
+  assert.equal(await chat.executeJavaScript("window.lit.chatAsk('Stale chip', state.agent, state.model.id, [state.attached[0].id - 1])"), false)
   // Sent before the sidebar showed it (no chip's id), it doesn't go, and
   // stays added for the next message.
   run = await send('Not shown yet', "window.lit.chatAsk('Not shown yet', state.agent, state.model.id, null)")
   assert.equal(run.prompt, 'Not shown yet')
-  assert.equal((await chatState()).attached?.quote, 'The old flag is gone.')
-  // Another tab on show, at the same address, it is no longer added: that
-  // tab may hold other things typed.
+  assert.equal((await chatState()).attached[0]?.quote, 'The old flag is gone.')
+  // Another tab at the same address has a different document.
+  const firstPage = (await chatState()).page.pageId
   const first = (await state(win)).activeId
   await lit(win, 'newTab')
   await lit(win, 'navigate', `${base}/read`)
   await waitForActive(win, (now) => now.id !== first && loaded('Read me')(now), 'the second tab')
-  await attached((it) => it === null, 'it to be dropped in another tab')
+  await waitFor(async () => (await chatState()).pages.length === 2, 'both pages')
+  assert.equal((await chatState()).attached[0].quote, 'The old flag is gone.')
+  await chat.executeJavaScript("attach.click(); findPage.value = 'missing'; findPage.dispatchEvent(new Event('input'))")
+  assert.equal(await chat.executeJavaScript('results.textContent'), 'No matching pages')
+  await chat.executeJavaScript("findPage.value = '/READ'; findPage.dispatchEvent(new Event('input')); findPage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))")
+  await waitFor(async () => (await chatState()).attached.length === 2, 'two chips')
+  await chat.executeJavaScript("document.getElementById('done').click(); chips.lastElementChild.querySelector('button').click()")
+  await waitFor(async () => (await chatState()).attached.length === 1, 'one removed')
+  await chat.executeJavaScript("attach.click(); results.firstElementChild.click(); document.getElementById('done').click()")
+  await waitFor(async () => (await chatState()).attached.length === 2, 'both added')
+  run = await send('Compare')
+  assert.match(run.prompt, /1\. “Read me”[^]*<selection>\nThe old flag is gone.[^]*2\. “Read me”[^]*<page>\nRelease notes/)
+  assert.ok(!run.prompt.includes('Typed by hand'))
+  assert.equal((await chatState()).attached.length, 0)
   await lit(win, 'activateTab', first, false)
   await waitFor(async () => (await state(win)).activeId === first, 'the first tab again')
-  // Another page on show, it is no longer added.
-  await waitFor(() => chat.executeJavaScript(`state.page?.url === ${JSON.stringify(tab.url)}`), 'the sidebar to show the page')
-  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await waitFor(async () => (await chatState()).page?.pageId === firstPage, 'the first document again')
+  await chat.executeJavaScript("attach.click(); results.firstElementChild.click(); document.getElementById('done').click()")
   await attached((it) => it !== null, 'it to be added again')
   // Loaded again, the page may hold other things: it is no longer added.
   page.reload()
   await attached((it) => it === null, 'it to be dropped on reload')
   await waitForActive(win, loaded('Read me'), 'the page to load again')
   await waitFor(() => chat.executeJavaScript(`state.page?.url === ${JSON.stringify(tab.url)}`), 'the sidebar to show the page')
-  await chat.executeJavaScript("document.getElementById('attach').click()")
+  await chat.executeJavaScript("attach.click(); results.firstElementChild.click(); document.getElementById('done').click()")
   await attached((it) => it !== null, 'it to be added once more')
   await visit(win, 'Elsewhere')
   await attached((it) => it === null, 'it to be dropped')

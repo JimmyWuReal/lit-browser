@@ -82,6 +82,27 @@
     .icon-button:active { transform: scale(.94); }
     .icon-button:disabled { opacity: .35; cursor: default; background: transparent; transform: none; }
 
+    /* The agent's tasks, under the head, which the clock shows; its dot is
+       for one running, or answered, out of sight. */
+    #history-button { position: relative; }
+    #history-button[aria-expanded="true"] { color: var(--strong); background: var(--hover); }
+    #history-button.has-update::after {
+      content: ''; position: absolute; top: 3px; right: 3px;
+      width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+    }
+    #tasks { max-height: 34vh; overflow-y: auto; padding: 0 10px 8px; border-bottom: 1px solid var(--rule); }
+    #tasks h3 { margin: 2px 9px 5px; font-size: 12px; color: var(--soft); font-weight: 500; }
+    .task { display: flex; align-items: center; border-radius: 8px; padding: 2px; }
+    .task:has([aria-current]) { background: var(--accent-soft); }
+    .task button { border: 0; background: transparent; border-radius: 6px; cursor: pointer; padding: 5px 7px; }
+    .task button:hover { background: var(--hover); }
+    .task button:focus-visible { outline-offset: -2px; }
+    .task-open { display: flex; flex: 1; min-width: 0; gap: 7px; align-items: center; text-align: left; }
+    .task-open span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .task-open small { color: var(--soft); margin-left: auto; }
+    .task-action { font-size: 12px; color: var(--soft); }
+    .task-action.stop { font-weight: 500; color: var(--strong); background: var(--hover); }
+
     /* The conversation. */
     .log { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; padding: 6px 16px 16px; }
     .messages { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; list-style: none; }
@@ -124,19 +145,37 @@
     .text pre code { padding: 0; background: none; }
     .text blockquote { padding-left: 10px; color: var(--soft); box-shadow: inset 2px 0 0 var(--line); }
 
-    /* A tool call: what the agent did, quietly, its state at the left. */
-    .tool { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: 12px; }
-    .tool-state { display: grid; place-items: center; flex: 0 0 auto; width: 14px; height: 14px; }
-    .tool.is-failed .tool-state { color: var(--danger); }
-    .tool-label { flex: 0 0 auto; color: var(--soft); }
-    .tool-detail {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      font-family: var(--mono);
-      font-size: 11px;
+    .plan { font-size: 12px; color: var(--soft); overflow-wrap: anywhere; }
+    .plan summary { cursor: pointer; font-weight: 500; }
+    .plan ol { margin: 4px 0 0; padding: 0; list-style: none; }
+    .plan li { display: flex; gap: 7px; line-height: 1.6; }
+    .plan li span { flex: 0 0 14px; text-align: center; }
+    .plan .completed { color: var(--muted); }
+    .plan [aria-current] { font-weight: 500; color: var(--strong); }
+    .plan [aria-current] span { color: var(--accent); }
+
+    /* What the agent did between its words: one step on a line, several
+       folded into one that names the step it is on. */
+    .steps { color: var(--soft); font-size: 12px; }
+    .steps summary, .tool { display: flex; align-items: center; gap: 7px; min-height: 24px; }
+    .steps summary { border-radius: 6px; cursor: pointer; user-select: none; }
+    .steps summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .steps summary:hover, .steps .is-running { color: var(--strong); }
+    .steps summary::after {
+      content: '';
+      width: 5px;
+      height: 5px;
+      margin-left: 2px;
+      border: solid currentColor;
+      border-width: 1px 1px 0 0;
+      transform: rotate(45deg);
     }
+    .steps[open] summary::after { transform: rotate(135deg); }
+    .steps .failure, .steps .is-failed { color: var(--danger); }
+    .steps .stopped { flex: none; color: var(--muted); }
+    .step-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .failure, .steps summary::after, .steps .spinner { flex: none; }
+    details .tool { margin-left: 5px; padding-left: 12px; border-left: 1px solid var(--line); }
     .spinner {
       width: 10px;
       height: 10px;
@@ -237,14 +276,25 @@
     }
     textarea::placeholder { color: var(--dim); }
     .tools { display: flex; align-items: center; gap: 2px; padding: 6px; }
-    .attach[aria-pressed="true"] { color: var(--accent); }
+    #chips { max-height: 30vh; overflow: auto; }
+    #pages { bottom: 84px; flex-direction: column; }
+    #pages .options { flex: auto; }
+    #pages .search input { padding-left: 12px; }
+    #pages .option { width: 100%; height: 46px; text-align: left; background: transparent; border: none; border-radius: 10px; }
+    #pages .option:hover, #pages .option:focus-visible { background: var(--hover-strong); }
+    #pages .option:disabled { opacity: .5; }
+    #pages .option-name { flex: 1; }
+    #pages small { display: block; color: var(--muted); text-overflow: ellipsis; overflow: hidden; }
+    #pages footer { display: flex; align-items: center; justify-content: space-between; margin: 0 12px 8px; font-size: 11px; color: var(--muted); }
+    #done { border: none; background: transparent; color: var(--accent); }
+    .attach[aria-expanded="true"] { color: var(--accent); }
     /* The page added: its title and address, or the text selected on it,
        as an excerpt, and its site. */
     .page-chip {
       display: flex;
       align-items: center;
       gap: 6px;
-      align-self: flex-start;
+      width: fit-content;
       max-width: calc(100% - 16px);
       height: 26px;
       margin: 8px 8px 0;
@@ -258,7 +308,7 @@
     @keyframes chip-in { from { opacity: 0; transform: scale(.96); } }
     .page-chip > svg { flex: none; color: var(--accent); }
     .page-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #page-url { color: var(--muted); }
+    .page-url { color: var(--muted); }
     .page-chip .icon-button { width: 20px; height: 20px; }
     /* The model the agent answers with, which opens the picker. */
     .model {
@@ -391,7 +441,11 @@
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
     </button>
     <span class="spacer"></span>
-    <button class="icon-button" id="reset" type="button" aria-label="New chat" title="New Chat">
+    <button class="icon-button" id="history-button" type="button" aria-label="Task history" aria-expanded="false" aria-controls="tasks" title="Task history">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>
+    </button>
+    <button class="icon-button" id="reset" type="button" aria-label="New task" title="New task">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
@@ -404,6 +458,7 @@
     </button>
   </div>
 
+  <section id="tasks" aria-label="Task history" hidden></section>
   <div class="log" id="log">
     <section class="setup" id="setup" aria-live="polite" hidden>
       <strong id="setup-title"></strong>
@@ -434,22 +489,31 @@
     </div>
   </div>
 
+  <div class="picker" id="pages" role="dialog" aria-label="Attach open pages">
+    <div class="search"><input id="find-page" placeholder="Search open pages" aria-label="Search open pages" autocomplete="off" spellcheck="false"></div>
+    <div class="options" id="results"></div>
+    <footer><span id="count" role="status"></span><button id="done" type="button">Done</button></footer>
+  </div>
+
   <form class="composer" id="composer">
     <div class="field" id="field">
-      <div class="page-chip" id="page-chip" hidden>
-        <svg id="page-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+      <div id="chips"></div>
+      <template id="chip">
+      <div class="page-chip">
+        <svg class="page-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20"></path><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
-        <svg id="quote-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        <svg class="quote-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M4 6h16"></path><path d="M4 12h16"></path><path d="M4 18h10"></path></svg>
-        <span class="page-chip-text"><span id="page-title"></span> <span id="page-url"></span></span>
-        <button class="icon-button" id="unattach" type="button" aria-label="Leave it out" title="Leave Out">
+        <span class="page-chip-text"><span class="page-title"></span> <span class="page-url"></span></span>
+        <button class="icon-button" type="button" aria-label="Leave it out" title="Leave Out">
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
         </button>
       </div>
+      </template>
       <textarea id="input" rows="1" aria-label="Message" spellcheck="true"></textarea>
       <div class="tools">
-        <button class="icon-button attach" id="attach" type="button" aria-pressed="false" hidden>
+        <button class="icon-button attach" id="attach" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="pages" aria-label="Attach open pages" title="Attach open pages">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
         </button>
@@ -491,6 +555,13 @@
     const search = document.getElementById('search')
     const options = document.getElementById('options')
     let state = null
+    // Whether the conversation is kept at its end as a reply streams in:
+    // until it is scrolled up, or a group of steps opened, to read.
+    let following = true
+    const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 2
+    const follow = () => { following = atEnd() }
+    log.addEventListener('scroll', follow)
+    log.addEventListener('toggle', follow, true)
     // Messages drawn, by id: { root, drawn }, `drawn` being the JSON drawn.
     const drawnMessages = new Map()
     // Agents being set up in Terminal, to say so until they are ready.
@@ -608,53 +679,96 @@
       return anchor
     }
 
-    const ICONS = {
-      done: '<path d="M20 6 9 17l-5-5"/>',
-      failed: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
-    }
-    function drawTool(part) {
-      const row = el('div', `tool is-${part.state}`)
-      const mark = el('span', 'tool-state')
-      if (part.state === 'running') mark.append(el('span', 'spinner'))
-      else mark.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[part.state] ?? ICONS.done}</svg>`
-      row.append(mark, el('span', 'tool-label', part.label))
-      if (part.detail) {
-        const detail = el('span', 'tool-detail', part.detail)
-        detail.title = part.detail
-        row.append(detail)
-      }
+    // One step: what it did or is doing, and how it went wrong, if it did.
+    function drawStep(call) {
+      const row = el('div', `tool is-${call.state}`)
+      const running = call.state === 'running'
+      if (running) row.append(el('span', 'spinner'))
+      row.append(el('span', 'step-name', running ? call.doing : call.label))
+      if (call.state === 'failed') row.append(el('span', 'failure', call.exitCode ? `Failed (exit ${call.exitCode})` : 'Failed'))
+      if (call.state === 'stopped') row.append(el('span', 'stopped', 'Stopped'))
       return row
     }
 
-    function drawMessage(message, last) {
-      const root = el('li', `message is-${message.role}`)
+    // The steps in a row between the agent's words, in `block`, a .steps:
+    // one as it is; more, folded under a line that says what it is doing,
+    // or how many it took. Drawn in place, so a group opened stays open.
+    function drawSteps(block, calls) {
+      if (calls.length === 1) return block.replaceChildren(drawStep(calls[0]))
+      let group = block.querySelector('details')
+      if (!group) {
+        group = el('details')
+        group.append(el('summary'), el('div'))
+        block.replaceChildren(group)
+      }
+      const [summary, rows] = group.children
+      const running = calls.filter((call) => call.state === 'running')
+      const failed = calls.filter((call) => call.state === 'failed').length
+      summary.replaceChildren(...(running.length
+        ? [el('span', 'spinner'), el('span', 'step-name', running.at(-1).doing)]
+        : [el('span', 'step-name', `${calls.length} steps`)]))
+      if (failed) summary.append(el('span', 'failure', `${failed} failed`))
+      rows.replaceChildren(...calls.map(drawStep))
+    }
+
+    function drawPlan(steps, running) {
+      const plan = el('details', 'plan')
+      const done = steps.filter((step) => step.status === 'completed').length
+      plan.open = done < steps.length
+      plan.append(el('summary', '', `Plan · ${done} of ${steps.length} done`))
+      const list = el('ol')
+      for (const { text, status } of steps) {
+        const current = running && status === 'in_progress'
+        const row = el('li')
+        const completed = status === 'completed'
+        if (completed) row.className = 'completed'
+        if (current) row.setAttribute('aria-current', 'step')
+        const mark = el('span', '', completed ? '✓' : current ? '●' : '○')
+        mark.setAttribute('aria-label', completed ? 'Done' : current ? 'In progress' : 'Pending')
+        row.append(mark, text)
+        list.append(row)
+      }
+      plan.append(list)
+      return plan
+    }
+
+    function drawMessage(message, last, previous) {
+      const root = previous ?? el('li', `message is-${message.role}`)
       if (message.role === 'user') {
         root.append(el('div', 'bubble', message.text))
         // Under it, the page that went with it, or what was selected there.
-        if (message.page) {
-          const name = message.page.title || message.page.url
-          const sent = el('div', 'sent-page', message.page.quote ? `With text selected on “${name}”` : `With “${name}”`)
-          sent.title = message.page.quote ? `“${message.page.quote}”\n${message.page.url}` : message.page.url
+        for (const page of message.pages) {
+          const name = page.title || page.url
+          const sent = el('div', 'sent-page', page.quote ? `With text selected on “${name}”` : `With “${name}”`)
+          sent.title = page.quote ? `“${page.quote}”\n${page.url}` : page.url
           root.append(sent)
         }
         return root
       }
+      // Its parts only grow at the end, so each run of text or of steps
+      // keeps its block, drawn again only when it changed.
+      const thinking = root.querySelector('.thinking') ?? el('div', 'thinking')
+      for (const node of [...root.children]) if (!node.matches('.text, .steps')) node.remove()
+      const blocks = []
       for (const part of message.parts) {
-        if (part.kind === 'tool') root.append(drawTool(part))
-        else root.append(markdown(part.text))
+        if (blocks.at(-1)?.[0].kind === part.kind) blocks.at(-1).push(part)
+        else blocks.push([part])
       }
-      // Wrap each run of text in one block, for spacing.
-      for (const node of [...root.childNodes]) {
-        if (node.nodeType === 1 && node.classList.contains('tool')) continue
-        const previous = node.previousSibling
-        if (previous?.classList?.contains('text')) previous.append(node)
-        else {
-          const block = el('div', 'text')
-          root.insertBefore(block, node)
-          block.append(node)
-        }
+      blocks.forEach((parts, index) => {
+        const tools = parts[0].kind === 'tool'
+        const block = root.children[index] ?? root.appendChild(el('div', tools ? 'steps' : 'text'))
+        const drawn = JSON.stringify(parts)
+        if (block.drawn === drawn) return
+        block.drawn = drawn
+        if (tools) drawSteps(block, parts)
+        else block.replaceChildren(...parts.map((part) => markdown(part.text)))
+      })
+      // Between steps, and before its first word.
+      if (last && state.running && !message.parts.some((part) => part.state === 'running')) {
+        thinking.textContent = message.parts.length ? 'Working…' : 'Thinking…'
+        root.append(thinking)
       }
-      if (last && state.running && !message.parts.some((part) => part.kind === 'text')) root.append(el('div', 'thinking', 'Thinking…'))
+      if (message.plan?.length) root.append(drawPlan(message.plan, last && state.running))
       if (message.error) root.append(el('div', 'error', message.error))
       if (message.stopped) root.append(el('div', 'note', 'Stopped.'))
       return root
@@ -667,8 +781,8 @@
       document.getElementById('who-name').textContent = agent.name
       whoButton.classList.toggle('is-ready', isReady(agent))
       whoButton.classList.toggle('is-signed-out', agent.installed === true && agent.signedIn === false)
-      whoButton.classList.toggle('is-running', agent.running)
-      whoButton.title = agent.running ? `${agent.name} is answering` : agent.installed === false ? `${agent.name} isn’t installed` : agent.signedIn === false ? `${agent.name} isn’t signed in` : `${agent.name}. Click to pick another agent or model.`
+      whoButton.classList.toggle('is-running', state.running)
+      whoButton.title = state.running ? `${agent.name} is answering` : agent.installed === false ? `${agent.name} isn’t installed` : agent.signedIn === false ? `${agent.name} isn’t signed in` : `${agent.name}. Click to pick another agent or model.`
     }
 
     // What setting the agent up takes, if anything.
@@ -727,7 +841,7 @@
         // adds its whole text, as the chip over the field shows.
         button.addEventListener('click', () => {
           input.value = idea
-          if (/this page/.test(idea) && state.page) api.chatAttach('page', state.page.url)
+          if (/this page/.test(idea) && state.page) api.chatAttach(state.page.pageId, state.page.url, false)
           fit()
           drawComposer()
           input.focus()
@@ -737,7 +851,7 @@
     }
 
     function drawMessages() {
-      const near = log.scrollHeight - log.scrollTop - log.clientHeight < 48
+      following ||= atEnd()
       const ids = new Set(state.messages.map((message) => message.id))
       for (const [id, { root }] of drawnMessages) {
         if (ids.has(id)) continue
@@ -749,9 +863,15 @@
         const drawn = JSON.stringify([message, last && state.running])
         const previous = drawnMessages.get(message.id)
         if (previous?.drawn === drawn) return
-        const root = drawMessage(message, last)
-        if (previous) previous.root.replaceWith(root)
-        else {
+        const oldPlan = previous?.root.querySelector('.plan')
+        const root = drawMessage(message, last, previous?.root)
+        const plan = root.querySelector('.plan')
+        if (plan && oldPlan && oldPlan.dataset.manual) {
+          plan.open = oldPlan.open
+          plan.dataset.manual = 'true'
+        }
+        plan?.querySelector('summary').addEventListener('click', () => { plan.dataset.manual = 'true' })
+        if (!previous) {
           // Comes in from below, the first time only.
           root.classList.add('is-new')
           root.addEventListener('animationend', () => root.classList.remove('is-new'), { once: true })
@@ -759,14 +879,14 @@
         }
         drawnMessages.set(message.id, { root, drawn })
       })
-      // Kept at the bottom as a reply streams, unless scrolled up to read.
-      if (near) log.scrollTop = log.scrollHeight
+      if (following) log.scrollTop = log.scrollHeight
     }
 
     function drawComposer() {
       const agent = current()
       input.placeholder = `Message ${agent.name}`
-      input.disabled = agent.installed === false
+      input.disabled = agent.installed === false || (state.full && !state.running)
+      if (state.full && !state.running) input.placeholder = 'Stop a running task to start another'
       const running = state.running
       sendButton.classList.toggle('is-running', running)
       sendButton.setAttribute('aria-label', running ? 'Stop' : 'Send')
@@ -780,32 +900,169 @@
       drawAttach()
     }
 
-    // The paperclip, and the chip over the text for what it added (main
-    // keeps it, only while its page is on show).
+    const chips = document.getElementById('chips')
+    const pages = document.getElementById('pages')
+    const findPage = document.getElementById('find-page')
+    const results = document.getElementById('results')
+    let drawnPages = ''
     function drawAttach() {
-      attach.hidden = !state.page
-      const on = Boolean(state.page && state.attached)
-      const chip = document.getElementById('page-chip')
-      chip.hidden = !on
-      if (!state.page) return
-      const name = state.page.title || state.page.url
-      const quote = on ? state.attached.quote : null
-      const agent = current().name
-      attach.setAttribute('aria-pressed', String(on))
-      attach.setAttribute('aria-label', on ? 'Leave the page out' : 'Add the page')
-      document.getElementById('page-icon').toggleAttribute('hidden', Boolean(quote))
-      document.getElementById('quote-icon').toggleAttribute('hidden', !quote)
-      document.getElementById('page-title').textContent = quote ? `“${quote}”` : name
-      document.getElementById('page-url').textContent = quote ? new URL(state.page.url).host : state.page.url.replace(/^https?:\/\//, '')
-      chip.title = quote ? `Text you selected on “${name}”\n${state.page.url}` : `${name}\n${state.page.url}`
-      attach.title = !on
-        ? `Send ${agent} “${name}” with your next message: the text you selected on it, or else the whole page`
-        : quote
-          ? `Your next message sends ${agent} the text you selected on “${name}”. Click to leave it out.`
-          : `Your next message sends ${agent} the text of “${name}”. Click to leave it out.`
+      const ids = state.attached.map((item) => item.id).join()
+      if (chips.dataset.ids !== ids) {
+        chips.dataset.ids = ids
+        chips.replaceChildren(...state.attached.map(({ id, title, url, quote }) => {
+          const chip = document.getElementById('chip').content.firstElementChild.cloneNode(true)
+          chip.querySelector('.page-icon').toggleAttribute('hidden', Boolean(quote))
+          chip.querySelector('.quote-icon').toggleAttribute('hidden', !quote)
+          chip.querySelector('.page-title').textContent = quote ? `“${quote}”` : title
+          chip.querySelector('.page-url').textContent = quote ? new URL(url).host : url.replace(/^https?:\/\//, '')
+          chip.title = `${title}\n${url}`
+          const remove = chip.querySelector('button')
+          remove.setAttribute('aria-label', `Remove ${title || url}`)
+          remove.onclick = () => { api.chatDetach(id); input.focus() }
+          return chip
+        }))
+        chips.scrollTop = chips.scrollHeight
+      }
+      if (pages.classList.contains('is-open')) drawPages()
     }
 
+    const historyButton = document.getElementById('history-button')
+    const historyPanel = document.getElementById('tasks')
+    // What was typed in each task left, by its id.
+    const drafts = new Map()
+
+    function showHistory(show) {
+      historyPanel.hidden = !show
+      historyButton.setAttribute('aria-expanded', String(show))
+      if (show) {
+        closePicker()
+        drawHistory()
+        ;(historyPanel.querySelector('[aria-current]') ?? historyPanel.querySelector('.task-open'))?.focus()
+      }
+    }
+
+    function drawHistory() {
+      const running = state.tasks.filter((task) => task.running && task.id !== state.task).length
+      const unread = state.tasks.some((task) => task.unseen)
+      historyButton.classList.toggle('has-update', running > 0 || unread)
+      historyButton.title = 'Task history' + (running ? ` · ${running} running in background` : '') + (unread ? ' · New reply' : '')
+      historyButton.setAttribute('aria-label', historyButton.title)
+      if (historyPanel.hidden) return
+      // Streaming tokens don't disturb keyboard focus or scroll position.
+      const key = JSON.stringify([state.task, state.tasks])
+      if (key === historyPanel.dataset.drawn) return
+      historyPanel.dataset.drawn = key
+      const focused = document.activeElement.closest('.task button')
+      const focusedId = focused?.closest('.task').dataset.id
+      const heading = state.tasks.length ? `${current().name} tasks` : 'No tasks yet'
+      historyPanel.replaceChildren(el('h3', '', heading))
+      for (const task of state.tasks) {
+        const row = el('div', 'task')
+        row.dataset.id = task.id
+        const open = el('button', 'task-open')
+        open.title = task.title
+        open.append(el('span', '', task.title))
+        if (task.id === state.task) open.setAttribute('aria-current', 'true')
+        const status = task.running ? 'Running' : task.unseen ? 'New reply' : ''
+        if (status) open.append(el('small', '', status))
+        open.onclick = () => {
+          api.chatOpenTask(task.id)
+          showHistory(false)
+          ;(input.disabled ? historyButton : input).focus()
+        }
+        const action = el('button', 'task-action', task.running ? 'Stop' : 'Clear')
+        action.classList.toggle('stop', task.running)
+        action.setAttribute('aria-label', `${action.textContent} task ${task.title}`)
+        action.onclick = (event) => {
+          if (task.running) api.chatStop(task.id)
+          // Not the second click of a double-click on Stop, or on the row above.
+          else if (event.detail < 2) api.chatRemoveTask(task.id)
+        }
+        row.append(open, action)
+        historyPanel.append(row)
+      }
+      if (focused) {
+        // The same button again, but never a Clear that was Stop, which a
+        // second press would hit.
+        const buttons = [...historyPanel.querySelectorAll(`[data-id="${focusedId}"] button`)]
+        const same = buttons.find((button) => button.className === focused.className)
+        ;(same ?? buttons[0] ?? historyPanel.querySelector('.task-open') ?? historyButton).focus()
+      }
+    }
+
+    historyButton.onclick = () => showHistory(historyPanel.hidden)
+    historyPanel.addEventListener('keydown', (event) => {
+      if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return
+      event.preventDefault()
+      const rows = [...historyPanel.querySelectorAll('.task')]
+      const index = rows.indexOf(event.target.closest('.task'))
+      rows[(index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length].firstChild.focus()
+    })
+
+    function drawPages() {
+      const query = findPage.value.trim().toLowerCase()
+      const key = JSON.stringify([query, state.pages, state.attached])
+      if (key === drawnPages) return
+      drawnPages = key
+      const rows = state.pages.filter(({ title, url }) => `${title} ${url}`.toLowerCase().includes(query))
+      const full = state.attached.length >= state.maxPages
+      document.getElementById('count').textContent = `${state.attached.length} of ${state.maxPages} added · Text and visible fields`
+      results.replaceChildren(...rows.map(({ pageId, title, url, active }) => {
+        const added = state.attached.find((item) => item.pageId === pageId)
+        const row = el('button', 'option')
+        row.title = url
+        row.disabled = full && !added
+        row.setAttribute('aria-pressed', String(Boolean(added)))
+        const name = el('span', 'option-name', title || url)
+        name.append(el('small', '', url.replace(/^https?:\/\//, '')))
+        row.append(name)
+        if (active) row.append(el('small', '', 'Selection or page'))
+        row.append(el('span', 'check', added ? '✓' : '+'))
+        row.onclick = () => {
+          if (added) api.chatDetach(added.id)
+          else api.chatAttach(pageId, url, active)
+          findPage.focus()
+          findPage.select()
+        }
+        return row
+      }))
+      if (!rows.length) results.append(el('div', 'picker-note', query ? 'No matching pages' : 'No open web pages to add'))
+    }
+
+    function showPages(open) {
+      pages.classList.toggle('is-open', open)
+      attach.setAttribute('aria-expanded', String(open))
+      if (!open) return
+      closePicker()
+      findPage.value = ''
+      drawPages()
+      findPage.focus()
+    }
+    attach.onclick = () => showPages(!pages.classList.contains('is-open'))
+    findPage.oninput = drawPages
+    document.getElementById('done').onclick = () => { showPages(false); input.focus() }
+    pages.onkeydown = (event) => {
+      if (event.isComposing) return
+      const rows = [...results.querySelectorAll('button:enabled')]
+      if (event.key === 'Escape') {
+        showPages(false)
+        input.focus()
+      } else if (event.key === 'Enter' && event.target === findPage) {
+        rows[0]?.click()
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const index = rows.indexOf(event.target)
+        const next = event.key === 'ArrowDown' ? index + 1 : index < 0 ? rows.length - 1 : index - 1
+        ;(rows[next] ?? findPage).focus()
+      } else return
+      event.preventDefault()
+    }
+    document.addEventListener('pointerdown', (event) => {
+      if (!pages.contains(event.target) && !attach.contains(event.target)) showPages(false)
+    })
+    addEventListener('blur', () => showPages(false))
+
     function draw() {
+      drawHistory()
       drawHead()
       drawSetup()
       drawEmpty()
@@ -938,6 +1195,7 @@
     // the head's button.
     function openPicker(from) {
       if (!state) return
+      showHistory(false)
       pickerOpen = true
       pickerAgent = state.agent
       search.value = ''
@@ -963,8 +1221,29 @@
     }
 
     api.onChatState((next) => {
+      const switched = state && state.task !== next.task
+      if (switched) {
+        // Left in its task, but New, or another agent, takes it along unless
+        // something is typed there already. A task cleared takes its own with it.
+        const typed = drafts.get(next.task) ?? ''
+        const carry = !typed && next.taskIds.includes(state.task) && (next.agent !== state.agent || !next.messages.length)
+        drafts.set(state.task, carry ? '' : input.value)
+        if (!carry) input.value = typed
+        // Restoring an existing draft must never pair it with the page
+        // added to another one. Cancel a pending selection read too.
+        if (typed && (next.agent !== state.agent || !next.messages.length)) {
+          api.chatClearContext(next.task)
+          next.attached = []
+        }
+        fit()
+      }
+      for (const id of drafts.keys()) if (!next.taskIds.includes(id)) drafts.delete(id)
       state = next
       draw()
+      if (switched) {
+        log.scrollTop = log.scrollHeight
+        if (historyPanel.hidden && !pickerOpen && !input.disabled) input.focus()
+      }
     })
     api.onChatFocus(() => input.focus())
 
@@ -985,24 +1264,16 @@
     document.getElementById('composer').addEventListener('submit', async (event) => {
       event.preventDefault()
       if (!state) return
-      if (state.running) return api.chatStop()
+      if (state.running) return api.chatStop(state.task)
       const draft = input.value
       if (!draft.trim() || input.disabled) return
       // Keep a rejected draft and any edits made while waiting for main.
-      const accepted = await api.chatAsk(draft, state.agent, state.model.id, state.attached?.id ?? null)
-      if (!accepted || input.value !== draft) return
+      const task = state.task
+      const accepted = await api.chatAsk(draft, state.agent, state.model.id, state.attached.map((item) => item.id), task)
+      if (!accepted || state.task !== task || input.value !== draft) return
       input.value = ''
       fit()
       drawComposer()
-    })
-    attach.addEventListener('click', () => {
-      if (!state?.page) return
-      api.chatAttach(state.attached ? null : 'selection', state.page.url)
-      input.focus()
-    })
-    document.getElementById('unattach').addEventListener('click', () => {
-      api.chatAttach(null)
-      input.focus()
     })
     setUpButton.addEventListener('click', () => {
       settingUp.add(state.agent)
@@ -1011,6 +1282,7 @@
     })
     document.getElementById('check').addEventListener('click', () => api.chatCheck())
     document.getElementById('reset').addEventListener('click', () => {
+      showHistory(false)
       api.chatReset()
       input.focus()
     })
@@ -1037,7 +1309,14 @@
       }
     })
     document.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || !pickerOpen) return
+      if (event.key !== 'Escape') return
+      if (!historyPanel.hidden) {
+        event.preventDefault()
+        showHistory(false)
+        historyButton.focus()
+        return
+      }
+      if (!pickerOpen) return
       event.preventDefault()
       const from = whoButton.getAttribute('aria-expanded') === 'true' ? whoButton : modelButton
       closePicker()

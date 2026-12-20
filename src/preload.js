@@ -1,5 +1,5 @@
 // The only bridge between Lit's own pages (the toolbar, the address bar's
-// suggestions, the background tab note, the command palette, the profile picker, the agent sidebar, and the Settings, History and Downloads popups) and the
+// suggestions, the background tab note, the command palette, the profile picker, an agent's question, the agent sidebar, and the Settings, History and Downloads popups) and the
 // main process. Web pages get src/page.js instead.
 const { contextBridge, ipcRenderer } = require('electron')
 
@@ -216,30 +216,29 @@ contextBridge.exposeInMainWorld('lit', {
   },
   // For the agent sidebar only (src/chat.html). State is { agent, agents:
   // [{ id, name, installed, signedIn, running, model, models }], checking,
-  // problem, browsing, model, page, attached, messages, running }: the agent
-  // chatted with; each agent, `installed` and `signedIn` null while not
-  // yet known (signedIn also when it couldn't say), its model setting
+  // problem, browsing, model, page, pages, attached, maxPages, task, tasks, full, taskIds,
+  // messages, running }: the agent chatted with; each agent, `installed`
+  // and `signedIn` null while not yet known (signedIn also when it couldn't say), its model setting
   // ('' for its own default) and the models it offers ([{ id, name,
   // note? }], null until it has said); whether they are being looked
   // for; why setting one up failed, or null; whether agents may browse;
   // the model the agent answers with, { id, name }, id '' for its own
-  // default; the page on show that can go with a message, { title, url },
-  // or null; whether it goes with the next one, { id, quote } (`quote` an
-  // excerpt of the text selected on it, or null for its whole text), or
-  // null; and the conversation with the agent (see conversation in
-  // src/chat.js).
+  // default; available pages, attached chips, and the task on show.
+  // The renderer keeps a draft for each task ID (see src/chat-panel.js).
   onChatState: (callback) => on('chat-state', callback),
   onChatFocus: (callback) => ipcRenderer.on('chat-focus', () => callback()),
-  // Sends `text`, with the page on show if it was added (chatAttach) and
-  // shown as `attached`, the state's attached.id, or null.
-  chatAsk: (text, agent, model, attached = null) => ipcRenderer.invoke('chat-ask', text, agent, model, attached),
-  // Adds the page on show to the next message: 'selection' with the text
-  // selected on it, if any, else its whole text; 'page' its whole text;
-  // null takes it out. `url` is the page's address as the sidebar shows
-  // it: another page on show by then isn't added.
-  chatAttach: (how, url = null) => ipcRenderer.send('chat-attach', how, url),
-  chatStop: () => ipcRenderer.send('chat-stop'),
+  // Send only the attachments whose chips the person saw.
+  chatAsk: (text, agent, model, attached = [], task = null) => ipcRenderer.invoke('chat-ask', text, agent, model, attached, task),
+  chatAttach: (pageId, url, selection) => ipcRenderer.send('chat-attach', pageId, url, selection),
+  chatDetach: (id) => ipcRenderer.send('chat-detach', id),
+  chatClearContext: (task) => ipcRenderer.send('chat-clear-context', task),
+  // Stops the task `task`'s run, the one on show's by default.
+  chatStop: (task = null) => ipcRenderer.send('chat-stop', task),
+  // A new task, the others kept; puts the task `id` on show; takes it out
+  // (not while it runs).
   chatReset: () => ipcRenderer.send('chat-reset'),
+  chatOpenTask: (id) => ipcRenderer.send('chat-open-task', id),
+  chatRemoveTask: (id) => ipcRenderer.send('chat-remove-task', id),
   chatChoose: (id) => ipcRenderer.send('chat-choose', id),
   chatCheck: () => ipcRenderer.send('chat-check'),
   // Opens Terminal to install the agent `id` and sign in to it.
@@ -253,7 +252,7 @@ contextBridge.exposeInMainWorld('lit', {
 
   // For the Settings popup only; main ignores these from anywhere else.
   // State is { sections, values, labels, previews, sitePermissions, passwords, autofill, extensions, quickSearchSites,
-  // profileId, profiles, profileColors, defaultBrowser, error? } (see settingsState in main),
+  // profileId, profiles, profileColors, defaultBrowser, agentGrants, error? } (see settingsState in main),
   // for the window's profile, with the `section` to show as it opens, if any.
   settings: {
     get: () => ipcRenderer.invoke('settings-get'),
@@ -267,6 +266,9 @@ contextBridge.exposeInMainWorld('lit', {
     askAgain: (site) => ipcRenderer.invoke('passwords-ask-again', site),
     revealPassword: (id) => ipcRenderer.invoke('passwords-reveal', id),
     copyPassword: (id) => ipcRenderer.invoke('passwords-copy', id),
+    // The setup of one of state.agentClients, by name; answers whether it
+    // was copied.
+    copyAgentSetup: (name) => ipcRenderer.invoke('agent-setup-copy', name),
     // Saved addresses and cards (state.autofill, see list in
     // src/autofill.js). Saving takes the id of the one to change, or null to
     // add one, and what the form holds: an address's fields, or a card's {
@@ -306,6 +308,9 @@ contextBridge.exposeInMainWorld('lit', {
     // Asks first.
     deleteProfile: (id) => ipcRenderer.invoke('profiles-delete', id),
     openProfile: (id) => ipcRenderer.send('profiles-open', id),
+    // Revoking a remembered agent updates state.agentGrants (items and
+    // any persistence warning) through onChanged.
+    revokeAgent: (id) => ipcRenderer.send('agents-revoke', id),
     // Asks macOS to make Lit the default browser; answers with the state.
     makeDefaultBrowser: () => ipcRenderer.invoke('default-browser-make'),
     // Import from other browsers: their profiles, with how much each holds
@@ -393,6 +398,19 @@ contextBridge.exposeInMainWorld('lit', {
     run: (id) => ipcRenderer.send('palette-run', id),
     close: () => ipcRenderer.send('palette-close'),
     onOpen: (callback) => on('palette-open', callback),
+  },
+  // For an agent's question only (src/question.html). Its state is {
+  // question, options, name, sidebar, minutes, maxAnswer, profile: { name,
+  // color } }. `answer` takes { option }, its place, or { text }; `size`
+  // says how tall the page is, which shows the window. Only that window
+  // listens for these (src/questions.js).
+  question: {
+    get: () => ipcRenderer.invoke('question-get'),
+    answer: (answer) => ipcRenderer.send('question-answer', answer),
+    cancel: () => ipcRenderer.send('question-cancel'),
+    // Stops the agent, unless it is the sidebar's.
+    stop: () => ipcRenderer.send('question-stop'),
+    size: (height) => ipcRenderer.send('question-size', height),
   },
   // For the profile picker only (src/picker.html). State is { profiles,
   // lastId, show, error? } (see pickerState in main). Opening a profile

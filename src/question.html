@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
+  <title>Lit • Agent question</title>
+  <link rel="stylesheet" href="theme.css">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--card); color: var(--text); font: 14px/1.4 system-ui; }
+    main { max-height: 620px; display: flex; flex-direction: column; }
+    header { -webkit-app-region: drag; text-align: center; font-size: 12px; font-weight: 600; color: var(--soft); padding: 10px; border-bottom: 1px solid var(--rule); }
+    section, footer { padding: 18px 22px; }
+    section { overflow: auto; overflow-wrap: anywhere; }
+    #identity { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+    #profile { margin-left: auto; color: var(--soft); }
+    #profile::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--profile); }
+    h1 { font-size: 18px; line-height: 1.35; font-weight: 600; white-space: pre-wrap; margin: 12px 0 0; }
+    button, textarea { font: inherit; background: var(--raised); color: inherit; border: 1px solid var(--line); border-radius: 999px; padding: 7px 16px; }
+    button:enabled:hover { background: var(--hover-strong); border-color: var(--line-hover); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #options button { display: block; text-align: start; width: 100%; margin-top: 8px; padding: 10px 16px; border-radius: 20px; overflow-wrap: anywhere; }
+    #options button:first-child { margin-top: 16px; }
+    footer { padding-top: 0; }
+    textarea { resize: none; display: block; width: 100%; background: transparent; padding: 10px 16px; border-radius: 20px; }
+    p { margin: 10px 0 16px; color: var(--soft); font-size: 12px; }
+    form { display: flex; align-items: center; gap: 8px; }
+    #cancel { margin-left: auto; }
+    #send:enabled { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+    #send:disabled { opacity: .5; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>Lit · Agent question</header>
+    <section>
+      <div id="identity"><strong dir="auto" id="agent"></strong><span id="profile"></span></div>
+      <h1 dir="auto"></h1>
+      <div id="options"></div>
+    </section>
+    <footer>
+      <textarea rows="2" aria-label="Your answer" dir="auto" spellcheck="false"></textarea>
+      <p>Your answer goes to the agent. Never share passwords, verification codes, API keys or other secrets. <span id="limit"></span></p>
+      <form>
+        <button type="button" id="stop" title="Disconnects the agent, which must ask to use Lit again" hidden>Stop Agent</button>
+        <button type="button" id="cancel">Cancel</button>
+        <button id="send" disabled>Send ↵</button>
+      </form>
+    </footer>
+  </main>
+  <script>
+    const api = window.lit.question
+    const find = (selector) => document.querySelector(selector)
+    const input = find('textarea')
+    const send = find('#send')
+    find('#cancel').onclick = () => api.cancel()
+    find('#stop').onclick = () => api.stop()
+    input.oninput = () => { send.disabled = !input.value.trim() }
+    find('form').onsubmit = (event) => {
+      event.preventDefault()
+      if (!send.disabled) api.answer({ text: input.value })
+    }
+    document.onkeydown = (event) => {
+      if (event.isComposing) return
+      if (event.key === 'Escape') api.cancel()
+      if (event.target === input && event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault()
+        send.click()
+      }
+    }
+    api.get().then(({ name, sidebar, profile, question, options, minutes, maxAnswer }) => {
+      find('header').textContent = sidebar ? 'Lit · Sidebar question' : 'Lit · External agent question'
+      find('#agent').textContent = name
+      find('#profile').textContent = profile.name
+      find('#profile').style.setProperty('--profile', profile.color)
+      find('h1').textContent = question
+      options.forEach((label, option) => {
+        const button = document.createElement('button')
+        button.dir = 'auto'
+        button.textContent = label
+        button.onclick = () => api.answer({ option })
+        find('#options').append(button)
+      })
+      input.maxLength = maxAnswer
+      input.placeholder = options.length ? 'Or type your own answer…' : 'Type your answer…'
+      find('#stop').hidden = sidebar
+      find('#limit').textContent = `Closes after ${minutes} minutes.`
+      // Once they click the window or come to it, they can type at once.
+      // Enter there sends nothing while it is empty.
+      input.focus()
+      api.size(find('main').getBoundingClientRect().height)
+    })
+  </script>
+</body>
+</html>

@@ -4,8 +4,8 @@
 // the page again, which would miss what only the person's tab has: a page
 // they are signed in to, what they typed. Read in an isolated world of its
 // own (see runInFrame in src/frames.js), where the page can't stand in for
-// what the script calls, and never a password, a card's details or a
-// one-time code: by the field's type and autocomplete name in the page, and
+// what the script calls. Filter likely passwords, card details and
+// one-time codes by the field's type and autocomplete name in the page, and
 // in main by its words too, as Lit's card filling tells a card's fields
 // (kindOf in src/forms.js).
 // Plain Node, but for SCRIPT, so it is tested in test/page-text.test.js.
@@ -20,7 +20,22 @@ const EXCERPT_LENGTH = 80
 // laying out, which a big page can take a while to.
 const READ_TIME = 3000
 
-// Runs in the frame. Answers { selection, selectedIn, text, fields }: the
+// Describes a field for both page attachments and batch fill.
+const ABOUT = `(field) => {
+  const labelled = (field.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => id && field.getRootNode().getElementById?.(id)?.textContent)
+  // A wrapped select's label includes its options, which may change.
+  const labelText = (label) => {
+    if (field.localName !== 'select' || !label.contains(field)) return label.textContent
+    const outside = (node) => node === field ? '' : node.contains(field)
+      ? [...node.childNodes].map(outside).join('') : node.textContent
+    return outside(label)
+  }
+  const said = [field.getAttribute('aria-label'), ...labelled, ...[...(field.labels || [])].map(labelText)].filter(Boolean)
+  const before = said.length ? '' : field.previousElementSibling?.textContent || ''
+  return { autocomplete: field.getAttribute('autocomplete') || '', type: field.type, tag: field.localName, text: [field.name, field.id, field.getAttribute('placeholder'), field.title, ...said, before.length < 60 ? before : ''].filter(Boolean).join(' ') }
+}`
+
+// Runs in the frame. Answers { selection, selectedIn, text, fields, codes }: the
 // text selected (in a text field too, `selectedIn` then describing it), the
 // page's text as drawn (Chromium's innerText, which leaves out what is
 // hidden and what fields hold; nothing if the page isn't drawn, where it
@@ -28,7 +43,9 @@ const READ_TIME = 3000
 // it as [label, value, about], in open shadow roots too; a select only once
 // changed from the option it starts on. A field's `about` is what kindOf
 // in src/forms.js reads: { autocomplete, type, tag, text }, `text` its
-// name, id, placeholder and labels, as src/forms.js gathers them.
+// name, id, placeholder, title and labels, as src/forms.js gathers them;
+// and `code`, where it is one box of a split code, its place in `codes`,
+// each what every box of one is about.
 const SCRIPT = `(() => {
   const SKIPPED = /^(hidden|password|submit|button|reset|image|file|checkbox|radio|range|color)$/
   const SECRET = /cc-|one-time-code|password/i
@@ -36,12 +53,29 @@ const SCRIPT = `(() => {
   const kept = (field) => !SKIPPED.test(field.type) && !SECRET.test(field.autocomplete || field.getAttribute('autocomplete') || '')
   let focused = document.activeElement
   while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
-  const about = (field) => {
-    const labelled = (field.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => id && field.getRootNode().getElementById?.(id)?.textContent)
-    const said = [field.getAttribute('aria-label'), ...labelled, ...[...(field.labels || [])].map((label) => label.textContent)].filter(Boolean)
-    const before = said.length ? '' : field.previousElementSibling?.textContent || ''
-    return { autocomplete: field.getAttribute('autocomplete') || '', type: field.type, tag: field.localName, text: [field.name, field.id, field.getAttribute('placeholder'), ...said, before.length < 60 ? before : ''].filter(Boolean).join(' ') }
+  // Every field, in the document and the open shadow roots in it.
+  const all = []
+  const collect = (root) => {
+    for (const node of root.querySelectorAll('*')) {
+      if (node.matches('input, textarea, select')) all.push(node)
+      if (node.shadowRoot) collect(node.shadowRoot)
+    }
   }
+  collect(document)
+  // Boxes of one character each, one after another, as codes are typed in:
+  // often only the first says what they are for, so main looks at them all.
+  const codes = []
+  const codeOf = new Map()
+  let code = null
+  for (const field of all) {
+    if (field.type === 'hidden') continue
+    if (field.maxLength !== 1) { code = null; continue }
+    if (!code) codes.push(code = [])
+    code.push(field)
+    codeOf.set(field, codes.length - 1)
+  }
+  const describe = ${ABOUT}
+  const about = (field) => ({ ...describe(field), code: codeOf.get(field) })
   // With a field focused, the selection is the field's own, none in a
   // secret one or one the person can't see (a page can select in it): by its offsets, or where it has none (an email or number
   // field), by getSelection, which Chromium gives a field's selection too.
@@ -80,15 +114,6 @@ const SCRIPT = `(() => {
     return copy.textContent
   }
   const labelOf = (field) => (flat(words(field.labels?.[0])) || flat(field.getAttribute('aria-label') || field.placeholder || field.name || field.id) || 'Field').slice(0, 80)
-  // Every field, in the document and the open shadow roots in it.
-  const all = []
-  const collect = (root) => {
-    for (const node of root.querySelectorAll('*')) {
-      if (node.matches('input, textarea, select')) all.push(node)
-      if (node.shadowRoot) collect(node.shadowRoot)
-    }
-  }
-  collect(document)
   const fields = []
   for (const field of all) {
     if (!kept(field) || !visible(field)) continue
@@ -102,7 +127,7 @@ const SCRIPT = `(() => {
   }
   const body = document.body
   const drawn = body && (!body.checkVisibility || body.checkVisibility())
-  return { selection, selectedIn, text: drawn ? body.innerText : '', fields }
+  return { selection, selectedIn, text: drawn ? body.innerText : '', fields, codes: codes.map((each) => each.map(about)) }
 })()`
 
 // Text as sent: runs of spaces inside a line as one (those starting it
@@ -126,26 +151,32 @@ function cut(text, most = MAX_TEXT, cutBefore = false) {
 const sent = (text) => cut(tidy(text), MAX_TEXT, String(text ?? '').length > RAW_MOST)
 
 // Words that say a field holds a secret, where kindOf finds nothing.
-const SECRET_WORDS = /\b(password|passcode|pin|otp|one time|2fa|mfa)\b/
-// Whether a field, as SCRIPT describes it (`about`), holds a card's details
-// or a secret: what is never sent. One not described is taken as safe, as
-// SCRIPT only leaves out what it filtered already.
+const SECRET_WORDS = /\b(password|passwd|pwd|passcode|pass code|pin|(?:t?otp|2 fa|mfa)(?:code)?|one time|(?:login|auth|authentication|sms|confirmation|verification|security) code)\b|密碼|密码/
+// Whether a field, as SCRIPT describes it (`about`), looks like one for a
+// password, a one-time code or a card's details, whose value is never sent.
+// src/snapshot.js asks it of a page's fields too. Its words count whatever
+// its autocomplete says, as sites give any name there to turn autofill off.
+// A date picker is no card's: an expiry date there is a document's, say.
 function secret(about) {
   if (!about || typeof about !== 'object') return false
-  const field = { autocomplete: String(about.autocomplete ?? ''), type: String(about.type ?? 'text'), tag: String(about.tag ?? 'input'), text: String(about.text ?? '') }
-  return Boolean(kindOf(field)?.kind.startsWith('cc-')) || SECRET_WORDS.test(words(field.text))
+  if (/^password$/i.test(about.type) || /cc-|one-time-code|password/i.test(about.autocomplete)) return true
+  const text = String(about.text ?? '')
+  if (SECRET_WORDS.test(words(text))) return true
+  return !/^(date|datetime-local|time|week)$/i.test(about.type) && Boolean(kindOf({ tag: about.tag, text })?.kind.startsWith('cc-'))
 }
+// The same of a field in an answer of SCRIPT: by any box of its code too.
+const withheld = (answer, about) => secret(about) || Boolean(answer?.codes?.[about?.code]?.some(secret))
 
 // The selection in an answer of SCRIPT, as sent, or '' when there is none,
 // or it is in a field that holds a secret.
-const selectionOf = (answer) => (secret(answer?.selectedIn) || !answer?.selection ? '' : sent(answer.selection))
+const selectionOf = (answer) => (withheld(answer, answer?.selectedIn) || !answer?.selection ? '' : sent(answer.selection))
 
 // The page's text in an answer of SCRIPT, as sent: its text, then what is
 // in its fields. '' when there is nothing.
 function textOf(answer) {
   const text = sent(answer?.text)
   const fields = (Array.isArray(answer?.fields) ? answer.fields : [])
-    .filter((field) => Array.isArray(field) && typeof field[0] === 'string' && typeof field[1] === 'string' && field[1].trim() && !secret(field[2]))
+    .filter((field) => Array.isArray(field) && typeof field[0] === 'string' && typeof field[1] === 'string' && field[1].trim() && !withheld(answer, field[2]))
     .map(([label, value]) => `${label}: ${tidy(value)}`)
   return cut([text, ...(fields.length ? [`In its fields:\n${fields.join('\n')}`] : [])].filter(Boolean).join('\n\n'))
 }
@@ -169,4 +200,4 @@ async function read(frame, run) {
   }
 }
 
-module.exports = { WORLD, MAX_TEXT, SCRIPT, tidy, cut, sent, secret, selectionOf, textOf, excerpt, read }
+module.exports = { WORLD, MAX_TEXT, ABOUT, SCRIPT, tidy, cut, sent, secret, selectionOf, textOf, excerpt, read }
