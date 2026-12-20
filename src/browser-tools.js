@@ -505,16 +505,19 @@ function createBrowserTools(agent) {
     },
     // Lit lets go of every page before the person types anything, and reads
     // nothing after: the agent has to ask for that.
-    async request_login(_args, signal) {
+    async request_login(args, signal) {
+      if (Object.keys(args).length) throw new ToolError('request_login takes no arguments.')
       const tab = current()
-      if (!originOf(tab.page.getURL())) throw new ToolError('Open the page to sign in on first.')
+      if (!originOf(tab.signInPage?.()?.url ?? tab.page.getURL())) throw new ToolError('Open the page to sign in on first.')
+      const pages = new Set([...attached, ...agent.tabs(true).map((each) => each.page)])
+      detach()
+      if ([...pages].some((page) => !page.isDestroyed() && page.debugger.isAttached())) throw new ToolError('Lit couldn’t detach a debugger for sign-in.')
       signingIn = tab
       pauses++
-      detach()
       try {
         const outcome = await requestLogin(agent, tab, signal)
-        if (outcome === 'cancelled') throw new ToolError('The person didn’t sign in, and kept that tab. Don’t ask for their password or code another way.')
-        if (outcome === 'late') throw new ToolError('The person didn’t say they were done in time, so that tab is now theirs.')
+        if (outcome === 'cancelled') throw new ToolError('The person cancelled sign-in and kept your tabs. Don’t ask for their password or code another way.')
+        if (outcome === 'late') throw new ToolError('The person didn’t say they were done in time, so your tabs are now theirs.')
         if (outcome === 'closed') throw new ToolError('The tab closed before the person said they were done.')
         // Resumed as what they typed was being sent: the page it leads to.
         if (!tab.page.isDestroyed() && tab.page.isLoadingMainFrame()) await loadEnd(tab.page)
@@ -565,8 +568,8 @@ function createBrowserTools(agent) {
       try {
         if (!page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach()
       } catch {}
+      if (page.isDestroyed() || !page.debugger.isAttached()) attached.delete(page)
     }
-    attached.clear()
   }
 
   return { call, release, paused: () => Boolean(signingIn), pauses: () => pauses }

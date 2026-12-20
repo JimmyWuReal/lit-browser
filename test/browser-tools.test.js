@@ -421,7 +421,7 @@ test('parseKey turns a key and its modifiers into a key event', () => {
 function loginAgent() {
   const agent = fakeAgent()
   Object.assign(agent, { name: 'Codex', profile: { name: 'Work' }, window: { win: { showInactive() {} } } })
-  agent.tabs = () => agent.list.filter((tab) => tab.agent === agent)
+  agent.tabs = (includeClosing) => agent.list.filter((tab) => tab.agent === agent && (includeClosing || !tab.closedByUser))
   agent.current = () => agent.tabs().find((tab) => tab === agent.now) ?? agent.tabs().at(-1) ?? null
   const open = (url) => Object.assign(agent.open(url), { agent, host: { sync() {} }, pageId: 1 })
   return { agent, open, tab: open('https://example.org/path?token=private'), tools: createBrowserTools(agent) }
@@ -471,7 +471,7 @@ test('request_login pauses the agent, detached, until the person resumes', async
   assert.match(text(await tools.call('snapshot')), /ref=e1/)
 })
 
-for (const [ending, says] of [['cancel', /didn’t sign in/], ['abort', /didn’t sign in/], ['late', /in time/], ['closed', /closed/]]) {
+for (const [ending, says] of [['cancel', /cancelled sign-in/], ['abort', /cancelled sign-in/], ['late', /in time/], ['closed', /closed/]]) {
   test(`a sign-in that ends otherwise (${ending}) keeps the tab from the agent`, async (t) => {
     const { agent, open, tab, tools } = loginAgent()
     const other = open('https://other.example/')
@@ -480,6 +480,7 @@ for (const [ending, says] of [['cancel', /didn’t sign in/], ['abort', /didn’
     const controller = new AbortController()
     const pending = tools.call('request_login', {}, controller.signal)
     const popup = open('https://accounts.example.net/')
+    other.closedByUser = true
     if (ending === 'cancel') tab.login.answer(tab.login.prompt().id, 'block')
     if (ending === 'abort') controller.abort()
     if (ending === 'late') t.mock.timers.tick(TIMEOUT)
@@ -489,10 +490,11 @@ for (const [ending, says] of [['cancel', /didn’t sign in/], ['abort', /didn’
     assert.match(answer.content[0].text, says)
     assert.equal(tab.login, null)
     assert.equal(tab.page.listenerCount('destroyed'), 0)
-    // Nor the one its page opened meanwhile; the agent goes on in its other.
-    assert.deepEqual([tab.agent, popup.agent, other.agent], [null, null, agent])
+    // The before-existing tab may have been reused, even if it was closing
+    // when the handoff ended. New popups are kept from the agent as well.
+    assert.deepEqual([tab.agent, popup.agent, other.agent], [null, null, null])
     t.mock.timers.reset()
-    assert.match(text(await tools.call('snapshot')), /other\.example/)
+    assert.match((await tools.call('snapshot')).content[0].text, /no tab/)
     assert.deepEqual(tab.page.commands, [])
   })
 }

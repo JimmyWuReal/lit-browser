@@ -187,12 +187,12 @@ const server = http.createServer((request, response) => {
     response.writeHead(404)
     return response.end()
   }
-  if (pathname === '/auth') {
+  if (pathname === '/auth' || pathname === '/handoff/auth') {
     if (request.headers.authorization === `Basic ${Buffer.from('user:pass').toString('base64')}`) {
       response.writeHead(200, { 'Content-Type': 'text/html' })
       return response.end('<!doctype html><title>Signed in</title>')
     }
-    response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Lit test"' })
+    response.writeHead(401, { 'WWW-Authenticate': `Basic realm="Lit ${pathname}"` })
     return response.end()
   }
   response.writeHead(404, { 'Content-Type': 'text/plain' })
@@ -1967,13 +1967,20 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     }
     assert.deepEqual(leaveAnswers, ['Stay', 'Leave'])
 
-    // A sign-in cancelled leaves the tab the person's, out of its reach.
+    // Cancel gives the person all its tabs, since sign-in can reuse an existing one.
     const canceled = client.call('request_login')
-    await askedIn()
+    const initialPrompt = await askedIn()
+    await lit(agentWindow, 'navigate', `${base}/handoff/auth`)
+    const both = await waitForActive(agentWindow, (tab) => tab.signIn && tab.prompt, 'the sign-in form alongside the handoff')
+    assert.equal(both.prompt.site, base)
+    assert.notEqual(both.prompt.id, initialPrompt.id)
+    assert.equal(both.prompt.allow, false)
+    assert.equal(await agentWindow.webContents.executeJavaScript(
+      "['prompt', 'sign-in'].every(id => document.getElementById(id).offsetHeight > 0)"), true)
     await answerIn('block')
-    assert.match((await canceled).content[0].text, /kept that tab/)
-    assert.equal(textOf(await client.call('tabs')).split('\n').length, 1)
-    assert.equal((await state(agentWindow)).tabs.filter((tab) => tab.agent).length, 1)
+    assert.match((await canceled).content[0].text, /kept your tabs/)
+    assert.match(textOf(await client.call('tabs')), /no tabs/)
+    assert.equal((await state(agentWindow)).tabs.filter((tab) => tab.agent).length, 0)
 
     // Let in once, a harness isn't asked again.
     const again = agentClient()

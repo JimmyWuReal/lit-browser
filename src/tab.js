@@ -1065,6 +1065,11 @@ class Tab {
     return this.login?.prompt() || promptQueue.shown(this, (prompt) => this.asking(prompt)) || this.translation?.prompt
   }
 
+  // The handoff row stays visible alongside an HTTP sign-in form.
+  toolbarPrompt() {
+    return this.signIns.length ? this.login?.prompt() : this.shownPrompt()
+  }
+
   // Refuses its waiting requests, without saving anything; and sharing.
   dropPrompts() {
     if (this.host.asksToShare(this)) this.host.closePopup(!this.page.isDestroyed())
@@ -1334,7 +1339,7 @@ class Tab {
       signIn: signIns[0] && { id: signIns[0].id, name: signIns[0].name, asks: signIn.asks(signIns[0]), note: signIns[0].note, main: signIns[0].main },
       // The tab's oldest unanswered permission request; the rest wait. Then
       // its offer to save a password.
-      prompt: signIns[0] ? undefined : this.shownPrompt(),
+      prompt: this.toolbarPrompt(),
       // The address bar shows the zoom, to reset it, when it is not the
       // default or the site has its own (which can match a later default).
       // A PDF's viewer shows its own zoom instead.

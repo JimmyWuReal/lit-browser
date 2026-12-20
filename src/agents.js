@@ -141,7 +141,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     // `gone` aborts as it ends, closing a question about it.
     const agent = { id: ++count, name: nameOf(null), client: {}, profile: door?.profile ?? null, window: door?.controls ?? null, door: Boolean(door), last: null, ended: false, refused: null, key: '', socket, gone: new AbortController() }
     const windowOpen = () => Boolean(agent.window) && isOpen(agent.window)
-    agent.tabs = () => (windowOpen() ? agent.window.agentTabs(agent) : [])
+    agent.tabs = (includeClosing = false) => (windowOpen() ? agent.window.agentTabs(agent, includeClosing) : [])
     // The tab it picked or opened last, whichever tab the person looks at;
     // once that is closed, the one on show, else its newest.
     agent.current = () => {
@@ -213,6 +213,7 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
 
     const tools = createBrowserTools(agent)
     agent.release = tools.release
+    agent.isSigningIn = tools.paused
     // Its calls run one at a time, in order.
     let queue = Promise.resolve()
     const session = createSession({

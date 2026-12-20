@@ -13,12 +13,11 @@ let nextId = 1
 // Asks the person to sign in on `tab`, made the one on show. Answers, once
 // it is over, 'resumed', 'cancelled' (by the person, or `signal` as the
 // agent gave up), 'late' or 'closed' (the tab). Only Resume gives the tab
-// back: otherwise it becomes the person's own, with any tab its pages opened
-// meanwhile, as something secret may still be typed in them.
+// back: otherwise every tab the agent owns becomes the person's. A login may
+// open a new tab or reuse one that the agent had open before the handoff.
 function requestLogin(agent, tab, signal) {
   const { page } = tab
   const id = nextId++
-  const before = new Set(agent.tabs())
   return new Promise((resolve) => {
     const cancel = () => finish('cancelled')
     const closed = () => finish('closed')
@@ -28,10 +27,11 @@ function requestLogin(agent, tab, signal) {
       tab.login = null
       clearTimeout(timer)
       page.removeListener('destroyed', closed)
+      page.removeListener('render-process-gone', closed)
       signal?.removeEventListener('abort', cancel)
       if (outcome !== 'resumed') {
         tab.agent = null
-        for (const each of agent.tabs()) if (!before.has(each)) each.agent = null
+        for (const each of agent.tabs(true)) each.agent = null
       }
       tab.host.sync()
       resolve(outcome)
@@ -42,22 +42,24 @@ function requestLogin(agent, tab, signal) {
       // another site. Each page is a prompt of its own, so a click begun
       // over one never answers for the next.
       prompt() {
-        const site = originOf(tab.url) ?? 'This page'
+        const auth = tab.signIns?.[0]
+        const site = originOf(auth?.main ? auth.url : tab.url) ?? 'This page'
         return {
-          id: `login-${id}-${tab.pageId}`, kinds: ['login'], site,
+          id: `login-${id}-${tab.pageId}-${auth?.id ?? ''}`, kinds: ['login'], site,
           says: `Sign in for ${agent.name} · ${agent.profile.name} profile`,
-          allow: { text: 'Resume', label: `Resume: you are signed in, and ${agent.name} can use this tab again` },
-          block: { text: 'Cancel', label: `Cancel, and keep this tab from ${agent.name}` },
+          allow: !auth && { text: 'Resume', label: `Resume: you are signed in, and ${agent.name} can use this tab again` },
+          block: { text: 'Cancel', label: `Cancel sign-in and keep all tabs from ${agent.name}` },
         }
       },
       answer(promptId, choice) {
+        if (choice === 'allow' && tab.signIns?.length) return
         if (promptId === this.prompt().id) finish(choice === 'allow' ? 'resumed' : 'cancelled')
       },
     }
     page.once('destroyed', closed)
+    page.once('render-process-gone', closed)
     signal?.addEventListener('abort', cancel, { once: true })
-    if (signal?.aborted) return cancel()
-    agent.select(tab.id)
+    if (signal?.aborted || !agent.select(tab.id)) return cancel()
     // In sight, but without the keyboard, so nothing being typed elsewhere
     // lands in the page.
     agent.window.win.showInactive()
