@@ -1307,7 +1307,9 @@
           const key = JSON.stringify([items, state.profiles])
           if (shown === key) return
           shown = key
-          const focused = body.contains(document.activeElement)
+          // An agent may come or go at any time, so the same Revoke keeps
+          // focus; once its row is gone, the panel takes it.
+          const focused = body.contains(document.activeElement) && document.activeElement.dataset.focus
           body.replaceChildren(...items.map(({ id, name, client, profileId, connected }) => {
             const profile = state.profiles.find((item) => item.id === profileId)
             const box = el('div', 'site')
@@ -1320,6 +1322,7 @@
             detail.append(el('bdi', '', profile?.name ?? 'Deleted profile'), connected ? ' · Connected' : ' · Disconnected')
             const button = el('button', 'outline-button', 'Revoke')
             button.type = 'button'
+            button.dataset.focus = id
             button.setAttribute('aria-label', `Revoke access for ${title.textContent}`)
             button.addEventListener('click', () => settings.revokeAgent(id))
             line.append(detail, button)
@@ -1327,7 +1330,7 @@
             return box
           }))
           if (!items.length && !message) body.append(el('p', 'sites-empty', 'No remembered agents.'))
-          if (focused) document.getElementById('panel').focus()
+          if (focused) (body.querySelector(`[data-focus="${focused}"]`) ?? document.getElementById('panel')).focus()
         },
       }
     }

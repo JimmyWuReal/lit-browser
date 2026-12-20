@@ -528,6 +528,7 @@ test('offline grants stay distinct after cleaning names and report persistence f
   assert.equal(items.length, 3)
   assert.ok(!JSON.stringify(items).includes('\u202e'))
   assert.equal(nameOf({ name: { toString: null } }), 'An agent')
+  assert.equal(nameOf({ name: '\u3164\u200b' }), 'An agent')
   agents.revoke(items.find((item) => item.profileId === 'gone').id)
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { ab: 'work', constructor: 'default' })
   fs.chmodSync(folder, 0o500)

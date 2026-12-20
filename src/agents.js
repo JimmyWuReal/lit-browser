@@ -64,7 +64,7 @@ const KNOWN_NAMES = { 'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex',
 // Text an agent gave, made fit to show: without control and invisible
 // formatting characters (which could reorder or hide what is shown), at
 // most `most` characters.
-const visible = (text, most) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim().slice(0, most)
+const visible = (text, most) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, '').trim().slice(0, most)
 
 // The name to show for an agent, from its clientInfo: one of KNOWN_NAMES,
 // else the title or name it gives, else 'An agent'.
