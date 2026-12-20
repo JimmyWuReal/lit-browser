@@ -1964,14 +1964,17 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     // A form it filled and sent holds nothing of the person's.
     const form = await open('/agent')
     textOf(await again.call('type', { ref: refOf(form, 'textbox "Name"'), text: 'Ada', submit: true }))
+    // An option it picked and didn't send does, so that tab stays.
+    const colored = await open('/agent')
+    textOf(await again.call('type', { ref: refOf(colored, 'combobox "Color"'), text: 'blue' }))
     await lit(results, 'activateTab', claimed, false)
     for (const args of [{ keep: [resultId, keptId] }, { keep: 'all' }, { keeps: [] }]) {
       assert.equal((await again.call('finish', args)).isError, true)
     }
-    assert.equal(textOf(await again.call('tabs')).split('\n').length, 4)
+    assert.equal(textOf(await again.call('tabs')).split('\n').length, 5)
     textOf(await again.call('finish', { keep: [resultId] }))
-    await waitFor(async () => (await state(results)).tabs.length === 2, 'only the result and claimed tabs')
-    assert.deepEqual((await state(results)).tabs.map((tab) => [tab.id, tab.agent]), [[resultId, null], [claimed, null]])
+    await waitFor(async () => (await state(results)).tabs.length === 3, 'only the result, claimed and edited tabs')
+    assert.deepEqual((await state(results)).tabs.map((tab) => [tab.id, tab.agent]), [[resultId, null], [claimed, null], [idOf(colored), null]])
     assert.equal((await again.call('tabs', { select: resultId })).isError, true)
     await closeWindow(results)
 
@@ -2103,6 +2106,23 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   assert.equal(run.prompt, `browse ${base}/page/Browsed`, 'No page unless added')
   assert.deepEqual(run.args.slice(run.args.indexOf('--resume'), run.args.indexOf('--resume') + 2), ['--resume', `session-${runs()[0].pid}`])
 
+  // Finishing closes even its tab on show, unless the window has no other.
+  const finish = async (page) => {
+    await chat.executeJavaScript(`window.lit.chatAsk(${JSON.stringify(`finish ${base}/page/${page}`)}, state.agent, state.model.id)`)
+    await waitFor(async () => (await state(win)).tabs.some((tab) => tab.agent && tab.url.endsWith(page)), 'the agent’s tab here')
+  }
+  await finish('Scratch')
+  await reply()
+  await waitFor(async () => (await state(win)).tabs.length === 2, 'the finished tab to close')
+  assert.ok((await state(win)).tabs.every((tab) => !tab.url.endsWith('Scratch')))
+  await finish('Alone')
+  for (const tab of tabs) await lit(win, 'closeTab', tab.id)
+  await reply()
+  await waitFor(async () => (await state(win)).agents.length === 0, 'the agent to go')
+  await sleep(300)
+  assert.equal(win.isDestroyed(), false)
+  assert.deepEqual((await state(win)).tabs.map((tab) => [tab.title, tab.agent]), [['Alone', null]])
+
   // Stop ends a run that is still going.
   // Send again before the running state reaches the sidebar. Main refuses
   // the follow-up, leaving it in the field for after the reply.
@@ -2112,11 +2132,11 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
     input.value = 'Follow up'
     document.getElementById('composer').requestSubmit()
   `)
-  await waitFor(async () => runs().length === 3, 'the run to start')
+  await waitFor(async () => runs().length === 5, 'the run to start')
   assert.equal((await chatState()).running, true)
   assert.equal(await chat.executeJavaScript('input.value'), 'Follow up')
   // Browsing turned off, a run going on can't browse from then on.
-  const waiting = runs()[2]
+  const waiting = runs().at(-1)
   const door = JSON.parse(waiting.args[waiting.args.indexOf('--mcp-config') + 1]).mcpServers.lit.env.LIT_AGENT_SOCKET
   assert.equal(fs.existsSync(door), true)
   await lit(win, 'openSettings')
@@ -2129,7 +2149,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   shown = await reply()
   assert.equal(shown.messages.at(-1).stopped, true)
   assert.equal(shown.messages.at(-1).error, null)
-  await waitFor(() => { try { process.kill(runs()[2].pid, 0); return false } catch { return true } }, 'the stopped run to end')
+  await waitFor(() => { try { process.kill(waiting.pid, 0); return false } catch { return true } }, 'the stopped run to end')
 
   // Codex isn't signed in: the sidebar offers to, in Terminal.
   // Selecting another agent and hitting Enter in the same frame must
@@ -2152,7 +2172,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   // New windows start with the agent chosen last.
   await waitFor(() => JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).chatAgent === 'codex', 'the choice to be saved')
   await chat.executeJavaScript("window.lit.chatChoose('claude')")
-  assert.equal((await waitFor(async () => (await chatState()).agent === 'claude' && chatState(), 'Claude Code again')).messages.length, 6)
+  assert.equal((await waitFor(async () => (await chatState()).agent === 'claude' && chatState(), 'Claude Code again')).messages.length, 10)
 
   // Closing it gives the pages their room back.
   await chat.executeJavaScript('window.lit.chatClose()')

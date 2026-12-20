@@ -470,6 +470,22 @@ test('an agent disconnecting is cleaned up after, but for the tab the person has
   fs.rmSync(folder, { recursive: true })
 })
 
+test('an agent’s window left blank isn’t kept, even in front of the person', async () => {
+  const { agents, windows, socket, folder } = setUp()
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  await client.call('open', { url: 'https://one.example/' })
+  const [controls] = windows.opened
+  controls.win.focused = true
+  controls.tabs[0].page.getURL = () => 'about:blank'
+  client.connection.destroy()
+  while (!controls.kept.length) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(controls.kept, [[]])
+  agents.enable(false)
+  fs.rmSync(folder, { recursive: true })
+})
+
 test('a deleted profile stops its agent', async () => {
   const profile = { id: 'gone', name: 'Gone', settings: { searchEngine: 'google' }, deleted: false }
   const { agents, socket, folder } = setUp(() => profile)

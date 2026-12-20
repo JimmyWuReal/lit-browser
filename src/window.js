@@ -554,7 +554,7 @@ function createWindows({
       if (tab?.agent) tab.claimed = true
     }
 
-    // The person picked a tab, rather than an agent, or one closing.
+    // Shows a tab the person picked.
     function selectTab(id, focus) {
       claim(id)
       activate(id, focus)
@@ -792,7 +792,7 @@ function createWindows({
     const { showFillList, hideFillList, hideFillListOf, fillListKey, pickFill, fieldLeft, fillSettingsChanged, fillPage, closeFillList } = createFillList({ win, profile, overlay, activeId: () => activeId, popupOpen: () => popupOpen, pageTop: () => pageTop, active, show, openPopup })
     // Clicking the note shows its tab, closing History, which stays open
     // while its pages are ⌘-clicked, so it doesn't cover the tab.
-    const tabToast = createTabToast({ win, profile, overlay, area: () => area, tabs, activeId: () => activeId, activate: (id) => { closePopup(false); activate(id) } })
+    const tabToast = createTabToast({ win, profile, overlay, area: () => area, tabs, activeId: () => activeId, activate: (id) => { closePopup(false); selectTab(id) } })
 
     // Screen sharing, asked in the picker (src/share-picker.js).
     const { askShare, dropShare, shareTabsChanged, shareState, chooseShare, sharing, asksToShare, isSharing } = createSharePicker({ profile, ses, openWindows, popups, tabOf, activeId: () => activeId, popupOpen: () => popupOpen, openPopup, closePopup, grantShare })
@@ -964,7 +964,7 @@ function createWindows({
       const blank = find(blankId)
       if (!blank || blank.started || blankId !== activeId || !inSplit(blankId) || inSplit(id) || !find(id)) return
       split = splitSwap(split, blankId, id)
-      activate(id)
+      selectTab(id)
       if (blank.page.isDestroyed()) removeTab(blank)
       else blank.page.close()
     }
@@ -1030,7 +1030,7 @@ function createWindows({
       dragTab(null)
       if (!found) return
       split = found.next
-      activate(draggedTab)
+      selectTab(draggedTab)
     }
 
     // The sidebar's edge can move only while the sidebar shows, and in a
@@ -1104,14 +1104,14 @@ function createWindows({
     function closeOtherTabs(id) {
       const tab = find(id)
       if (!tab) return
-      activate(id)
+      selectTab(id)
       for (const other of tabs.filter((each) => each !== tab && !each.pinned)) closeTab(other.id)
     }
 
     function closeTabsToRight(id) {
       const index = tabs.indexOf(find(id))
       if (index === -1) return
-      if (!active()?.pinned && index < tabs.indexOf(active())) activate(id)
+      if (!active()?.pinned && index < tabs.indexOf(active())) selectTab(id)
       for (const other of tabs.slice(Math.max(index + 1, pinCount()))) closeTab(other.id)
     }
 
@@ -1255,7 +1255,7 @@ function createWindows({
 
     // The command palette and address bar both offer the other tabs in this window.
     const otherTabs = () => tabs.filter((tab) => tab.id !== activeId).map((tab) => ({ id: tab.id, title: tab.title, url: tab.pageUrl() }))
-    const { suggest, pickSuggestion, selectSuggestion, hideSuggestions, suggestionsPage, closeSuggestions } = createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen: () => popupOpen, active, otherTabs, activate, show, navigate, search })
+    const { suggest, pickSuggestion, selectSuggestion, hideSuggestions, suggestionsPage, closeSuggestions } = createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen: () => popupOpen, active, otherTabs, activate: selectTab, show, navigate, search })
 
     // The agent sidebar (src/chat-panel.js), at the pages' right.
     const chatPanel = createChatPanel({
@@ -1418,7 +1418,7 @@ function createWindows({
       navigate,
       search,
       focusAddress,
-      step: (delta) => activate(step(ids(), activeId, delta)),
+      step: (delta) => selectTab(step(ids(), activeId, delta)),
       byNumber: (number) => selectTab(byNumber(ids(), number)),
       // The active page, for back, forward and its developer tools.
       page: () => (active()?.started && !active().page.isDestroyed() ? active().page : null),
@@ -1584,9 +1584,9 @@ function createWindows({
         for (const tab of owned) tab.agent = null
         if (keep && profile.settings.closeAgentTabs && !isQuitting()) {
           // The window an agent shares with the person, or one with snoozed
-          // tabs, keeps its tab on show if it has no other. An agent's own
-          // window closes with its last tab.
-          const hostTab = (agent.door || waiting.length) && owned.length === tabs.length ? active() : null
+          // tabs, keeps its tab on show if no other is to stay. An agent's
+          // own window closes with its last tab.
+          const hostTab = (agent.door || waiting.length) && !keep.size && owned.length === tabs.length ? active() : null
           for (const tab of owned) {
             if (tab !== hostTab && !keep.has(tab.id) && !inSplit(tab.id)) tab.closeTemporary()
           }

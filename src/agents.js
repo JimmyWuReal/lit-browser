@@ -286,9 +286,11 @@ function createAgents({ folder, profiles, ask, createWindow, isOpen, version = '
     live.delete(agent)
     agent.release()
     if (agent.window && isOpen(agent.window)) {
-      const watching = agent.door || agent.window.win.isFocused()
-      const keep = new Set(watching ? agent.tabs().map((tab) => tab.id).filter((id) => agent.window.isActive(id)) : [])
-      agent.window.releaseAgent(agent, finished ? keep : null)
+      const watched = agent.door || agent.window.win.isFocused()
+      // Its last tab, closed, was left blank (see agent.close).
+      const blank = (tab) => !tab.page.isDestroyed() && tab.page.getURL() === 'about:blank'
+      const inFront = agent.tabs().filter((tab) => watched && agent.window.isActive(tab.id) && !blank(tab)).map((tab) => tab.id)
+      agent.window.releaseAgent(agent, finished ? new Set(inFront) : null)
     }
     const { key } = agent
     if (forget && key && Object.hasOwn(allowedNow(), key)) {
