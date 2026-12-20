@@ -207,8 +207,7 @@ const PREPARE_FIELD = `function (text, submit) {
   if (this.disabled || this.readOnly) return { error: 'It is disabled or read-only.' }
   this.focus()
   // In a shadow root, the document's active element is the root's host.
-  const active = this.getRootNode().activeElement
-  if (active !== this && !this.contains(active)) return { error: 'It wouldn’t take focus.' }
+  if (this.getRootNode().activeElement !== this) return { error: 'It wouldn’t take focus.' }
   if (field) this.select()
   else document.execCommand('selectAll')
   return { ready: true }
@@ -216,10 +215,10 @@ const PREPARE_FIELD = `function (text, submit) {
 
 // Run in the element keys or text are meant for, just before they are sent:
 // they go to whatever has focus, which the page may have moved since, or
-// swapped the element for another. Answers { ready }.
+// swapped the element for another. Focus on something inside it isn't
+// enough, as an editor can hold fields of its own. Answers { ready }.
 const HOLDS_FOCUS = `function () {
-  const active = this.getRootNode().activeElement
-  return { ready: this.isConnected && Boolean(active) && (active === this || this.contains(active)) }
+  return { ready: this.isConnected && this.getRootNode().activeElement === this }
 }`
 
 // Run in the element a click is meant for, with the point it would land on,
@@ -469,7 +468,7 @@ function createBrowserTools(agent) {
     await cdp(document, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
     await cdp(document, 'DOM.focus', { backendNodeId })
     const objectId = await elementOf(document, backendNodeId)
-    await holdsFocus(document, objectId, 'The page moved focus off that element, so the key wasn’t pressed. Take a new snapshot.')
+    await holdsFocus(document, objectId, 'The page moved focus off that element, so the key wasn’t pressed. Leave out ref to press it where focus is now, or take a new snapshot.')
   }
 
   // Clicks the element's middle, once it is in view, unless something else
