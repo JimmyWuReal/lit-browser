@@ -1,10 +1,10 @@
 // The browser tools an agent drives Lit with: list, open and navigate its
 // tabs, read a page as a snapshot (src/snapshot.js), click, type, fill
 // several fields at once and press keys on what the snapshot names by ref,
-// and take a screenshot. They drive
-// each page in Lit's own process, through the DevTools protocol of its
-// WebContents (`webContents.debugger`), with no debugging port open to
-// anyone else; its input events reach a page even in a window out of sight.
+// and take a screenshot. They drive each page in Lit's own process, through
+// the DevTools protocol of its WebContents (`webContents.debugger`), with no
+// debugging port open to anyone else; its input events reach a page even in
+// a window out of sight.
 //
 // TOOLS describes them, as MCP lists tools (see src/mcp.js), and
 // createBrowserTools(agent) runs them for one agent. They need nothing from
@@ -26,6 +26,7 @@
 //   describeError(tab)  what went wrong loading the tab's page, or null
 // Nothing here reads Lit's saved passwords, addresses or cards.
 const { snapshot, linksOf } = require('./snapshot')
+const { words } = require('./forms')
 const { ABOUT, secret } = require('./page-text')
 
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
@@ -72,7 +73,7 @@ const TOOLS = [
   },
   {
     name: 'fill',
-    description: 'Replace non-secret text inputs and textareas by ref in order, without submitting. Never supply passwords, codes, card details or other secrets. Returns one snapshot after all fields, or reports partial progress on failure.',
+    description: 'Fills several fields of the current tab’s page at once, in order: each, by its ref, as type would (text, number and date fields, text areas, and selects). Use it instead of type when there is more than one to fill. Never submits, and refuses passwords, codes, card details and other secrets. Answers one snapshot after all of them, or, if it has to stop, which it filled.',
     inputSchema: object({
       fields: {
         type: 'array',
@@ -80,7 +81,7 @@ const TOOLS = [
         description: 'The fields to fill, in order.',
         items: object({
           ref,
-          text: { type: 'string', description: 'The text to put in the field, replacing what is there (empty clears it).' },
+          text: { type: 'string', description: 'The text to put in the field, replacing what is there (empty clears it; a date as yyyy-mm-dd), or the option of a select.' },
         }, ['ref', 'text']),
       },
     }, ['fields']),
@@ -226,30 +227,49 @@ const PREPARE_FIELD = `function (text, submit) {
   return { ready: true }
 }`
 
-// Run in an isolated world. Check the field again after focus handlers,
-// then write to that exact node. Sending keystrokes to whatever has focus
-// instead could put the text in a different field if the page moves it.
-const FILL_FIELD = `function (expected, text, verify) {
-  const describe = ${ABOUT}
-  const about = (field) => {
-    const info = describe(field)
-    info.text += ' ' + field.title
-    return info
+// More words that say a field is for a secret, on top of those `secret` in
+// src/page-text.js knows.
+const SECRET_WORDS = /\b(api ?keys?|(private|secret|access) keys?|secret|tokens?|passphrase|(auth(entication|orization)?|access|verification|security|recovery|backup) codes?)\b|密碼|密码|驗證碼|验证码/
+
+// Run in a field `fill` fills, in a world of its own, where the page
+// can't stand in for what it calls. By `step`:
+//   'describe'  answers { about } (see ABOUT in src/page-text.js), which
+//               main tells a secret's field by. A disabled or hidden one
+//               passes: one filled before it may bring it out
+//   'write'     puts the text in, if it is still the field described and
+//               has focus. Straight into this field, not as keys to
+//               whatever has focus, which the page can move in between
+//   'check'     whether it still holds the text
+// Each answers { error } when it can't. Selects are written by
+// PREPARE_FIELD.
+const FILL_FIELD = `function (step, text, expected) {
+  const about = (${ABOUT})(this)
+  about.text += ' ' + this.title
+  const select = this instanceof HTMLSelectElement
+  const loose = (value) => value.toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, '')
+  // A page may write a phone number or a name its own way as it is filled.
+  const holds = () => {
+    if (select) return [...this.selectedOptions].some((each) => [each.label, each.value].some((name) => name.trim().toLowerCase() === text.trim().toLowerCase()))
+    const typed = text.replace(/\\r\\n?/g, '\\n')
+    return this.value === typed || (loose(typed) !== '' && loose(this.value) === loose(typed))
   }
-  const matches = () => this.isConnected && this.ownerDocument === document &&
-    (this instanceof HTMLTextAreaElement || (this instanceof HTMLInputElement && /^(text|search|email|tel|url)$/.test(this.type))) &&
-    !this.matches(':disabled') && !this.readOnly && this.checkVisibility({ visibilityProperty: true }) &&
-    (!expected || Object.entries(about(this)).every(([key, value]) => expected[key] === value))
-  if (!matches()) return { error: 'Expected an unchanged, editable text field.' }
-  if (!expected) return { about: about(this) }
-  if (!verify) {
-    if (this.getRootNode().activeElement !== this) return { error: 'The field lost focus.' }
-    if (this.maxLength >= 0 && text.length > this.maxLength) return { error: 'The text is too long.' }
-    this.value = text
-    this.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText', data: text }))
-    if (matches() && this.value === text) this.dispatchEvent(new Event('change', { bubbles: true }))
-  }
-  return matches() && this.value === text ? { ok: true } : { error: 'The field changed or rejected the text.' }
+  const held = () => (this.isConnected && holds() ? { ok: true } : { error: 'It didn’t keep the text.' })
+  if (step === 'check') return held()
+  const field = select || this instanceof HTMLTextAreaElement ||
+    (this instanceof HTMLInputElement && !/^(checkbox|radio|file|button|submit|reset|image|range|color|hidden)$/.test(this.type))
+  if (!field) return { error: 'fill can’t fill it. Use click or type.' }
+  if (step === 'describe') return { about }
+  if (!this.isConnected || !this.checkVisibility({ visibilityProperty: true })) return { error: 'It isn’t on show.' }
+  if (this.matches(':disabled') || this.readOnly) return { error: 'It is disabled or read-only.' }
+  // A select's label can hold its options, which another field can change.
+  if (Object.keys(about).some((key) => about[key] !== expected[key] && !(select && key === 'text'))) return { error: 'It is no longer the field it was.' }
+  if (select) return { ok: true }
+  if (this.getRootNode().activeElement !== this) return { error: 'It wouldn’t take focus.' }
+  if (this.maxLength >= 0 && text.length > this.maxLength) return { error: 'It takes ' + this.maxLength + ' characters at most.' }
+  this.value = text
+  this.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText', data: text }))
+  this.dispatchEvent(new Event('change', { bubbles: true }))
+  return held()
 }`
 
 // Run in the element a click is meant for, given what is at the point it
@@ -271,6 +291,8 @@ function createBrowserTools(agent) {
   const refsOf = new WeakMap()
   // Once released, a tool still running sends nothing more.
   let released = false
+  // How many times fill has run, to name what each holds of a page.
+  let fills = 0
 
   // A DevTools protocol command to the page. The first attaches, and makes
   // the page act as if it has focus, as its window may not. The page must
@@ -470,75 +492,63 @@ function createBrowserTools(agent) {
 
   const reply = (text) => ({ content: [{ type: 'text', text }] })
 
-  // One preflight, one settle and one snapshot for the whole batch. Keep
-  // the resolved nodes alive only for this call, even on partial failure.
-  async function fill(tab, fields) {
-    const { page } = tab
+  // Fills each of `fields` ([{ ref, text }]) of the page, in order. All are
+  // checked before any is touched: in the latest snapshot, of a kind it can
+  // fill, and none of them a secret's. It stops when one can't be filled, or
+  // the page starts to go somewhere else, saying how far it got.
+  async function fill(page, fields) {
     const refs = refsOf.get(page)
-    const url = page.getURL()
-    const targets = fields.map(({ ref, text }) => ({ ref, text, backendNodeId: nodeOf(page, ref) }))
-    if (new Set(targets.map((field) => field.backendNodeId)).size !== fields.length) throw new ToolError('Give each field only once.')
-    const objectGroup = 'fill-' + require('node:crypto').randomUUID()
+    const targets = fields.map(({ ref: name, text }) => ({ name, text, backendNodeId: nodeOf(page, name) }))
+    if (new Set(targets.map((field) => field.name)).size !== targets.length) throw new ToolError('Give each field only once.')
+    // The page's elements are kept for this call only.
+    const objectGroup = `lit-fill-${++fills}`
     let leaving = false
-    const started = (event) => { if (event.isMainFrame) leaving = true }
-    const check = () => {
-      if (leaving || page.isDestroyed() || page.isLoadingMainFrame() || agent.current()?.page !== page ||
-          refsOf.get(page) !== refs || page.getURL() !== url) throw new ToolError('The page changed. Take a new snapshot.')
+    const started = (details) => { if (details?.isMainFrame && !details.isSameDocument) leaving = true }
+    const samePage = () => {
+      if (leaving || refsOf.get(page) !== refs) throw new ToolError('The page changed. Take a new snapshot.')
     }
-    async function run(field, verify = false) {
-      check()
-      const { result, exceptionDetails } = await cdp(page, 'Runtime.callFunctionOn', {
-        objectId: field.objectId, functionDeclaration: FILL_FIELD, returnByValue: true,
-        arguments: field.about ? [{ value: field.about }, { value: field.text }, { value: verify }] : [],
-      })
-      check()
-      if (exceptionDetails || !result?.value) throw new ToolError('Couldn’t check the field.')
+    async function ask(field, functionDeclaration, ...args) {
+      samePage()
+      const { result, exceptionDetails } = await cdp(page, 'Runtime.callFunctionOn', { objectId: field.objectId, functionDeclaration, arguments: args.map((value) => ({ value })), returnByValue: true })
+      if (exceptionDetails || !result?.value) throw new ToolError('Lit couldn’t fill it.')
       if (result.value.error) throw new ToolError(result.value.error)
-      if (field.about && result.value.ok !== true) throw new ToolError('Couldn’t verify the field.')
       return result.value
     }
 
-    let at
-    const done = []
+    let at = null
+    let filled = []
     page.on('did-start-navigation', started)
     try {
-      check()
       const { frameTree } = await cdp(page, 'Page.getFrameTree')
       const { executionContextId } = await cdp(page, 'Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'lit-fill' })
       for (const field of targets) {
-        at = field.ref
-        const { object } = await cdp(page, 'DOM.resolveNode', { backendNodeId: field.backendNodeId, executionContextId, objectGroup })
-        field.objectId = object.objectId
-        const { about } = await run(field)
-        if (!about || secret(about) || secret({ text: about.text }) || /api[ _-]?key|secret|token|passphrase|auth[ _-]?code|access[ _-]?code|verification[ _-]?code|private[ _-]?key|密碼|密码/i.test(about.text)) {
-          throw new ToolError('Leave out secret and payment fields.')
-        }
-        field.about = about
+        at = field
+        const { object: element } = await cdp(page, 'DOM.resolveNode', { backendNodeId: field.backendNodeId, executionContextId, objectGroup })
+        field.objectId = element.objectId
+        field.about = (await ask(field, FILL_FIELD, 'describe')).about
+        if (secret(field.about) || SECRET_WORDS.test(words(field.about.text))) throw new ToolError('It looks like a field for a password, code, card or other secret, which fill doesn’t take. Leave it out.')
       }
       for (const field of targets) {
-        at = field.ref
-        check()
+        at = field
+        samePage()
         await focus(page, field.backendNodeId)
-        await run(field)
-        done.push(field.ref)
+        await ask(field, FILL_FIELD, 'write', field.text, field.about)
+        if (field.about.tag === 'select') await ask(field, PREPARE_FIELD, field.text, false)
+        filled.push(field)
       }
-      await sleep(SETTLE_TIME)
+      // Filling one can clear or change another.
       for (const field of targets) {
-        at = field.ref
-        await run(field, true)
+        at = field
+        await ask(field, FILL_FIELD, 'check', field.text)
       }
-      at = null
-      const snapshot = await read(tab)
-      if (leaving || agent.current()?.page !== page || page.getURL() !== url) throw new ToolError('The page changed.')
-      return snapshot
     } catch (error) {
-      const reason = error instanceof ToolError ? error.message : 'Couldn’t reach the field or page.'
-      throw new ToolError(`Stopped${at ? ' at ' + at : ''}. ${reason} Confirmed at entry: ${done.join(', ') || 'none'} (${done.length} of ${fields.length}). Check the page before retrying. Changes may remain.`)
+      const reason = error instanceof ToolError ? error.message : `Lit couldn’t do that: ${error.message}.`
+      filled = filled.filter((field) => field !== at)
+      const names = (list) => list.map((field) => field.name).join(', ')
+      throw new ToolError(`${at ? `Stopped at ${at.name}: ` : ''}${reason} Filled ${filled.length} of ${targets.length}${filled.length ? `: ${names(filled)}, left as filled` : ''}.`)
     } finally {
       page.removeListener('did-start-navigation', started)
-      if (!released && !page.isDestroyed() && page.debugger.isAttached()) {
-        await cdp(page, 'Runtime.releaseObjectGroup', { objectGroup }).catch(() => {})
-      }
+      if (!released && !page.isDestroyed() && page.debugger.isAttached()) page.debugger.sendCommand('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {})
     }
   }
 
@@ -599,7 +609,7 @@ function createBrowserTools(agent) {
         if (typeof field?.ref !== 'string' || typeof field.text !== 'string') throw new ToolError('Give each field as { ref, text }, its text a string.')
       }
       const tab = current()
-      return reply(await fill(tab, fields))
+      return reply(await act(tab, () => fill(tab.page, fields)))
     },
     async press({ key, ref: name }) {
       parseKey(key)
