@@ -67,36 +67,75 @@ function argsFor(agent, { session = null, lit = null, model = '' } = {}) {
   throw new Error(`Unknown agent: ${agent}`)
 }
 
-// What a tool call shows as in the sidebar: { label, detail }, a past-tense
-// verb and what it was done to (a command, a file, an address), from the
-// tool's name and input. Lit's own tools read as browsing.
-const VERBS = {
-  Bash: 'Ran', Read: 'Read', Write: 'Wrote', Edit: 'Edited', MultiEdit: 'Edited', NotebookEdit: 'Edited',
-  Glob: 'Searched files', Grep: 'Searched files', LS: 'Listed', WebFetch: 'Fetched', WebSearch: 'Searched the web',
-  Task: 'Asked a helper', Agent: 'Asked a helper', TodoWrite: 'Updated its plan',
+// What a tool call reads as in the sidebar: { label, doing }, once done and
+// while it runs ('Opened example.com', 'Opening example.com'). A tool's
+// input can hold secrets or what was typed (a command, a key, a search, an
+// address's token), so of it only a site's host or a file's name shows.
+// Nor does what a failed call said, which may repeat its input.
+//
+// Each tool: its verb done and doing, what it did it to, and what names
+// that from the input, where that is safe to show.
+const tool = (done, doing, what = '', nameOf = null) => ({ done, doing, what, nameOf })
+const searched = tool('Searched files', 'Searching files')
+const edited = tool('Edited', 'Editing', 'a file', (input) => fileName(input.file_path ?? input.notebook_path))
+const helped = tool('Asked a helper', 'Asking a helper')
+const TOOLS = {
+  Bash: tool('Ran a command', 'Running a command'),
+  Read: tool('Read', 'Reading', 'a file', (input) => fileName(input.file_path)),
+  Write: tool('Wrote', 'Writing', 'a file', (input) => fileName(input.file_path)),
+  Edit: edited, MultiEdit: edited, NotebookEdit: edited,
+  Glob: searched, Grep: searched,
+  LS: tool('Listed files', 'Listing files'),
+  WebFetch: tool('Fetched', 'Fetching', 'a page', (input) => siteOf(input.url)),
+  WebSearch: tool('Searched the web', 'Searching the web'),
+  Task: helped, Agent: helped,
+  TodoWrite: tool('Updated its plan', 'Updating its plan'),
+}
+// Lit's browser tools (src/browser-tools.js), by the name they go by.
+const BROWSER_TOOLS = {
+  open: tool('Opened', 'Opening', 'a tab', (input) => siteOf(input.url)),
+  navigate: tool('Went to', 'Going to', 'a page', (input) => siteOf(input.url)),
+  tabs: tool('Looked at its tabs', 'Looking at its tabs'),
+  snapshot: tool('Read the page', 'Reading the page'),
+  screenshot: tool('Took a screenshot', 'Taking a screenshot'),
+  click: tool('Clicked', 'Clicking'),
+  hover: tool('Pointed at something', 'Pointing at something'),
+  scroll: tool('Scrolled the page', 'Scrolling the page'),
+  type: tool('Typed in a field', 'Typing in a field'),
+  fill: tool('Filled in fields', 'Filling in fields'),
+  press: tool('Pressed a key', 'Pressing a key'),
+  wait_for: tool('Waited for the page', 'Waiting for the page'),
+  profile: tool('Checked its profile', 'Checking its profile'),
+  ask_user: tool('Asked you', 'Waiting for your answer'),
+  request_login: tool('Asked you to sign in', 'Waiting for you to sign in'),
+  finish: tool('Finished browsing', 'Finishing up'),
 }
 // Claude Code's own housekeeping, which shows nothing worth a line.
 const UNSHOWN = new Set(['ToolSearch'])
-const BROWSER_VERBS = {
-  open: 'Opened', navigate: 'Went to', snapshot: 'Read the page', click: 'Clicked', type: 'Typed',
-  press: 'Pressed', screenshot: 'Took a screenshot', tabs: 'Looked at its tabs',
+
+// The site of a web address with its scheme, as anything else may be words
+// searched for. Its host only: the rest can hold a password or a token.
+function siteOf(address) {
+  const url = typeof address === 'string' && /^\s*https?:\/\//i.test(address) ? URL.parse(address) : null
+  return url?.host.replace(/^www\./, '').slice(0, 80)
 }
-const DETAILS = ['command', 'file_path', 'notebook_path', 'path', 'pattern', 'url', 'query', 'key', 'text', 'description']
+
+function fileName(file) {
+  return typeof file === 'string' ? file.split('/').at(-1).slice(0, 80) : ''
+}
 
 function toolLabel(name, input) {
-  const detail = DETAILS.map((key) => input?.[key]).find((value) => typeof value === 'string' && value.trim()) ?? ''
   const mcp = /^mcp__(.+?)__(.+)$/.exec(name)
-  let label = VERBS[name] ?? name
-  if (mcp) label = mcp[1] === SERVER ? BROWSER_VERBS[mcp[2]] ?? mcp[2] : `${mcp[1]} · ${mcp[2]}`
-  return { label, detail: detail.split('\n')[0].slice(0, 200) }
-}
-
-// Codex runs commands through the shell (`/bin/zsh -lc 'ls'`); only the
-// command itself is worth showing.
-function shellCommand(command) {
-  const inner = /^\S*\/(?:ba|z)?sh -l?c (.*)$/s.exec(command ?? '')?.[1]
-  if (!inner) return command ?? ''
-  return /^'.*'$/s.test(inner) ? inner.slice(1, -1).replace(/'\\''/g, "'") : inner
+  input ??= {}
+  let found
+  if (mcp?.[1] === SERVER) {
+    found = Object.hasOwn(BROWSER_TOOLS, mcp[2]) ? BROWSER_TOOLS[mcp[2]] : tool('Used Lit', 'Using Lit')
+    if (mcp[2] === 'tabs' && input.close !== undefined) found = tool('Closed a tab', 'Closing a tab')
+    else if (mcp[2] === 'tabs' && input.select !== undefined) found = tool('Switched tabs', 'Switching tabs')
+  } else if (Object.hasOwn(TOOLS, name)) found = TOOLS[name]
+  else found = tool('Used', 'Using', mcp ? `${mcp[1]} · ${mcp[2]}` : name || 'a tool')
+  const what = found.nameOf?.(input) || found.what
+  return { label: `${found.done} ${what}`.trim(), doing: `${found.doing} ${what}`.trim() }
 }
 
 // Each agent's stream, read one event (a line's JSON) at a time into what
@@ -104,8 +143,10 @@ function shellCommand(command) {
 //   { type: 'session', id }        the session the next message resumes
 //   { type: 'text', id, text }     a block of the reply, as it now reads
 //   { type: 'delta', id, text }    more of a block, as it streams
-//   { type: 'tool', id, label, detail, state }   a tool call, its state
-//                                  'running', 'done' or 'failed'
+//   { type: 'tool', id, label, doing, state, exitCode? }
+//                                  a tool call (see toolLabel), its state
+//                                  'running', 'done' or 'failed', and
+//                                  for a failed command, its exit code
 //   { type: 'error', message }     what went wrong, said once
 //   { type: 'done' }               the reply is over
 // A parser answers a list of them for each event.
@@ -142,7 +183,9 @@ function claudeParser() {
     }
     if (event.type === 'user') {
       const content = Array.isArray(event.message?.content) ? event.message.content : []
-      return content.filter((block) => block.type === 'tool_result' && !unshown.has(block.tool_use_id)).map((block) => ({ type: 'tool', id: block.tool_use_id, state: block.is_error ? 'failed' : 'done' }))
+      return content
+        .filter((block) => block.type === 'tool_result' && !unshown.has(block.tool_use_id))
+        .map((block) => ({ type: 'tool', id: block.tool_use_id, state: block.is_error ? 'failed' : 'done' }))
     }
     if (event.type === 'result') {
       const failed = event.is_error || (event.subtype && event.subtype !== 'success')
@@ -168,20 +211,23 @@ function codexParser() {
     if (event.type !== 'item.started' && event.type !== 'item.updated' && event.type !== 'item.completed') return []
     const item = event.item ?? {}
     const finished = event.type === 'item.completed'
-    const state = !finished ? 'running' : item.status === 'failed' || item.error || (item.exit_code ?? 0) !== 0 ? 'failed' : 'done'
+    const state = !finished ? 'running' : item.status === 'failed' || item.error || item.result?.isError || item.result?.is_error || (item.exit_code ?? 0) !== 0 ? 'failed' : 'done'
+    const call = (action) => [{ type: 'tool', id: item.id, ...action, state }]
     switch (item.type) {
       case 'agent_message':
         return item.text ? [{ type: 'text', id: item.id, text: item.text }] : []
       case 'command_execution':
-        return [{ type: 'tool', id: item.id, label: 'Ran', detail: shellCommand(item.command).split('\n')[0].slice(0, 200), state }]
+        return call({ ...toolLabel('Bash'), ...(item.exit_code ? { exitCode: item.exit_code } : {}) })
       case 'mcp_tool_call':
-        return [{ type: 'tool', id: item.id, ...toolLabel(`mcp__${item.server}__${item.tool}`, item.arguments), state }]
+        return call(toolLabel(`mcp__${item.server}__${item.tool}`, item.arguments))
       case 'file_change':
-        return [{ type: 'tool', id: item.id, label: 'Edited', detail: (item.changes ?? []).map((change) => change.path).join(', ').slice(0, 200), state }]
+        return call(item.changes?.length > 1
+          ? { label: `Edited ${item.changes.length} files`, doing: `Editing ${item.changes.length} files` }
+          : toolLabel('Edit', { file_path: item.changes?.[0]?.path }))
       case 'web_search':
-        return [{ type: 'tool', id: item.id, label: 'Searched the web', detail: item.query ?? '', state }]
+        return call(toolLabel('WebSearch'))
       case 'todo_list':
-        return [{ type: 'tool', id: item.id, label: 'Updated its plan', detail: '', state }]
+        return call(toolLabel('TodoWrite'))
       // Its warnings (deprecated settings and the like) come as error items
       // in a turn that goes on; reasoning is its own.
       default:
@@ -280,8 +326,9 @@ function run({ agent, path, prompt, cwd, env, session = null, lit = null, model 
 // an excerpt of the text selected on it, or null for its whole text; or
 // null for no page) or { id, role: 'agent', parts, error, stopped }, `parts` being
 // its blocks of text ({ kind: 'text', id, text }) and tool calls ({ kind:
-// 'tool', id, label, detail, state }) in order. `apply` adds one of a run's
-// events to the agent's message last added.
+// 'tool', id, label, doing, state, exitCode? }) in order, a call cut off by
+// Stop being 'stopped'. `apply` adds one of a run's events to the agent's
+// message last added.
 function conversation(agent) {
   return { agent, session: null, running: false, messages: [] }
 }
@@ -306,14 +353,19 @@ function apply(chat, event) {
     const call = part('tool', event.id)
     // A call's state with nothing said of the call itself is left out.
     if (!call && !event.label) return
-    if (!call) message.parts.push({ kind: 'tool', id: event.id, label: event.label ?? '', detail: event.detail ?? '', state: event.state })
-    else call.state = event.state
+    if (!call) {
+      const { type, ...fields } = event
+      message.parts.push({ kind: 'tool', ...fields })
+    } else {
+      call.state = event.state
+      if (event.exitCode !== undefined) call.exitCode = event.exitCode
+    }
   } else if (event.type === 'error') message.error = event.message
   else if (event.type === 'done') {
     chat.running = false
     message.stopped = Boolean(event.stopped)
     // Calls still running when the reply ended never finished.
-    for (const each of message.parts) if (each.kind === 'tool' && each.state === 'running') each.state = event.stopped ? 'failed' : 'done'
+    for (const each of message.parts) if (each.kind === 'tool' && each.state === 'running') each.state = event.stopped ? 'stopped' : message.error ? 'failed' : 'done'
   }
 }
 
@@ -346,4 +398,4 @@ function modelName(models, chosen) {
   return models.find((model) => model.id === chosen)?.name ?? chosen
 }
 
-module.exports = { AGENTS, SERVER, argsFor, modelName, toolLabel, shellCommand, claudeParser, codexParser, run, conversation, addMessage, apply, promptFor }
+module.exports = { AGENTS, SERVER, argsFor, modelName, toolLabel, claudeParser, codexParser, run, conversation, addMessage, apply, promptFor }
