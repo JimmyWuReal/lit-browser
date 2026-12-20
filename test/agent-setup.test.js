@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { createAgentSetup, setupScript, codexModels } = require('../src/agent-setup')
-const { workingFolder } = require('../src/chat-panel')
+const { workingFolder, createChatPanel } = require('../src/chat-panel')
 
 // A home folder with `installed` commands in ~/.local/bin, and a stand-in
 // execFile: the shell's environment has `shellPath` and `shellEnv`, each agent's status command
@@ -35,20 +35,20 @@ function setUp({ installed = [], shellPath = '/usr/bin:/bin', shellEnv = {}, sig
 
 test('agents are found on the shell’s PATH or in the usual folders, and asked whether they are signed in', async () => {
   const { home, bin, calls, setup } = setUp({ installed: ['claude'], signedIn: { claude: true } })
-  const status = await setup.status()
+  const status = { claude: await setup.status('claude'), codex: await setup.status('codex') }
   assert.deepEqual(status, { claude: { path: path.join(bin, 'claude'), signedIn: true }, codex: { path: null, signedIn: false } })
   assert.deepEqual(calls.find((call) => call.file.endsWith('claude')).args, ['auth', 'status'])
   // The shell is asked once, unless asked to look afresh.
-  await setup.status()
+  await setup.status('claude')
   assert.equal(calls.filter((call) => call.file === '/bin/zsh').length, 1)
-  await setup.status(true)
+  await setup.status('claude', true)
   assert.equal(calls.filter((call) => call.file === '/bin/zsh').length, 2)
   fs.rmSync(home, { recursive: true })
 })
 
 test('an agent signed out, or that can’t say, is told apart', async () => {
   const { home, bin, setup } = setUp({ installed: ['claude', 'codex'], signedIn: { codex: 'slow' } })
-  assert.deepEqual(await setup.status(), { claude: { path: path.join(bin, 'claude'), signedIn: false }, codex: { path: path.join(bin, 'codex'), signedIn: null } })
+  assert.deepEqual({ claude: await setup.status('claude'), codex: await setup.status('codex') }, { claude: { path: path.join(bin, 'claude'), signedIn: false }, codex: { path: path.join(bin, 'codex'), signedIn: null } })
   fs.rmSync(home, { recursive: true })
 })
 
@@ -63,10 +63,11 @@ test('Claude Code offers its aliases, and Codex the models its catalog lists, in
   assert.deepEqual(asked()[0].args, ['debug', 'models'])
   assert.equal(asked()[0].options.env.CODEX_HOME, '/c')
   // Status doesn't wait for it; a fresh look asks again.
-  await setup.status()
+  await setup.status('claude')
   await setup.models('codex', codex)
   assert.equal(asked().length, 1)
-  await setup.models('codex', codex, true)
+  await setup.status('codex', true)
+  await setup.models('codex', codex)
   assert.equal(asked().length, 2)
   fs.rmSync(home, { recursive: true })
 })
@@ -102,7 +103,7 @@ test('a run gets the shell’s environment and the usual folders, and not the Cl
   assert.equal(env.ANTHROPIC_API_KEY, 'key')
   assert.equal(env.NOTE, 'two\nlines')
   assert.equal(env.SHLVL, '1', 'Not what only that shell had')
-  await setup.status()
+  await setup.status('claude')
   assert.equal(calls.find((call) => call.file.endsWith('claude')).options.env.ANTHROPIC_API_KEY, 'key')
   const folders = env.PATH.split(':')
   assert.equal(folders[0], '/opt/tools/bin')
@@ -171,3 +172,112 @@ test('the working folder is the home folder unless the setting names another', (
   assert.equal(workingFolder('Notes', '/Users/me'), '/Users/me/Notes')
 })
 
+test('windows share an in-flight check but see later login changes and a new catalog', async (t) => {
+  const signedIn = { codex: true }
+  const { home, calls, setup } = setUp({ installed: ['codex'], signedIn })
+  t.after(() => fs.rmSync(home, { recursive: true }))
+  const first = setup.status('codex')
+  const second = setup.status('codex')
+  const { path: file } = await first
+  assert.equal((await second).signedIn, true)
+  assert.equal(calls.length, 2, 'one login shell and one status command')
+  await setup.models('codex', file)
+  signedIn.codex = false
+  assert.equal((await setup.status('codex')).signedIn, false)
+  await setup.models('codex', file)
+  assert.equal(calls.filter(({ args }) => args[0] === 'debug').length, 2)
+  assert.equal(calls.filter(({ file }) => file === '/bin/zsh').length, 1)
+})
+
+test('the sidebar shows one agent and its models while the other waits, and ignores stale replies', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let state
+  const webContents = {
+    on() {}, focus() {}, loadFile() {}, setWindowOpenHandler() {}, close() {},
+    isDestroyed: () => false,
+    send(channel, value) { if (channel === 'chat-state') state = value },
+  }
+  const checks = []
+  const catalogs = []
+  const panel = createChatPanel({
+    win: { contentView: { addChildView() {} } }, overlay: () => ({ webContents }),
+    profile: { settings: { chatAgent: 'codex', chatClaudeModel: '', chatCodexModel: '' } },
+    layout() {}, raise() {}, active: () => null,
+    agentSetup: {
+      status: (id) => id === 'claude' ? new Promise(() => {}) : new Promise((resolve) => checks.push(resolve)),
+      models: () => new Promise((resolve) => catalogs.push(resolve)),
+    },
+  })
+  t.after(() => panel.closeWindow())
+  const draw = async () => {
+    await new Promise((resolve) => setImmediate(resolve))
+    t.mock.timers.tick(100)
+    return state.agents.find(({ id }) => id === 'codex')
+  }
+  panel.open()
+  panel.check()
+  const ready = { path: '/bin/codex', signedIn: true }
+  checks[1](ready)
+  assert.equal((await draw()).signedIn, true)
+  assert.equal(state.checking, false)
+  assert.equal(state.agents.find(({ id }) => id === 'claude').installed, null)
+  checks[0]({ ...ready, signedIn: false })
+  assert.equal((await draw()).signedIn, true)
+  panel.check()
+  checks[2]({ ...ready })
+  await draw()
+  catalogs[1]([{ id: 'new' }])
+  assert.deepEqual((await draw()).models, [{ id: 'new' }])
+  catalogs[0]([{ id: 'old' }])
+  assert.deepEqual((await draw()).models, [{ id: 'new' }])
+})
+
+test('a shell that hangs is given up on, keeping the environment it gave before', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-setup-'))
+  t.after(() => fs.rmSync(home, { recursive: true }))
+  const asked = []
+  const setup = createAgentSetup({ folder: () => home, openPath: async () => '', shell: '/bin/zsh', home, env: {}, systemFolders: [], execFile(_file, _args, options, callback) {
+    asked.push(options)
+    if (asked.length === 1) return callback(null, '__LIT_ENV__\nPATH=/opt/tools\0KEY=1\0__LIT_ENV__\n')
+    callback(Object.assign(new Error('timed out'), { killed: true, code: null }), '')
+  } })
+  assert.equal((await setup.runEnv()).KEY, '1')
+  const again = await setup.runEnv(true)
+  assert.equal(asked.length, 2)
+  assert.equal(again.KEY, '1')
+  assert.equal(again.PATH.split(':')[0], '/opt/tools')
+  // An interactive shell ignores SIGTERM.
+  assert.equal(asked[0].killSignal, 'SIGKILL')
+})
+
+test('coming back to the window checks a signed-out agent afresh, but leaves a first check alone', async (t) => {
+  const asked = []
+  let answer
+  const webContents = { on() {}, focus() {}, loadFile() {}, setWindowOpenHandler() {}, close() {}, isDestroyed: () => false, send() {} }
+  const panel = createChatPanel({
+    win: { contentView: { addChildView() {} } }, overlay: () => ({ webContents }),
+    profile: { settings: { chatAgent: 'codex', chatClaudeModel: '', chatCodexModel: '' } },
+    layout() {}, raise() {}, active: () => null,
+    agentSetup: {
+      status: (id, fresh) => new Promise((resolve) => {
+        if (id !== 'codex') return
+        asked.push(fresh)
+        answer = resolve
+      }),
+      models: async () => [],
+    },
+  })
+  t.after(() => panel.closeWindow())
+  const settle = () => new Promise((resolve) => setImmediate(resolve))
+  panel.open()
+  panel.windowFocused()
+  assert.deepEqual(asked, [false])
+  answer({ path: '/bin/codex', signedIn: false })
+  await settle()
+  panel.windowFocused()
+  assert.deepEqual(asked, [false, true])
+  answer({ path: '/bin/codex', signedIn: true })
+  await settle()
+  panel.windowFocused()
+  assert.equal(asked.length, 2)
+})

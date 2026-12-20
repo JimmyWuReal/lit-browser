@@ -55,12 +55,12 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   let current = profile.settings.chatAgent
   const conversations = Object.fromEntries(Object.keys(chat.AGENTS).map((id) => [id, chat.conversation(id)]))
   const runs = new Map()
-  // Each agent's { path, signedIn }, from agentSetup, or null until known;
-  // whether it is being looked for; and the last setup error.
-  let status = null
+  // Each agent's { path, signedIn }, from agentSetup, once known; the
+  // check of it going on, if any; and the last setup error.
+  const status = {}
+  const checking = {}
   // The models each installed agent offers, once it has said.
   const offered = {}
-  let checking = false
   let problem = null
   let closed = false
   // What the next message goes with, as the person added it: the page at
@@ -88,13 +88,13 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       agents: Object.entries(chat.AGENTS).map(([id, { name }]) => ({
         id,
         name,
-        installed: status ? Boolean(status[id]?.path) : null,
-        signedIn: status ? status[id]?.signedIn ?? null : null,
+        installed: status[id] ? Boolean(status[id].path) : null,
+        signedIn: status[id]?.signedIn ?? null,
         running: conversations[id].running,
         model: modelOf(id),
         models: offered[id] ?? null,
       })),
-      checking,
+      checking: Boolean(checking[current]),
       problem,
       browsing: browsing(),
       model: { id: modelOf(current), name: chat.modelName(modelsOf(current), modelOf(current)) },
@@ -116,32 +116,32 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     }, SEND_EVERY)
   }
 
-  // Looks for the agents again; `fresh` reads the shell's PATH again too.
-  async function check(fresh = false) {
-    if (checking) return
-    checking = true
+  // Looks for `id` again, apart from the other agent, which may take long
+  // to answer or never do. `fresh` reads the shell's environment again too,
+  // and overtakes a check going on, whose answer is then dropped.
+  async function check(id, fresh = false) {
+    if (checking[id] && !fresh) return
+    const request = agentSetup.status(id, fresh)
+    checking[id] = request
     send()
-    try {
-      status = await agentSetup.status(fresh)
-    } catch {
-      status = null
-    }
-    checking = false
+    const found = await request.catch(() => null)
+    if (closed || checking[id] !== request) return
+    delete checking[id]
+    if (status[id]?.path !== found?.path) delete offered[id]
+    status[id] = found
     send()
-    loadModels(fresh)
+    loadModels(id)
   }
-  // Then the models each installed agent offers, which can take longer to
-  // say; asked again on opening while one hasn't said.
-  // Answers once they all have.
-  function loadModels(fresh = false) {
-    return Promise.all(Object.entries(status ?? {}).map(([id, { path: file }]) => {
-      if (!file || (!fresh && offered[id]?.length)) return null
-      return agentSetup.models(id, file, fresh).then((models) => {
-        if (closed || status?.[id]?.path !== file) return
-        offered[id] = models
-        send()
-      }, () => {})
-    }))
+
+  // Then the models it offers, which can take longer to say; the ones
+  // known stay if it can't say now. Dropped if it was checked again since.
+  async function loadModels(id) {
+    const found = status[id]
+    if (!found?.path || checking[id]) return
+    const models = await agentSetup.models(id, found.path).catch(() => [])
+    if (closed || status[id] !== found) return
+    if (models.length || !offered[id]) offered[id] = models
+    send()
   }
   const attachedNow = () => (attached && attached.tab === active() && attached.tab.pageId === attached.pageId && attached.url === page()?.url ? attached : null)
 
@@ -191,7 +191,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     send()
   }
 
-  const ready = (id) => Boolean(status?.[id]?.path) && status[id].signedIn !== false
+  const ready = (id) => Boolean(status[id]?.path) && status[id].signedIn !== false
 
   function viewOf() {
     if (view) return view
@@ -222,8 +222,10 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     }
     panel.webContents.focus()
     panel.webContents.send('chat-focus')
-    if (!status || !ready(current)) check(Boolean(status))
-    else loadModels()
+    check(current, Boolean(status[current]) && !ready(current))
+    for (const id of Object.keys(chat.AGENTS)) {
+      if (id !== current) check(id)
+    }
     send()
   }
 
@@ -300,9 +302,9 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       const answer = await pageText.read(tab.page.isDestroyed() ? null : tab.page.mainFrame, runInFrame)
       if (!tab.page.isDestroyed() && tab.pageId === pageId && tab.url === adding.url) adding.text = pageText.textOf(answer)
     }
-    const file = status?.[id]?.path ?? (await agentSetup.locate(id))
+    const file = status[id]?.path ?? (await agentSetup.locate(id))
     if (!file) {
-      check(true)
+      check(id, true)
       return fail(`${chat.AGENTS[id].name} isn’t installed on this Mac. Set it up above, then try again.`)
     }
     const cwd = workingFolder(settings().chatFolder)
@@ -347,7 +349,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
           if (mine()) runs.delete(id)
           door?.close()
           // An error may be that it isn't signed in (any more).
-          if (reply.error) check()
+          if (reply.error) check(id)
         }
         send()
       },
@@ -409,13 +411,13 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
       current = id
       // New windows start with it too.
       if (settings().chatAgent !== id) changeSetting(profile, 'chatAgent', id)
-      if (!ready(id)) check(Boolean(status))
+      check(id, Boolean(status[id]) && !ready(id))
       send()
     },
-    check: () => check(true),
+    check: () => check(current, true),
     // The model picker (in the page) opened: the agents say which models
     // they have, if they haven't yet.
-    loadModels: () => { if (status) loadModels() },
+    loadModels: () => Object.keys(chat.AGENTS).forEach(loadModels),
     // Picked in the model picker: `value` as `id`'s model setting ('' for
     // its own default), for its next message in every window; and `id`
     // as the agent chatted with, if it wasn't.
@@ -435,7 +437,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     // The window came to the front: back from setting up an agent in
     // Terminal, maybe.
     windowFocused() {
-      if (shown && status && !ready(current)) check(true)
+      if (shown && status[current] && !ready(current)) check(current, true)
     },
     // The tab on show, or a setting, changed. Browsing turned off, runs
     // going on can't browse from then on.

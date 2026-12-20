@@ -65,6 +65,9 @@ const SYSTEM_FOLDERS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin
 // is signed in or which models it offers, in milliseconds.
 const SHELL_TIME = 5000
 const STATUS_TIME = 10_000
+// One out of time is killed outright: an interactive shell ignores SIGTERM,
+// and would otherwise be waited for as long as it hangs.
+const killSignal = 'SIGKILL'
 
 const MARK = '__LIT_ENV__'
 // What only the shell that printed its environment had.
@@ -121,7 +124,7 @@ function codexModels(text) {
 function createAgentSetup({ folder, openPath, shell = process.env.SHELL || '/bin/zsh', home = os.homedir(), env = process.env, execFile = childProcess.execFile, systemFolders = SYSTEM_FOLDERS }) {
   // The environment as the person's shell sets it ({} if it couldn't
   // say): read once, and again only when asked to look afresh (after
-  // setting up an agent, say).
+  // setting up an agent, say), keeping the last one if it can't say then.
   let shellEnv = null
   function readShellEnv() {
     return new Promise((resolve) => {
@@ -129,10 +132,11 @@ function createAgentSetup({ folder, openPath, shell = process.env.SHELL || '/bin
       // prints as it starts is dropped by the marks; env says it the same
       // in any shell (fish's $PATH is a list), each variable ending in a
       // NUL, as values may hold new lines.
-      execFile(shell, ['-ilc', `echo ${MARK}; /usr/bin/env -0; echo ${MARK}`], { timeout: SHELL_TIME, env, maxBuffer: 4 * 1024 * 1024 }, (_error, stdout = '') => {
+      execFile(shell, ['-ilc', `echo ${MARK}; /usr/bin/env -0; echo ${MARK}`], { timeout: SHELL_TIME, killSignal, env, maxBuffer: 4 * 1024 * 1024 }, (_error, stdout = '') => {
         const found = new RegExp(`${MARK}\\n(.*)\\0${MARK}`, 's').exec(String(stdout))
+        if (!found) return resolve(null)
         const read = {}
-        for (const entry of found ? found[1].split('\0') : []) {
+        for (const entry of found[1].split('\0')) {
           const equals = entry.indexOf('=')
           if (equals > 0 && !SHELL_ONLY.has(entry.slice(0, equals))) read[entry.slice(0, equals)] = entry.slice(equals + 1)
         }
@@ -141,7 +145,8 @@ function createAgentSetup({ folder, openPath, shell = process.env.SHELL || '/bin
     })
   }
   async function readEnv(fresh) {
-    if (!shellEnv || fresh) shellEnv = readShellEnv()
+    const before = shellEnv
+    if (!before || fresh) shellEnv = readShellEnv().then((read) => read ?? before ?? {})
     return shellEnv
   }
 
@@ -165,44 +170,67 @@ function createAgentSetup({ folder, openPath, shell = process.env.SHELL || '/bin
   }
 
   // Where `id`'s command is, or null.
-  async function locate(id, fresh = false) {
+  function find(id, environment) {
     const { command } = AGENTS[id]
-    return (await runEnv(fresh)).PATH.split(':').map((each) => path.join(each, command)).find(executable) ?? null
+    return environment.PATH.split(':').map((each) => path.join(each, command)).find(executable) ?? null
+  }
+
+  async function locate(id, fresh = false) {
+    return find(id, await runEnv(fresh))
   }
 
   // Whether the agent at `file` is signed in: true, false, or null when it
   // couldn't say.
   async function signedIn(id, file, runEnvironment) {
     return new Promise((resolve) => {
-      execFile(file, SETUP[id].status, { timeout: STATUS_TIME, env: runEnvironment }, (error) => {
+      execFile(file, SETUP[id].status, { timeout: STATUS_TIME, killSignal, env: runEnvironment }, (error) => {
         if (!error) return resolve(true)
         resolve(typeof error.code === 'number' ? false : null)
       })
     })
   }
 
-  // Each agent's { path, signedIn }: path null while it isn't installed.
-  // `fresh` reads the shell's PATH again, as after installing one.
-  async function status(fresh = false) {
-    const runEnvironment = await runEnv(fresh)
-    const entries = await Promise.all(Object.keys(AGENTS).map(async (id) => {
-      const file = await locate(id)
-      return [id, { path: file, signedIn: file ? await signedIn(id, file, runEnvironment) : false }]
-    }))
-    return Object.fromEntries(entries)
+  // `id`'s { path, signedIn }: path null while it isn't installed. `fresh`
+  // reads the shell's environment again, as after installing one. Each
+  // agent is asked on its own, so one that hangs holds up no other.
+  // Windows asking at the same time share the answer, but a finished one is
+  // never reused, as the person may have signed in or out since; nor does
+  // `fresh` wait for one begun with the environment before.
+  const pending = new Map()
+  const last = new Map()
+  function status(id, fresh = false) {
+    const environment = runEnv(fresh)
+    const previous = pending.get(id)
+    if (previous?.shell === shellEnv) return previous.result
+    const result = environment.then(async (env) => {
+      const file = find(id, env)
+      const login = file ? await signedIn(id, file, env) : false
+      if (pending.get(id)?.result === result) {
+        // The same binary can offer different models after sign-in.
+        const old = last.get(id)
+        if (fresh || (old && (old.path !== file || old.signedIn !== login))) catalogs.delete(file)
+        last.set(id, { path: file, signedIn: login })
+      }
+      return { path: file, signedIn: login }
+    }).finally(() => {
+      if (pending.get(id)?.result === result) pending.delete(id)
+    })
+    pending.set(id, { shell: shellEnv, result })
+    return result
   }
 
   // The models the agent at `file` offers to pick ([{ id, name }]): its
   // own list, or as many as it says it has ([] if it couldn't say),
-  // asked once for each file unless `fresh`, and again after it couldn't.
+  // asked once for each file, and again after it couldn't, or after a
+  // status that was fresh or found it signed in or out.
   // Apart from status, as asking can take a while.
   const catalogs = new Map()
-  function models(id, file, fresh = false) {
+  function models(id, file) {
     const { models: listed = [], catalog } = SETUP[id]
     if (!catalog) return Promise.resolve(listed)
-    if (fresh || !catalogs.has(file)) {
+    if (!catalogs.has(file)) {
       const asked = runEnv().then((runEnvironment) => new Promise((resolve) => {
-        execFile(file, catalog, { timeout: STATUS_TIME, env: runEnvironment, maxBuffer: 4 * 1024 * 1024 }, (error, stdout = '') => {
+        execFile(file, catalog, { timeout: STATUS_TIME, killSignal, env: runEnvironment, maxBuffer: 4 * 1024 * 1024 }, (error, stdout = '') => {
           const found = error ? [] : codexModels(String(stdout))
           if (!found.length && catalogs.get(file) === asked) catalogs.delete(file)
           resolve(found)
