@@ -1058,9 +1058,16 @@ class Tab {
   }
 
   // What the toolbar shows: its oldest request, else its offer to save a
-  // password, address or card. Translation waits behind all of these.
+  // password, address or card. Translation waits behind all of these, and
+  // all of them behind an agent asking the person to sign in (`login`, see
+  // src/agent-login.js).
   shownPrompt() {
-    return promptQueue.shown(this, (prompt) => this.asking(prompt)) || this.translation?.prompt
+    return this.login?.prompt() || promptQueue.shown(this, (prompt) => this.asking(prompt)) || this.translation?.prompt
+  }
+
+  // The handoff row stays visible alongside an HTTP sign-in form.
+  toolbarPrompt() {
+    return this.signIns.length ? this.login?.prompt() : this.shownPrompt()
   }
 
   // Refuses its waiting requests, without saving anything; and sharing.
@@ -1076,8 +1083,10 @@ class Tab {
   // other it settles; dismissing (null) refuses only this request, so the
   // site can ask again. `kinds` is what the row showed; an answer to a row
   // that has since changed is ignored. An offer to save a password, an
-  // address or a card, and the translation bar are answered here too.
+  // address or a card, the translation bar and an agent asking for a sign-in
+  // are answered here too.
   answerPrompt(promptId, kinds, choice) {
+    if (this.login) return this.login.answer(promptId, choice)
     const translating = this.translation?.prompt
     if (translating && translating.id === promptId && this.shownPrompt() === translating) return this.answerTranslation(choice)
     if (this.offer && !this.prompts.length && !this.signIns.length && this.offer.id === promptId) return this.answerOffer(choice)
@@ -1330,7 +1339,7 @@ class Tab {
       signIn: signIns[0] && { id: signIns[0].id, name: signIns[0].name, asks: signIn.asks(signIns[0]), note: signIns[0].note, main: signIns[0].main },
       // The tab's oldest unanswered permission request; the rest wait. Then
       // its offer to save a password.
-      prompt: signIns[0] ? undefined : this.shownPrompt(),
+      prompt: this.toolbarPrompt(),
       // The address bar shows the zoom, to reset it, when it is not the
       // default or the site has its own (which can match a later default).
       // A PDF's viewer shows its own zoom instead.

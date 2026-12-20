@@ -2182,7 +2182,8 @@
       const prompt = tab?.started ? tab.prompt : null
       const key = prompt ? `${tab.id}:${prompt.id}` : null
       // Only a change of text touches the live region, so it is read once.
-      if (prompt && promptText.textContent !== `${prompt.site} ${prompt.says}`) {
+      const textChanged = prompt && promptText.textContent !== `${prompt.site} ${prompt.says}`
+      if (textChanged) {
         // The name reads left to right inside its right-to-left box.
         const site = document.createElement('strong')
         const name = document.createElement('bdi')
@@ -2195,6 +2196,8 @@
         // margin spaces the two on screen.
         promptText.replaceChildren(site, ' ', does)
         promptRow.title = `${prompt.site} ${prompt.says}`
+      }
+      if (prompt && (textChanged || key !== shownPrompt)) {
         // The buttons name the whole site, however short the row.
         for (const name of ['allow', 'block']) {
           const button = document.getElementById(`prompt-${name}`)

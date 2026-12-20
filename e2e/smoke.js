@@ -187,12 +187,12 @@ const server = http.createServer((request, response) => {
     response.writeHead(404)
     return response.end()
   }
-  if (pathname === '/auth') {
+  if (pathname === '/auth' || pathname === '/handoff/auth') {
     if (request.headers.authorization === `Basic ${Buffer.from('user:pass').toString('base64')}`) {
       response.writeHead(200, { 'Content-Type': 'text/html' })
       return response.end('<!doctype html><title>Signed in</title>')
     }
-    response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Lit test"' })
+    response.writeHead(401, { 'WWW-Authenticate': `Basic realm="Lit ${pathname}"` })
     return response.end()
   }
   response.writeHead(404, { 'Content-Type': 'text/plain' })
@@ -1872,7 +1872,7 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(result.serverInfo.name, 'lit')
     client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
     const { result: { tools } } = await client.request('tools/list')
-    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot', 'profile', 'ask_user'])
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot', 'request_login', 'profile', 'ask_user'])
     assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
 
     // A question can be the first tool. Only the trusted window opens.
@@ -1911,6 +1911,24 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     await waitFor(async () => (await state(win)).tabs.some((tab) => tab.url === external), 'the link in the person’s window')
     assert.equal((await state(agentWindow)).tabs.length, 1)
 
+    // The person signs in themselves: a row in the toolbar asks, the agent is
+    // let go of the page, and it learns nothing of what was typed.
+    const askedIn = () => waitFor(async () => { const { tabs, activeId } = await state(agentWindow); return tabs.find((tab) => tab.id === activeId).prompt }, 'the request to sign in')
+    const answerIn = (button) => agentWindow.webContents.executeJavaScript(`document.getElementById('prompt-${button}').click()`)
+    const signIn = client.call('request_login')
+    const asks = await askedIn()
+    assert.equal(asks.site, base)
+    assert.equal(asks.says, 'Sign in for Claude Code · Personal profile')
+    const loginPage = await pageAt(`${base}/agent`)
+    assert.equal(loginPage.debugger.isAttached(), false)
+    await loginPage.executeJavaScript("document.querySelector('[name=name]').value = 'typedcode'")
+    assert.match((await client.call('snapshot')).content[0].text, /still signing in/)
+    await answerIn('allow')
+    const resumed = textOf(await signIn)
+    assert.match(resumed, /done signing in/)
+    assert.doesNotMatch(resumed, /typedcode|Page Snapshot/)
+    assert.equal((await client.call('click', { ref: refOf(opened, 'button "Add one"') })).isError, true)
+    await loginPage.executeJavaScript("document.querySelector('[name=name]').value = 'old'")
     // Click by ref from a filtered snapshot.
     const found = textOf(await client.call('snapshot', { query: 'ADD ONE' }))
     const [, addRef] = found.match(/\* \d+ +- button "Add one" .*?\[ref=(e\d+)\]/)
@@ -2017,12 +2035,34 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     }
     assert.deepEqual(leaveAnswers, ['Stay', 'Leave'])
 
+    // Cancel gives the person all its tabs, since sign-in can reuse an existing one.
+    const canceled = client.call('request_login')
+    const initialPrompt = await askedIn()
+    await lit(agentWindow, 'navigate', `${base}/handoff/auth`)
+    const both = await waitForActive(agentWindow, (tab) => tab.signIn && tab.prompt, 'the sign-in form alongside the handoff')
+    assert.equal(both.prompt.site, base)
+    assert.notEqual(both.prompt.id, initialPrompt.id)
+    assert.equal(both.prompt.allow, false)
+    assert.equal(await agentWindow.webContents.executeJavaScript(
+      "['prompt', 'sign-in'].every(id => document.getElementById(id).offsetHeight > 0)"), true)
+    await answerIn('block')
+    assert.match((await canceled).content[0].text, /kept your tabs/)
+    assert.match(textOf(await client.call('tabs')), /no tabs/)
+    assert.equal((await state(agentWindow)).tabs.filter((tab) => tab.agent).length, 0)
+
     // Let in once, a harness isn't asked again.
     const again = agentClient()
     await again.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
     textOf(await again.call('tabs'))
     assert.equal(agentQuestions.length, 1)
-    again.close()
+    // Closing its window while the person is asked to sign in lets it go.
+    const already = new Set(litWindows())
+    textOf(await again.call('open', { url: `${base}/page/Third` }))
+    const closing = litWindows().find((each) => !already.has(each))
+    again.call('request_login')
+    await waitFor(async () => (await state(closing)).tabs[0].prompt, 'the request to sign in')
+    await closeWindow(closing)
+    assert.equal(await again.exited, 0)
 
     // Stop lets the agent go: its bridge ends, its tabs stay as plain ones,
     // and it is asked about again next time.

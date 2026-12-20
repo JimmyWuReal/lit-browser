@@ -45,7 +45,7 @@ function workingFolder(setting, home = os.homedir()) {
 
 // The page on show the person can add to a message: a web page's title
 // and address.
-const shareable = (tab) => (tab && /^https?:/i.test(tab.url) && !tab.error ? { title: tab.title, url: tab.url } : null)
+const shareable = (tab) => (tab && !tab.agent?.isSigningIn?.() && /^https?:/i.test(tab.url) && !tab.error ? { title: tab.title, url: tab.url } : null)
 
 function createChatPanel({ win, profile, isPrivate, overlay, controls, active, addTab, layout, raise, focusPage, agentSetup, agents, bridge, changeSetting }) {
   let view = null
@@ -298,7 +298,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     if (adding && !adding.selection) {
       const pageId = tab.pageId
       const answer = await pageText.read(tab.page.isDestroyed() ? null : tab.page.mainFrame, runInFrame)
-      if (!tab.page.isDestroyed() && tab.pageId === pageId && tab.url === adding.url) adding.text = pageText.textOf(answer)
+      if (!tab.page.isDestroyed() && tab.pageId === pageId && shareable(tab)?.url === adding.url) adding.text = pageText.textOf(answer)
     }
     const file = status?.[id]?.path ?? (await agentSetup.locate(id))
     if (!file) {

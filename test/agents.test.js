@@ -517,12 +517,32 @@ test('an agent started from the sidebar comes in by a door of its own, to its wi
   const listed = (await client.call('tabs')).content[0].text
   assert.doesNotMatch(listed, /mine\.example/)
   assert.ok(!fs.existsSync(path.join(folder, 'agents.json')), 'Nothing is remembered')
+  // A handoff selects the agent's tab even if the person switched away.
+  const tab = controls.tabs[1]
+  controls.activate(controls.tabs[0].id)
+  tab.host = { sync() {} }
+  const shown = new Promise((resolve) => { controls.win.showInactive = resolve })
+  client.call('request_login')
+  const behind = client.call('snapshot')
+  await shown
+  assert.equal(controls.activeId, tab.id)
+  assert.match(tab.login.prompt().says, /Claude Code.*Work/)
+  assert.equal(tab.page.debugger.isAttached(), false)
+  // A call made meanwhile is refused at once.
+  assert.match((await client.call('tabs')).content[0].text, /still signing in/)
+  // One sent before the person was asked never runs on the page after.
+  tab.login.answer(tab.login.prompt().id, 'allow')
+  assert.match((await behind).content[0].text, /Not done/)
+  const again = new Promise((resolve) => { controls.win.showInactive = resolve })
+  client.call('request_login')
+  await again
   // Closing the door lets it go and removes the socket; its tabs stay, as
   // the person's.
   door.close()
   await client.closed
   assert.equal(controls.released.length, 1)
   assert.equal(controls.tabs[1].agent, null)
+  assert.equal(tab.login, null)
   assert.equal(fs.existsSync(path.dirname(door.socketPath)), false)
   fs.rmSync(folder, { recursive: true })
 })

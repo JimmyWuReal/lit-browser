@@ -287,11 +287,11 @@ function createWindows({
     let fullScreenState = fullScreen.initial
 
     // The height of the toolbar's row for the active tab's question: its
-    // sign-in prompt, which goes before a permission prompt, or that.
+    // sign-in form, with the agent's handoff row above it if both are open.
     const promptHeight = (tab) => {
       const asked = tab?.signIns[0]
-      if (asked) return SIGN_IN_HEIGHT + (asked.note ? SIGN_IN_NOTE : 0)
-      return tab?.shownPrompt() ? PROMPT_HEIGHT : 0
+      const row = tab?.toolbarPrompt() ? PROMPT_HEIGHT : 0
+      return asked ? row + SIGN_IN_HEIGHT + (asked.note ? SIGN_IN_NOTE : 0) : row
     }
 
     // With no bookmarks the bar would be an empty row, so it stays hidden.
@@ -1543,7 +1543,7 @@ function createWindows({
       // many tabs the window has; a new one, on `url`, made
       // active without taking focus; loading `url` in one; and, once the
       // agent is gone, its tabs left as plain ones.
-      agentTabs: (agent) => tabs.filter((tab) => tab.agent === agent && !tab.closedByUser),
+      agentTabs: (agent, includeClosing) => tabs.filter((tab) => tab.agent === agent && (includeClosing || !tab.closedByUser)),
       isAgentPage: (contents) => Boolean(tabOf(contents)?.agent),
       hasAgents: () => [...agentsHere].some((agent) => !agent.door),
       tabCount: () => tabs.length,

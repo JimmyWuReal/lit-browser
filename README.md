@@ -307,10 +307,13 @@ An agent can’t use your other tabs or windows, private windows, Lit’s own pa
 | `type` | Replaces a field’s text, by ref, or picks the option of a select; `submit` presses Enter after (for a select, submits its form) |
 | `press` | Presses a key (`Enter`, `Shift+Tab`, `Meta+a`) on an element, by ref, or on whatever has focus |
 | `screenshot` | A PNG of what the current tab shows |
+| `request_login` | Asks you to sign in on the current tab’s page, and waits until you say you are done (see below) |
 
 For example, call `snapshot` with `{"query":"add to cart"}` to find buttons even beyond the cut. Lit looks for a literal phrase of up to 200 characters within a role, name, state, value, link address or run of page text, ignoring case and collapsing whitespace. It marks matching lines with `*` and includes nearby lines and ancestors as space allows (8,000 characters total for the outline). Line numbers refer to the full snapshot. Repeat the query with the suggested `from` line to get more matches, or omit `query` to read from that line in detail.
 
 `open`, `navigate` and the actions answer the page’s snapshot once a load they started has finished, and an action that opens a tab answers that tab’s. Use refs from the current tab’s latest snapshot. An element keeps its ref across consecutive snapshots of the same document, even when it moves. Replacing the element or reloading the page gives it a new ref, and refs are never reused, so an old one, or another tab’s, is refused rather than landing on something else. So is typing, or pressing a key on an element, once the page moves focus off it.
+
+When a site needs a password or a one-time code, the agent asks with `request_login` and you sign in yourself, on the site’s own page in the agent’s tab, never in chat. Lit brings that tab up without taking the keyboard, and a row in its toolbar names the site (following the page if signing in leads to another), the agent and the profile. Meanwhile the agent is paused: Lit lets go of its pages, refuses its other tools, and tells it nothing of what you type. **Resume** gives the tab back once you are done, so leave any page that shows a code or recovery key first, as the agent can then read the page again. Lit takes no snapshot by itself and tells the agent only that you said you were done. **Cancel**, or ten minutes without an answer, hands you all of that agent’s tabs, including any it reused or opened to sign in. The agent can open fresh tabs to continue. If the site uses Lit’s HTTP sign-in form, the handoff row stays visible while you fill it in. Stop, or the agent disconnecting, ends the request too. Saved logins still don’t show in the agent’s tabs.
 
 ### Setting up an agent
 
@@ -329,7 +332,7 @@ Copy it again if you move Lit. If Claude Code says `lit` already exists, run `cl
 
 If Lit and the agent start together, the bridge tries to connect for up to two seconds. If it still can’t connect, open Lit, turn on “Allow agents to control Lit” in Settings › Agents, and reconnect the server in your agent (in Claude Code, with `/mcp`). The server log includes the socket path and error code. After Stop, a refusal or a disconnect, the bridge ends without reconnecting or repeating requests. The first time the agent uses Lit, Lit asks whether to allow it, and as which profile (see [Agents](#agents)).
 
-For longer questions in Codex CLI, use the Codex app setup or add `tool_timeout_sec = 3660` to `[mcp_servers.lit]` in `~/.codex/config.toml`.
+For longer questions and sign-ins in Codex CLI, use the Codex app setup or add `tool_timeout_sec = 3660` to `[mcp_servers.lit]` in `~/.codex/config.toml`.
 
 While the setting is on, Lit listens on a Unix socket, `agent.sock` in its data folder (`~/Library/Application Support/Lit`), which only your user can open, and never on a network port. An agent reaches it through a small bridge script that ships inside the app, `Contents/Resources/agent-bridge.js` (from source, `src/agent-bridge.js`). It runs on Lit’s own binary in Node mode (`ELECTRON_RUN_AS_NODE=1`), so no separate Node is needed, and `LIT_AGENT_SOCKET` says which socket to use.
 
