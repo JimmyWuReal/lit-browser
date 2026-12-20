@@ -5,7 +5,8 @@
 // typed never reaches the agent: it learns only how the request ended.
 const { originOf } = require('./permissions')
 
-// How long the person is waited for, in milliseconds.
+// How long the person is waited for, in milliseconds. Codex gives up on a
+// tool sooner unless told (tool_timeout_sec, in src/chat.js and the README).
 const TIMEOUT = 10 * 60_000
 let nextId = 1
 
@@ -45,8 +46,8 @@ function requestLogin(agent, tab, signal) {
         return {
           id: `login-${id}-${tab.pageId}`, kinds: ['login'], site,
           says: `Sign in for ${agent.name} · ${agent.profile.name} profile`,
-          allow: { text: 'Resume', label: `Signed in: let ${agent.name} use this tab again` },
-          block: { text: 'Cancel', label: `Don’t sign in, and keep this tab from ${agent.name}` },
+          allow: { text: 'Resume', label: `Resume: you are signed in, and ${agent.name} can use this tab again` },
+          block: { text: 'Cancel', label: `Cancel, and keep this tab from ${agent.name}` },
         }
       },
       answer(promptId, choice) {

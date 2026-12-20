@@ -88,7 +88,7 @@ const TOOLS = [
   },
   {
     name: 'request_login',
-    description: 'Asks the person to sign in themselves on the current tab’s page (a password, a one-time code, a passkey), and waits, up to 10 minutes, until they say they are done. Never ask for a password or code in chat, or type one yourself. You can’t do anything in Lit meanwhile, and refs no longer hold after: take a snapshot to see whether it worked. If they don’t finish, the tab becomes theirs.',
+    description: 'Asks the person to sign in themselves on the current tab’s page (a password, a one-time code), and waits, up to 10 minutes, until they say they are done. Never ask for a password or code in chat, or type one yourself. You can’t do anything in Lit meanwhile, and refs no longer hold after: take a snapshot to see whether it worked. If they don’t finish, the tab becomes theirs.',
     inputSchema: object({}),
   },
 ]

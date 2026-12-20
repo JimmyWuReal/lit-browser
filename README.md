@@ -301,7 +301,7 @@ An agent can’t use your other tabs or windows, private windows, Lit’s own pa
 
 `open`, `navigate` and the actions answer the page’s snapshot once a load they started has finished, and an action that opens a tab answers that tab’s. Refs hold until the next snapshot.
 
-When a site needs a password, a one-time code or a passkey, the agent asks with `request_login` and you sign in yourself, on the site’s own page in the agent’s tab, never in chat. Lit brings that tab up without taking the keyboard, and a row in its toolbar names the site (following the page if signing in leads to another), the agent and the profile. Meanwhile the agent is paused: Lit lets go of its pages, refuses its other tools, and tells it nothing of what you type. **Resume** gives the tab back once you are done, so leave any page that shows a code or recovery key first, as the agent can then read the page again. Lit takes no snapshot by itself and tells the agent only that you said you were done. **Cancel**, or ten minutes without an answer, leaves the tab, and any tab it opened meanwhile, as your own, out of the agent’s reach, and the agent goes on without it. Stop, or the agent disconnecting, ends the request too. Saved logins still don’t show in the agent’s tabs.
+When a site needs a password or a one-time code, the agent asks with `request_login` and you sign in yourself, on the site’s own page in the agent’s tab, never in chat. Lit brings that tab up without taking the keyboard, and a row in its toolbar names the site (following the page if signing in leads to another), the agent and the profile. Meanwhile the agent is paused: Lit lets go of its pages, refuses its other tools, and tells it nothing of what you type. **Resume** gives the tab back once you are done, so leave any page that shows a code or recovery key first, as the agent can then read the page again. Lit takes no snapshot by itself and tells the agent only that you said you were done. **Cancel**, or ten minutes without an answer, leaves the tab, and any tab it opened meanwhile, as your own, out of the agent’s reach, and the agent goes on without it. Stop, or the agent disconnecting, ends the request too. Saved logins still don’t show in the agent’s tabs.
 
 ### Setting up an agent
 
@@ -320,7 +320,10 @@ Codex, in `~/.codex/config.toml`:
 command = "/Applications/Lit.app/Contents/MacOS/Lit"
 args = ["/Applications/Lit.app/Contents/Resources/agent-bridge.js"]
 env = { ELECTRON_RUN_AS_NODE = "1" }
+tool_timeout_sec = 660
 ```
+
+The last line has Codex wait as long as Lit does for you to sign in to a site; without it, Codex may give up sooner, which leaves the tab to you as Cancel does.
 
 T3 Code: add an MCP server for its agents named `lit`, with the same command, arguments and `ELECTRON_RUN_AS_NODE=1` in its environment (or ask a T3 Code agent to add it).
 

@@ -30,6 +30,7 @@ test('Codex runs exec with JSON, outside Git too, reading the message from stdin
     'mcp_servers.lit.env={ELECTRON_RUN_AS_NODE="1", LIT_AGENT_SOCKET="/tmp/lit-x/a \\"b\\".sock"}',
     // A run can't ask the person, so Lit's tools are approved up front.
     'mcp_servers.lit.default_tools_approval_mode="approve"',
+    'mcp_servers.lit.tool_timeout_sec=660',
     'mcp_servers.lit.enabled=true',
   ])
   assert.throws(() => chat.argsFor('gemini'))

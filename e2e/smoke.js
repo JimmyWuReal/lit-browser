@@ -1980,7 +1980,14 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     await again.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
     textOf(await again.call('tabs'))
     assert.equal(agentQuestions.length, 1)
-    again.close()
+    // Closing its window while the person is asked to sign in lets it go.
+    const already = new Set(litWindows())
+    textOf(await again.call('open', { url: `${base}/page/Third` }))
+    const closing = litWindows().find((each) => !already.has(each))
+    again.call('request_login')
+    await waitFor(async () => (await state(closing)).tabs[0].prompt, 'the request to sign in')
+    await closeWindow(closing)
+    assert.equal(await again.exited, 0)
 
     // Stop lets the agent go: its bridge ends, its tabs stay as plain ones,
     // and it is asked about again next time.
