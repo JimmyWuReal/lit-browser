@@ -44,13 +44,15 @@ class RpcError extends Error {
 // One connection's session. `send(message)` writes a message to the client;
 // `tools` are what tools/list answers (see TOOLS in src/browser-tools.js);
 // `call(name, args, signal)` runs one, answering its result ({ content,
-// isError }). The signal aborts when the client cancels the request, so
-// Lit can dismiss a prompt even while the call is waiting for an answer.
+// isError }), `signal` being an AbortSignal that aborts once the client
+// cancels it (one that hasn't started yet shouldn't);
 // `initialized(clientInfo)` hears who the client says it is. Answers {
 // receive(line) }, for each line the client sends, which answers once it
 // has replied.
 function createSession({ send, serverInfo, instructions, tools, call, initialized = () => {} }) {
   let ready = false
+  // The requests running, by id, each with what aborts as the client
+  // cancels it. One cancelled gets no reply.
   const running = new Map()
 
   async function handle(method, params, signal) {

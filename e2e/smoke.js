@@ -98,8 +98,8 @@ let launchQuestion = null
 const agentQuestions = []
 const showMessageBox = dialog.showMessageBox
 dialog.showMessageBox = (...args) => {
-  if (/^Let .* control Lit\?$/.test(args.at(-1).message)) {
-    agentQuestions.push(args.at(-1))
+  if (/^Let .* (control Lit|switch profiles)\?$/.test(args.at(-1).message)) {
+    agentQuestions.push({ ...args.at(-1), parent: args.length > 1 ? args[0] : null })
     return Promise.resolve({ response: 0 })
   }
   if (!args.at(-1).message?.includes('Lit Pending')) return showMessageBox(...args)
@@ -1872,7 +1872,7 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(result.serverInfo.name, 'lit')
     client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
     const { result: { tools } } = await client.request('tools/list')
-    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot'])
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot', 'profile'])
     assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
 
     // The first tool asks the person; the page opens in a window of the
@@ -1880,6 +1880,8 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     const opened = textOf(await client.call('open', { url: `${base}/agent` }))
     assert.equal(agentQuestions.length, 1)
     assert.equal(agentQuestions[0].message, 'Let Claude Code control Lit?')
+    // No window is on show, so one was made to ask on, and is gone.
+    assert.ok(agentQuestions[0].parent?.isDestroyed())
     assert.match(opened, /- heading "Agent page" \[level=1\] \[ref=e\d+\]/)
     assert.match(opened, /- paragraph \[ref=e\d+\]: "Count: 0"/)
     // A password is never read out.
@@ -2023,6 +2025,22 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     await returning.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
     textOf(await returning.call('tabs'))
     assert.equal(agentQuestions.length, 2)
+
+    // This test can also run alone, without the picker test above.
+    if (!fs.existsSync(path.join(userData, 'profiles.json')) || JSON.parse(fs.readFileSync(path.join(userData, 'profiles.json'))).profiles.length === 1) {
+      clickMenu('New Profile…', win)
+      await waitFor(() => JSON.parse(fs.readFileSync(path.join(userData, 'profiles.json'))).profiles.length === 2, 'a second profile')
+    }
+    const prior = new Set(litWindows())
+    assert.match(textOf(await returning.call('profile')), /Personal/)
+    assert.match(textOf(await returning.call('profile', { name: 'Profile 2' })), /Profile 2/)
+    assert.deepEqual(agentQuestions.at(-1).buttons, ['Switch to Profile 2', 'Keep Personal'])
+    textOf(await returning.call('open', { url: `${base}/agent` }))
+    const switched = await waitFor(() => litWindows().find((each) => !prior.has(each)), 'a new profile window')
+    assert.notEqual(switched.webContents.session, agentWindow.webContents.session)
+    assert.match(textOf(await returning.call('profile', { pick: true })), /Personal/)
+    assert.deepEqual(agentQuestions.at(-1).buttons, ['Switch to Personal', 'Keep Profile 2'])
+    await closeWindow(switched)
 
     // Turning the setting off lets every agent go, and stops listening.
     await settings.executeJavaScript("window.lit.settings.set('allowAgents', false)")

@@ -61,6 +61,7 @@ const { createAppMenu } = require('./app-menu')
 const { registerMessages } = require('./messages')
 const { agentClients } = require('./agent-clients')
 const { createAgents } = require('./agents')
+const { createAgentQuestion } = require('./agent-question')
 const { createAgentSetup } = require('./agent-setup')
 
 // The toolbar's webContents -> its window's controls, so toolbar messages
@@ -735,34 +736,12 @@ const { buildMenu, profileItems } = createAppMenu({
   createWindow, newWindow, switchProfile, addProfile, reopenClosed, toggleTabSidebar, toggleBookmarkBar, extensionCommands, runExtensionCommand,
 })
 
-// Asks the person whether to let the agent `name` control Lit, and as which
-// profile (src/agents.js); answers the profile, or null. Lit comes to the
-// front for it, as the agent waits on the answer.
-// The question closes once `signal` aborts, as the agent goes; on a Mac
-// only a question on a window can, so it is on the window in front, if
-// Lit has one.
-async function askAgent(name, signal) {
-  const choices = profiles.filter((profile) => !profile.deleted)
-  const allow = choices.length > 1 ? choices.map((profile) => `Allow as ${profile.name}`) : ['Allow']
-  app.focus({ steal: true })
-  const parent = BrowserWindow.getFocusedWindow() ?? [...openWindows].at(-1)?.win
-  const { response } = await dialog.showMessageBox(...(parent ? [parent] : []), {
-    type: 'question',
-    buttons: [...allow, 'Don’t Allow'],
-    defaultId: allow.length,
-    cancelId: allow.length,
-    message: `Let ${name} control Lit?`,
-    signal,
-    detail: `${name} asks to browse in a Lit window of its own: to open pages, read them, and click and type in them, signed in to sites as ${choices.length > 1 ? 'the profile you pick' : 'you are in Lit'}. It never sees your other tabs, private windows, or saved passwords, addresses and cards. Stop it from its window at any time.`,
-  })
-  return signal.aborted ? null : choices[response] ?? null
-}
-
 // Coding agents driving Lit, while Allow agents to control Lit is on.
 const agents = createAgents({
   folder: () => app.getPath('userData'),
   profiles: () => profiles,
-  ask: askAgent,
+  // src/agent-question.js.
+  ask: createAgentQuestion({ app, dialog, BrowserWindow, profiles: () => profiles, windows: () => [...openWindows].map((controls) => controls.win) }),
   createWindow: (options) => createWindow(options),
   isOpen: (controls) => openWindows.has(controls),
   version: app.getVersion(),
