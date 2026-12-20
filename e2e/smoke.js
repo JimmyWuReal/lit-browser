@@ -1868,6 +1868,11 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     // Click, by ref.
     const clicked = textOf(await client.call('click', { ref: refOf(opened, 'button "Add one"') }))
     assert.match(clicked, /Count: 1/)
+    // And further down the page than it shows, once scrolled to.
+    const agentPage = await pageAt(`${base}/agent`)
+    await agentPage.executeJavaScript("document.querySelector('button').style.marginTop = '3000px', null")
+    assert.match(textOf(await client.call('click', { ref: refOf(clicked, 'button "Add one"') })), /Count: 2/)
+    assert.ok(await agentPage.executeJavaScript('scrollY') > 0)
     // Something over an element keeps the click from it.
     const covered = await client.call('click', { ref: refOf(clicked, 'button "Covered"') })
     assert.equal(covered.isError, true)
@@ -1910,6 +1915,22 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     // latest snapshot.
     const reloaded = textOf(await client.call('navigate', { url: `${base}/agent` }))
     assert.match(reloaded, /Count: 0/)
+    const oldButton = refOf(reloaded, 'button "Add one"')
+    assert.notEqual(oldButton, refOf(stayed, 'button "Add one"'))
+    await fullPage.executeJavaScript(`{
+      const button = [...document.querySelectorAll('button')].find(b => b.textContent === 'Add one')
+      button.replaceWith(button.cloneNode(true))
+    }`)
+    const refreshed = textOf(await client.call('snapshot'))
+    assert.notEqual(refOf(refreshed, 'button "Add one"'), oldButton)
+    assert.equal(refOf(refreshed, 'textbox "Name"'), refOf(reloaded, 'textbox "Name"'))
+    assert.equal((await client.call('click', { ref: oldButton })).isError, true)
+    // Text goes in the field named, but Enter not to where the page moves
+    // focus as it does.
+    await fullPage.executeJavaScript(`document.querySelector('[name=name]').addEventListener('input', () => document.querySelector('[name=via]').focus(), { once: true }), null`)
+    const moved = await client.call('type', { ref: refOf(reloaded, 'textbox "Name"'), text: 'old', submit: true })
+    assert.equal(moved.isError, true)
+    assert.match(moved.content[0].text, /Enter wasn’t pressed/)
     const pressed = textOf(await client.call('press', { ref: refOf(reloaded, 'textbox "Name"'), key: 'Enter' }))
     assert.match(pressed, /- Page URL: .*\/page\/Greeted\?name=old/)
     const stale = await client.call('click', { ref: 'e999' })

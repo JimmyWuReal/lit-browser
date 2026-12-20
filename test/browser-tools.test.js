@@ -49,7 +49,8 @@ const FAKE_ANSWERS = {
   'DOM.getDocument': { root: { nodeName: '#document', backendNodeId: 1, children: [] } },
   'DOM.getContentQuads': { quads: [[10, 20, 30, 20, 30, 40, 10, 40]] },
   'Page.getLayoutMetrics': { cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } },
-  'DOM.getNodeForLocation': { backendNodeId: 30 },
+  'Page.getFrameTree': { frameTree: { frame: { id: 'main' } } },
+  'Page.createIsolatedWorld': { executionContextId: 7 },
   'DOM.resolveNode': ({ backendNodeId }) => ({ object: { objectId: `object-${backendNodeId}` } }),
   'Runtime.callFunctionOn': { result: { value: { ready: true } } },
 }
@@ -144,6 +145,8 @@ test('click lands in the middle of the element, by its ref', async () => {
   const { page } = agent.list[0]
   text(await tools.call('click', { ref: 'e2' }))
   assert.deepEqual(page.sent('DOM.scrollIntoViewIfNeeded'), [{ backendNodeId: 30 }])
+  // What it lands on is checked where the page's scripts can't interfere.
+  assert.deepEqual(page.sent('DOM.resolveNode'), [{ backendNodeId: 30, executionContextId: 7 }])
   assert.deepEqual(page.sent('Input.dispatchMouseEvent').map(({ type, x, y, button }) => [type, x, y, button]), [
     ['mouseMoved', 20, 30, 'none'],
     ['mousePressed', 20, 30, 'left'],
@@ -153,8 +156,7 @@ test('click lands in the middle of the element, by its ref', async () => {
 
 test('a click on an element under another is refused, saying what is over it', async () => {
   const agent = fakeAgent({
-    'DOM.getNodeForLocation': { backendNodeId: 99 },
-    'Runtime.callFunctionOn': { result: { value: '<div class="cookie-banner">' } },
+    'Runtime.callFunctionOn': { result: { value: { over: '<div class="cookie-banner">' } } },
   })
   const tools = createBrowserTools(agent)
   await tools.call('open', { url: 'https://example.com/' })
@@ -165,7 +167,7 @@ test('a click on an element under another is refused, saying what is over it', a
   // the button never went down.
   assert.deepEqual(agent.list[0].page.sent('Input.dispatchMouseEvent').map(({ type }) => type), ['mouseMoved'])
   // Nor does it where Lit can't tell what is there.
-  const unknown = fakeAgent({ 'DOM.getNodeForLocation': () => { throw new Error('No node found at given location') } })
+  const unknown = fakeAgent({ 'Runtime.callFunctionOn': { result: {}, exceptionDetails: {} } })
   const blind = createBrowserTools(unknown)
   await blind.call('open', { url: 'https://example.com/' })
   const refused = await blind.call('click', { ref: 'e2' })
@@ -214,6 +216,34 @@ test('type with no text clears the field, and a page’s refusal is the error', 
   assert.match((await refusingTools.call('type', { ref: 'e3' })).content[0].text, /text to type/)
 })
 
+test('a select the page swaps as it is focused or changed is not taken as picked, or sent', async () => {
+  // PREPARE_FIELD itself, as the page runs it.
+  let prepare
+  const agent = fakeAgent({ 'Runtime.callFunctionOn': ({ functionDeclaration }) => { prepare ??= functionDeclaration; return { result: { value: { error: 'x' } } } } })
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  await tools.call('type', { ref: 'e3', text: 'L' })
+  const run = (swapOn) => {
+    const option = { label: 'L', value: 'L', index: 1, closest: () => null }
+    const form = { elements: [], sent: 0, requestSubmit() { this.sent++ } }
+    const select = { tagName: 'SELECT', isConnected: true, options: [option], form, selectedIndex: 0, value: 'L', focus() { this.on('focus') }, dispatchEvent(event) { this.on(event.type) }, on(type) {
+      if (type === swapOn) { this.isConnected = false; this.form = null }
+      if (type === 'input' && swapOn === 'reset') this.value = this.options[0].value = 'S'
+      // Its options are filled again, in another order, as it is focused.
+      if (type === 'focus') { option.index = -1; this.options = [{ ...option, index: 2 }] }
+    } }
+    return [new Function(`return ${prepare}`)().call(select, 'L', true), select.selectedIndex, form.sent]
+  }
+  assert.deepEqual(run(null), [{ selected: 'L' }, 2, 1])
+  const focused = run('focus')
+  assert.match(focused[0].error, /no longer on the page/)
+  assert.deepEqual(focused.slice(1), [0, 0])
+  for (const changed of [run('change'), run('reset')]) {
+    assert.match(changed[0].error, /its form wasn’t sent/)
+    assert.equal(changed[2], 0)
+  }
+})
+
 test('press focuses the element given, then sends the key', async () => {
   const agent = fakeAgent()
   const tools = createBrowserTools(agent)
@@ -246,6 +276,104 @@ test('an action that opens a tab answers the new tab’s snapshot', async () => 
   assert.match(reply, /- Page URL: https:\/\/popup\.example\//)
 })
 
+test('refs follow nodes through reordering and never transfer to replacements or other tabs', async () => {
+  const tree = structuredClone(FAKE_ANSWERS['Accessibility.getFullAXTree'])
+  const agent = fakeAgent({ 'Accessibility.getFullAXTree': tree })
+  const tools = createBrowserTools(agent)
+  const url = 'https://example.com/'
+  text(await tools.call('open', { url }))
+  tree.nodes[0].childIds.reverse()
+  tree.nodes[2].backendDOMNodeId = 31
+  const refreshed = text(await tools.call('snapshot'))
+  assert.match(refreshed, /textbox "Name" \[ref=e3\]/)
+  assert.match(refreshed, /button "Go" \[ref=e4\]/)
+  assert.equal((await tools.call('click', { ref: 'e2' })).isError, true)
+  text(await tools.call('open', { url }))
+  assert.equal((await tools.call('type', { ref: 'e3', text: 'private' })).isError, true)
+  assert.equal((await tools.call('press', { ref: 'e4', key: 'Enter' })).isError, true)
+  for (const { page } of agent.list) assert.deepEqual(page.sent('DOM.scrollIntoViewIfNeeded'), [])
+  text(await tools.call('tabs', { select: 1 }))
+  assert.equal(text(await tools.call('snapshot')), refreshed)
+})
+
+test('a debugger already attached still gets navigation guards and stays attached on release', async () => {
+  const agent = fakeAgent()
+  const { page } = agent.open('https://example.com/')
+  page.debugger.attach()
+  const tools = createBrowserTools(agent)
+  text(await tools.call('snapshot'))
+  page.emit('did-navigate-in-page')
+  assert.match(text(await tools.call('snapshot')), /button "Go" \[ref=e2\]/)
+  page.emit('did-navigate')
+  assert.equal((await tools.call('click', { ref: 'e2' })).isError, true)
+  tools.release()
+  assert.equal(page.debugger.isAttached(), true)
+  assert.equal(page.listenerCount('did-navigate'), 0)
+  assert.equal(page.debugger.listenerCount('detach'), 0)
+})
+
+test('a read crossing a navigation reads the page it went to, with refs of its own', async () => {
+  const answers = {}
+  const agent = fakeAgent(answers)
+  const tools = createBrowserTools(agent)
+  text(await tools.call('open', { url: 'https://example.com/' }))
+  const { page } = agent.current()
+  // A click whose page redirects as it is read still answers as done.
+  let redirects = 1
+  answers['DOM.getDocument'] = () => {
+    if (redirects-- > 0) page.emit('did-navigate')
+    return FAKE_ANSWERS['DOM.getDocument']
+  }
+  assert.match(text(await tools.call('click', { ref: 'e2' })), /button "Go" \[ref=e5\]/)
+  assert.match((await tools.call('click', { ref: 'e2' })).content[0].text, /no e2/)
+  // A page that never settles is an error, and gives no refs.
+  redirects = Infinity
+  const unsettled = await tools.call('snapshot')
+  assert.equal(unsettled.isError, true)
+  assert.match(unsettled.content[0].text, /kept going to other pages/)
+  assert.match((await tools.call('click', { ref: 'e5' })).content[0].text, /no e5/)
+})
+
+test('navigation stops field preparation, focus and submission between commands', async () => {
+  for (const [during, tool, blocked] of [
+    ['DOM.resolveNode', 'type', 'Runtime.callFunctionOn'],
+    ['DOM.scrollIntoViewIfNeeded', 'press', 'DOM.focus'],
+    ['Input.insertText', 'type', 'Input.dispatchKeyEvent'],
+  ]) {
+    const agent = fakeAgent({ [during]: (params) => {
+      agent.current().page.emit('did-navigate')
+      return FAKE_ANSWERS[during]?.(params) ?? {}
+    } })
+    const tools = createBrowserTools(agent)
+    text(await tools.call('open', { url: 'https://example.com/' }))
+    const result = await tools.call(tool, { ref: 'e3', text: 'Ada', submit: true, key: 'Enter' })
+    assert.equal(result.isError, true, during)
+    assert.deepEqual(agent.current().page.sent(blocked), [])
+  }
+})
+
+test('text and keys go only to the element named, while it holds focus', async () => {
+  // How many times the page answers as if the element still had focus.
+  const refusing = async (answers, tool, args) => {
+    const agent = fakeAgent({ 'Runtime.callFunctionOn': () => ({ result: { value: { ready: answers-- > 0 } } }) })
+    const tools = createBrowserTools(agent)
+    text(await tools.call('open', { url: 'https://example.com/' }))
+    const result = await tools.call(tool, { ref: 'e3', ...args })
+    assert.equal(result.isError, true)
+    const { page } = agent.current()
+    return [result.content[0].text, page.sent('Input.insertText').length, page.sent('Input.dispatchKeyEvent').length]
+  }
+  const typed = await refusing(1, 'type', { text: 'Ada', submit: true })
+  assert.match(typed[0], /nothing was typed/)
+  assert.deepEqual(typed.slice(1), [0, 0])
+  const submitted = await refusing(2, 'type', { text: 'Ada', submit: true })
+  assert.match(submitted[0], /typed, but .*Enter wasn’t pressed/)
+  assert.deepEqual(submitted.slice(1), [1, 0])
+  const pressed = await refusing(0, 'press', { key: 'Enter' })
+  assert.match(pressed[0], /key wasn’t pressed/)
+  assert.deepEqual(pressed.slice(1), [0, 0])
+})
+
 test('refs go as the page goes to another document, before or during an action', async () => {
   const agent = fakeAgent()
   const tools = createBrowserTools(agent)
@@ -254,14 +382,14 @@ test('refs go as the page goes to another document, before or during an action',
   page.emit('did-navigate')
   assert.match((await tools.call('click', { ref: 'e2' })).content[0].text, /no e2/)
   // Gone while the click is aimed: the button never goes down.
-  await tools.call('snapshot')
+  assert.match(text(await tools.call('snapshot')), /button "Go" \[ref=e5\]/)
   page.debugger.sendCommand = new Proxy(page.debugger.sendCommand, {
     apply(target, self, args) {
-      if (args[0] === 'DOM.getNodeForLocation') page.emit('did-navigate')
+      if (args[0] === 'Runtime.callFunctionOn') page.emit('did-navigate')
       return Reflect.apply(target, self, args)
     },
   })
-  const result = await tools.call('click', { ref: 'e2' })
+  const result = await tools.call('click', { ref: 'e5' })
   assert.match(result.content[0].text, /page changed before Lit could act/)
   assert.deepEqual(page.sent('Input.dispatchMouseEvent').map(({ type }) => type), ['mouseMoved'])
 })
@@ -279,7 +407,7 @@ test('an action that closes its tab answers the snapshot of the one now current'
       return Reflect.apply(target, self, args)
     },
   })
-  const reply = text(await tools.call('click', { ref: 'e2' }))
+  const reply = text(await tools.call('click', { ref: 'e5' }))
   assert.match(reply, /^That tab closed; 1 is now current\./)
 })
 
@@ -306,6 +434,11 @@ test('screenshot answers a PNG of the page', async () => {
     resize: ({ width }) => ({ toPNG: () => (width === 800 ? png : null) }),
   })
   assert.deepEqual(await tools.call('screenshot'), { content: [{ type: 'image', mimeType: 'image/png', data: png.toString('base64') }] })
+  // Not one of a page it went to meanwhile.
+  const { page } = agent.list[0]
+  const { capturePage } = page
+  page.capturePage = async () => { page.emit('did-navigate'); return capturePage() }
+  assert.match((await tools.call('screenshot')).content[0].text, /went to another/)
 })
 
 test('release lets go of every page it attached to', async () => {
@@ -378,7 +511,7 @@ test('a tab taken off the web while a tool works in it gives the agent nothing o
   assert.equal(shot.isError, true)
   assert.equal(shot.content[0].type, 'text')
   // And a click's button never goes down on it.
-  const clicking = fakeAgent({ 'DOM.getNodeForLocation': () => { clicking.list[0].page.url = file; return { backendNodeId: 30 } } })
+  const clicking = fakeAgent({ 'Runtime.callFunctionOn': () => { clicking.list[0].page.url = file; return { result: { value: { ready: true } } } } })
   const clicker = createBrowserTools(clicking)
   await clicker.call('open', { url: 'https://example.com/' })
   assert.equal((await clicker.call('click', { ref: 'e2' })).isError, true)
