@@ -276,14 +276,25 @@
     }
     textarea::placeholder { color: var(--dim); }
     .tools { display: flex; align-items: center; gap: 2px; padding: 6px; }
-    .attach[aria-pressed="true"] { color: var(--accent); }
+    #chips { max-height: 30vh; overflow: auto; }
+    #pages { bottom: 84px; flex-direction: column; }
+    #pages .options { flex: auto; }
+    #pages .search input { padding-left: 12px; }
+    #pages .option { width: 100%; height: 46px; text-align: left; background: transparent; border: none; border-radius: 10px; }
+    #pages .option:hover, #pages .option:focus-visible { background: var(--hover-strong); }
+    #pages .option:disabled { opacity: .5; }
+    #pages .option-name { flex: 1; }
+    #pages small { display: block; color: var(--muted); text-overflow: ellipsis; overflow: hidden; }
+    #pages footer { display: flex; align-items: center; justify-content: space-between; margin: 0 12px 8px; font-size: 11px; color: var(--muted); }
+    #done { border: none; background: transparent; color: var(--accent); }
+    .attach[aria-expanded="true"] { color: var(--accent); }
     /* The page added: its title and address, or the text selected on it,
        as an excerpt, and its site. */
     .page-chip {
       display: flex;
       align-items: center;
       gap: 6px;
-      align-self: flex-start;
+      width: fit-content;
       max-width: calc(100% - 16px);
       height: 26px;
       margin: 8px 8px 0;
@@ -297,7 +308,7 @@
     @keyframes chip-in { from { opacity: 0; transform: scale(.96); } }
     .page-chip > svg { flex: none; color: var(--accent); }
     .page-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #page-url { color: var(--muted); }
+    .page-url { color: var(--muted); }
     .page-chip .icon-button { width: 20px; height: 20px; }
     /* The model the agent answers with, which opens the picker. */
     .model {
@@ -478,22 +489,31 @@
     </div>
   </div>
 
+  <div class="picker" id="pages" role="dialog" aria-label="Attach open pages">
+    <div class="search"><input id="find-page" placeholder="Search open pages" aria-label="Search open pages" autocomplete="off" spellcheck="false"></div>
+    <div class="options" id="results"></div>
+    <footer><span id="count" role="status"></span><button id="done" type="button">Done</button></footer>
+  </div>
+
   <form class="composer" id="composer">
     <div class="field" id="field">
-      <div class="page-chip" id="page-chip" hidden>
-        <svg id="page-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+      <div id="chips"></div>
+      <template id="chip">
+      <div class="page-chip">
+        <svg class="page-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20"></path><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
-        <svg id="quote-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        <svg class="quote-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M4 6h16"></path><path d="M4 12h16"></path><path d="M4 18h10"></path></svg>
-        <span class="page-chip-text"><span id="page-title"></span> <span id="page-url"></span></span>
-        <button class="icon-button" id="unattach" type="button" aria-label="Leave it out" title="Leave Out">
+        <span class="page-chip-text"><span class="page-title"></span> <span class="page-url"></span></span>
+        <button class="icon-button" type="button" aria-label="Leave it out" title="Leave Out">
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
         </button>
       </div>
+      </template>
       <textarea id="input" rows="1" aria-label="Message" spellcheck="true"></textarea>
       <div class="tools">
-        <button class="icon-button attach" id="attach" type="button" aria-pressed="false" hidden>
+        <button class="icon-button attach" id="attach" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="pages" aria-label="Attach open pages" title="Attach open pages">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
         </button>
@@ -717,10 +737,10 @@
       if (message.role === 'user') {
         root.append(el('div', 'bubble', message.text))
         // Under it, the page that went with it, or what was selected there.
-        if (message.page) {
-          const name = message.page.title || message.page.url
-          const sent = el('div', 'sent-page', message.page.quote ? `With text selected on “${name}”` : `With “${name}”`)
-          sent.title = message.page.quote ? `“${message.page.quote}”\n${message.page.url}` : message.page.url
+        for (const page of message.pages) {
+          const name = page.title || page.url
+          const sent = el('div', 'sent-page', page.quote ? `With text selected on “${name}”` : `With “${name}”`)
+          sent.title = page.quote ? `“${page.quote}”\n${page.url}` : page.url
           root.append(sent)
         }
         return root
@@ -821,7 +841,7 @@
         // adds its whole text, as the chip over the field shows.
         button.addEventListener('click', () => {
           input.value = idea
-          if (/this page/.test(idea) && state.page) api.chatAttach('page', state.page.url)
+          if (/this page/.test(idea) && state.page) api.chatAttach(state.page.pageId, state.page.url, false)
           fit()
           drawComposer()
           input.focus()
@@ -880,29 +900,30 @@
       drawAttach()
     }
 
-    // The paperclip, and the chip over the text for what it added (main
-    // keeps it, only while its page is on show).
+    const chips = document.getElementById('chips')
+    const pages = document.getElementById('pages')
+    const findPage = document.getElementById('find-page')
+    const results = document.getElementById('results')
+    let drawnPages = ''
     function drawAttach() {
-      attach.hidden = !state.page
-      const on = Boolean(state.page && state.attached)
-      const chip = document.getElementById('page-chip')
-      chip.hidden = !on
-      if (!state.page) return
-      const name = state.page.title || state.page.url
-      const quote = on ? state.attached.quote : null
-      const agent = current().name
-      attach.setAttribute('aria-pressed', String(on))
-      attach.setAttribute('aria-label', on ? 'Leave the page out' : 'Add the page')
-      document.getElementById('page-icon').toggleAttribute('hidden', Boolean(quote))
-      document.getElementById('quote-icon').toggleAttribute('hidden', !quote)
-      document.getElementById('page-title').textContent = quote ? `“${quote}”` : name
-      document.getElementById('page-url').textContent = quote ? new URL(state.page.url).host : state.page.url.replace(/^https?:\/\//, '')
-      chip.title = quote ? `Text you selected on “${name}”\n${state.page.url}` : `${name}\n${state.page.url}`
-      attach.title = !on
-        ? `Send ${agent} “${name}” with your next message: the text you selected on it, or else the whole page`
-        : quote
-          ? `Your next message sends ${agent} the text you selected on “${name}”. Click to leave it out.`
-          : `Your next message sends ${agent} the text of “${name}”. Click to leave it out.`
+      const ids = state.attached.map((item) => item.id).join()
+      if (chips.dataset.ids !== ids) {
+        chips.dataset.ids = ids
+        chips.replaceChildren(...state.attached.map(({ id, title, url, quote }) => {
+          const chip = document.getElementById('chip').content.firstElementChild.cloneNode(true)
+          chip.querySelector('.page-icon').toggleAttribute('hidden', Boolean(quote))
+          chip.querySelector('.quote-icon').toggleAttribute('hidden', !quote)
+          chip.querySelector('.page-title').textContent = quote ? `“${quote}”` : title
+          chip.querySelector('.page-url').textContent = quote ? new URL(url).host : url.replace(/^https?:\/\//, '')
+          chip.title = `${title}\n${url}`
+          const remove = chip.querySelector('button')
+          remove.setAttribute('aria-label', `Remove ${title || url}`)
+          remove.onclick = () => { api.chatDetach(id); input.focus() }
+          return chip
+        }))
+        chips.scrollTop = chips.scrollHeight
+      }
+      if (pages.classList.contains('is-open')) drawPages()
     }
 
     const historyButton = document.getElementById('history-button')
@@ -977,6 +998,68 @@
       const index = rows.indexOf(event.target.closest('.task'))
       rows[(index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length].firstChild.focus()
     })
+
+    function drawPages() {
+      const query = findPage.value.trim().toLowerCase()
+      const key = JSON.stringify([query, state.pages, state.attached])
+      if (key === drawnPages) return
+      drawnPages = key
+      const rows = state.pages.filter(({ title, url }) => `${title} ${url}`.toLowerCase().includes(query))
+      const full = state.attached.length >= state.maxPages
+      document.getElementById('count').textContent = `${state.attached.length} of ${state.maxPages} added · Text and visible fields`
+      results.replaceChildren(...rows.map(({ pageId, title, url, active }) => {
+        const added = state.attached.find((item) => item.pageId === pageId)
+        const row = el('button', 'option')
+        row.title = url
+        row.disabled = full && !added
+        row.setAttribute('aria-pressed', String(Boolean(added)))
+        const name = el('span', 'option-name', title || url)
+        name.append(el('small', '', url.replace(/^https?:\/\//, '')))
+        row.append(name)
+        if (active) row.append(el('small', '', 'Selection or page'))
+        row.append(el('span', 'check', added ? '✓' : '+'))
+        row.onclick = () => {
+          if (added) api.chatDetach(added.id)
+          else api.chatAttach(pageId, url, active)
+          findPage.focus()
+          findPage.select()
+        }
+        return row
+      }))
+      if (!rows.length) results.append(el('div', 'picker-note', query ? 'No matching pages' : 'No open web pages to add'))
+    }
+
+    function showPages(open) {
+      pages.classList.toggle('is-open', open)
+      attach.setAttribute('aria-expanded', String(open))
+      if (!open) return
+      closePicker()
+      findPage.value = ''
+      drawPages()
+      findPage.focus()
+    }
+    attach.onclick = () => showPages(!pages.classList.contains('is-open'))
+    findPage.oninput = drawPages
+    document.getElementById('done').onclick = () => { showPages(false); input.focus() }
+    pages.onkeydown = (event) => {
+      if (event.isComposing) return
+      const rows = [...results.querySelectorAll('button:enabled')]
+      if (event.key === 'Escape') {
+        showPages(false)
+        input.focus()
+      } else if (event.key === 'Enter' && event.target === findPage) {
+        rows[0]?.click()
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const index = rows.indexOf(event.target)
+        const next = event.key === 'ArrowDown' ? index + 1 : index < 0 ? rows.length - 1 : index - 1
+        ;(rows[next] ?? findPage).focus()
+      } else return
+      event.preventDefault()
+    }
+    document.addEventListener('pointerdown', (event) => {
+      if (!pages.contains(event.target) && !attach.contains(event.target)) showPages(false)
+    })
+    addEventListener('blur', () => showPages(false))
 
     function draw() {
       drawHistory()
@@ -1149,8 +1232,8 @@
         // Restoring an existing draft must never pair it with the page
         // added to another one. Cancel a pending selection read too.
         if (typed && (next.agent !== state.agent || !next.messages.length)) {
-          api.chatAttach(null)
-          next.attached = null
+          api.chatClearContext(next.task)
+          next.attached = []
         }
         fit()
       }
@@ -1186,20 +1269,11 @@
       if (!draft.trim() || input.disabled) return
       // Keep a rejected draft and any edits made while waiting for main.
       const task = state.task
-      const accepted = await api.chatAsk(draft, state.agent, state.model.id, state.attached?.id ?? null, task)
+      const accepted = await api.chatAsk(draft, state.agent, state.model.id, state.attached.map((item) => item.id), task)
       if (!accepted || state.task !== task || input.value !== draft) return
       input.value = ''
       fit()
       drawComposer()
-    })
-    attach.addEventListener('click', () => {
-      if (!state?.page) return
-      api.chatAttach(state.attached ? null : 'selection', state.page.url)
-      input.focus()
-    })
-    document.getElementById('unattach').addEventListener('click', () => {
-      api.chatAttach(null)
-      input.focus()
     })
     setUpButton.addEventListener('click', () => {
       settingUp.add(state.agent)

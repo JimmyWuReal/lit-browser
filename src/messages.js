@@ -160,7 +160,9 @@ function registerMessages({
   // The agent sidebar (src/chat.html, src/chat-panel.js).
   const fromChat = (handler) => fromPopup('chat', handler)
   ipcMain.handle('chat-ask', fromChat((c, text, agent, model, attached, task) => c.chat.ask(text, agent, model, attached, task ?? null)))
-  ipcMain.on('chat-attach', fromChat((c, how, url) => c.chat.attach(how === 'selection' || how === 'page' ? how : null, typeof url === 'string' ? url : null)))
+  ipcMain.on('chat-attach', fromChat((c, pageId, url, selection) => Number.isInteger(pageId) && c.chat.attach(pageId, url, selection === true)))
+  ipcMain.on('chat-detach', fromChat((c, id) => Number.isInteger(id) && c.chat.detach(id)))
+  ipcMain.on('chat-clear-context', fromChat((c, task) => c.chat.clearContext(task)))
   ipcMain.on('chat-stop', fromChat((c, task) => (Number.isInteger(task) ? c.chat.stop(task) : c.chat.stop())))
   ipcMain.on('chat-reset', fromChat((c) => c.chat.reset()))
   ipcMain.on('chat-open-task', fromChat((c, task) => Number.isInteger(task) && c.chat.openTask(task)))
