@@ -20,7 +20,8 @@
 //   downloadsOf, downloadsState, removeDownloads (src/download-list.js);
 //   makeDefaultBrowser (src/default-browser.js); importSources, importFrom,
 //   openDiskAccess (src/browser-import.js); stopAgents(controls), which
-//   lets go of the agents working in a window (src/agents.js);
+//   lets go of the agents working in a window, and revokeAgent(id), which
+//   forgets a remembered agent and disconnects it (src/agents.js).
 //   agentClients(), how to add Lit to other agents (src/agent-clients.js).
 // - pageAccent: the accent in plain colors, for web pages (src/theme.js).
 const { clipboard, shell } = require('electron')
@@ -49,7 +50,7 @@ function registerMessages({
   downloadsOf, downloadsState, removeDownloads,
   makeDefaultBrowser,
   importSources, importFrom, openDiskAccess,
-  stopAgents, agentClients,
+  stopAgents, agentClients, revokeAgent,
   pageAccent,
 }) {
   // Toolbar messages, each checked against the window that sent it.
@@ -219,6 +220,9 @@ function registerMessages({
     c.closePopup()
     switchProfile(profile)
   }))
+  // Revokes a remembered agent (state.agentGrants), from any profile's
+  // Settings; every open Settings hears of it through settings-changed.
+  ipcMain.on('agents-revoke', fromSettings((_c, id) => revokeAgent(id)))
   // Changes or forgets (null) one site's choice for one kind.
   ipcMain.handle('permissions-set', fromSettings((c, site, kind, choice) => {
     const saved = typeof site === 'string' && permissions.isKind(kind) && c.profile.sitePermissions.get(site)?.[kind]

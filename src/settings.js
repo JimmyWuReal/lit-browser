@@ -24,7 +24,7 @@ const { WAITS, WAIT } = require('./questions')
 // Profile section that can't differ between profiles (one Lit reads before
 // any profile is open) is marked `shared: true` and says so.
 // A section can also name a `list` the popup draws after its settings, from
-// state main sends with them (sitePermissions, passwords, autofill, extensions, quickSearchSites, profiles, defaultBrowser, agentClients)
+// state main sends with them (sitePermissions, passwords, autofill, extensions, quickSearchSites, profiles, defaultBrowser, agentClients, agentGrants)
 // or, for cookies and importing from other browsers, asked for on their own,
 // with `listWords`, the words that find it in Settings' search.
 // Each setting: { key, label, description?, group?, type, default, ...type
@@ -472,10 +472,10 @@ const SECTIONS = [
     id: 'agents',
     title: 'Agents',
     scope: 'profile',
-    // Also how to add Lit to other coding agents (src/agent-clients.js),
-    // after the settings, so under Other agents.
-    list: 'agentSetup',
-    listWords: 'Other agents set up setup connect MCP server stdio bridge T3 Code Codex app CLI Claude Code Antigravity copy',
+    lists: [
+      { key: 'agentSetup', words: 'Other agents set up setup connect MCP server stdio bridge T3 Code Codex app CLI Claude Code Antigravity copy' },
+      { key: 'agentGrants', words: 'Remembered agents external clients access permissions revoke connected profile MCP' },
+    ],
     settings: [
       // The agent sidebar (src/chat-panel.js).
       ...group('Sidebar', [

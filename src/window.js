@@ -1590,6 +1590,12 @@ function createWindows({
       extensionsChanged() {
         popups.settings?.webContents.send('settings-changed', settingsState(profile))
       },
+      // An agent was let in, revoked, connected or let go (src/agents.js):
+      // Settings lists them. Also as Lit quits, so only to a page still there.
+      agentGrantsChanged() {
+        const page = popups.settings?.webContents
+        if (page && !page.isDestroyed()) page.send('settings-changed', settingsState(profile))
+      },
       // Whether ad blocking leaves the page in `contents` alone, if it is one
       // of this window's tabs: at `url`, the page it shows or is opening.
       sparesAds(contents, url) {

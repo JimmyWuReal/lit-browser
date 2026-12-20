@@ -461,8 +461,8 @@
     .site-kind > span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; color: var(--sub); }
 
     /* Saved passwords, in the same boxes. */
-    .password-list { display: flex; flex-direction: column; gap: 14px; }
-    .password-list .control-text { flex: none; }
+    .agent-grants, .password-list { display: flex; flex-direction: column; gap: 14px; }
+    .agent-grants .control-text, .password-list .control-text { flex: none; }
     .secret { display: block; padding: 4px 14px 10px; overflow-wrap: anywhere; font: 400 12px/1.5 'DM Mono', ui-monospace, monospace; color: var(--text); user-select: text; }
     .secret:empty { display: none; }
 
@@ -1299,6 +1299,55 @@
           },
         }
       },
+    }
+
+    // Every agent remembered as allowed, for all profiles, with the profile it
+    // works as and whether it is connected, to revoke. Agents choose their own
+    // names, so those only ever go in as text, each in a <bdi>. Any trouble
+    // saving comes with the state, so it stays until a save works.
+    lists.agentGrants = () => {
+      const element = el('div', 'agent-grants')
+      const text = el('div', 'control-text')
+      const warning = el('span', 'error')
+      warning.setAttribute('role', 'alert')
+      text.append(el('strong', '', 'Remembered agents'), el('span', '', 'Across all profiles. Agents supply their own names. Revoke disconnects every session with that name and requires permission next time.'), warning)
+      const body = el('div', 'sites')
+      element.append(text, body)
+      let shown
+      return {
+        key: 'agentGrants', group: 'Other agents', element, error: warning,
+        draw() {
+          const { items, warning: message } = state.agentGrants
+          if (warning.textContent !== message) warning.textContent = message
+          const key = JSON.stringify([items, state.profiles])
+          if (shown === key) return
+          shown = key
+          // An agent may come or go at any time, so the same Revoke keeps
+          // focus; once its row is gone, the panel takes it.
+          const focused = body.contains(document.activeElement) && document.activeElement.dataset.focus
+          body.replaceChildren(...items.map(({ id, name, client, profileId, connected }) => {
+            const profile = state.profiles.find((item) => item.id === profileId)
+            const box = el('div', 'site')
+            const title = el('div', 'site-name')
+            title.append(el('bdi', '', name))
+            if (client) title.append(' · ', el('bdi', '', client))
+            title.title = title.textContent
+            const line = el('div', 'site-kind')
+            const detail = el('span')
+            detail.append(el('bdi', '', profile?.name ?? 'Deleted profile'), connected ? ' · Connected' : ' · Disconnected')
+            const button = el('button', 'outline-button', 'Revoke')
+            button.type = 'button'
+            button.dataset.focus = id
+            button.setAttribute('aria-label', `Revoke access for ${title.textContent}`)
+            button.addEventListener('click', () => settings.revokeAgent(id))
+            line.append(detail, button)
+            box.append(title, line)
+            return box
+          }))
+          if (!items.length && !message) body.append(el('p', 'sites-empty', 'No remembered agents.'))
+          if (focused) (body.querySelector(`[data-focus="${focused}"]`) ?? document.getElementById('panel')).focus()
+        },
+      }
     }
 
     // Every quick search site and its shortcuts with the chosen prefix, all
@@ -2566,6 +2615,8 @@
       placeThumb(nav, navThumb, navButtons.get(sectionId), true)
     }
 
+    const sectionLists = (section) => section.lists ?? (section.list ? [{ key: section.list, words: section.listWords }] : [])
+
     // A new panel each time, so it plays the panel keyframe. Ends
     // any search.
     function showSection(id) {
@@ -2579,7 +2630,7 @@
       const section = state.sections.find((item) => item.id === id)
       showContent(id, () => {
         rows = section.settings.map(row)
-        if (section.list) rows.push(lists[section.list]())
+        for (const { key } of sectionLists(section)) rows.push(lists[key]())
         // A card per group, under its title.
         const list = el('div', 'rows')
         let card = null
@@ -2614,8 +2665,8 @@
           section.title, setting.group, setting.label, setting.description, state.labels[setting.key],
           ...(setting.options || []).map((option) => option.label),
         ])),
-        list: Boolean(section.list) && matches(search.value, [section.title, section.listWords]),
-      })).filter((item) => item.settings.length || item.list)
+        list: sectionLists(section).filter(({ words }) => matches(search.value, [section.title, words])).map(({ key }) => key),
+      })).filter((item) => item.settings.length || item.list.length)
       const key = JSON.stringify(found.map(({ settings, list }) => [settings.map((setting) => setting.key), list]))
       if (key === resultsKey) return
       resultsKey = key
@@ -2631,7 +2682,7 @@
         }
         return found.map(({ section, settings: matching, list }) => {
           const items = matching.map(row)
-          if (list) items.push(lists[section.list]())
+          for (const key of list) items.push(lists[key]())
           rows.push(...items)
           const element = el('section', `result ${section.id}`)
           const heading = el('h2')

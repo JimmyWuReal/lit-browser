@@ -294,6 +294,7 @@ async function deleteProfile(win, id) {
   if (response !== 0 || profile.deleted) return
   if (!setProfileList(profileStore.remove(profileList, id))) return 'Couldn’t save profiles, so nothing was deleted.'
   profile.deleted = true
+  agents.forgetProfile(id)
   clearTimeout(profile.historySave)
   profile.historySave = null
   profiles = profiles.filter((each) => each !== profile)
@@ -509,7 +510,7 @@ function settingsState(profile, error) {
   }
   // Each image setting's preview (only the new tab background so far).
   const previews = { newTabBackground: backgroundOf(profile).preview }
-  return { sections: settingsStore.SECTIONS, values: settings, labels, previews, sitePermissions: permissions.list(sitePermissions), passwords: passwords.list(profile.passwords), autofill: autofill.list(profile.autofill), extensions: extensionsOf(profile), quickSearchSites: quickSearch.forSettings(profile.quickSearch), profileId: profile.id, profiles: profileList.profiles, profileColors: profileStore.COLORS, defaultBrowser: defaultBrowser(), agentClients: clientsNow(), ...(error && { error }) }
+  return { sections: settingsStore.SECTIONS, values: settings, labels, previews, sitePermissions: permissions.list(sitePermissions), passwords: passwords.list(profile.passwords), autofill: autofill.list(profile.autofill), extensions: extensionsOf(profile), quickSearchSites: quickSearch.forSettings(profile.quickSearch), profileId: profile.id, profiles: profileList.profiles, profileColors: profileStore.COLORS, defaultBrowser: defaultBrowser(), agentClients: clientsNow(), agentGrants: agents.grants(), ...(error && { error }) }
 }
 
 // Whether Lit is the default browser (src/default-browser.js).
@@ -751,6 +752,7 @@ const agents = createAgents({
   isOpen: (controls) => openWindows.has(controls),
   version: app.getVersion(),
   warn: (message, detail) => dialog.showMessageBox({ type: 'warning', message, detail }).catch(() => {}),
+  changed: () => { for (const controls of openWindows) controls.agentGrantsChanged() },
 })
 
 // Cookies, for Settings (src/site-cookies.js).
@@ -772,6 +774,7 @@ registerMessages({
   importSources, importFrom, openDiskAccess,
   stopAgents: (controls) => agents.stopIn(controls),
   agentClients: clientsNow,
+  revokeAgent: (id) => agents.revoke(id),
   pageAccent,
 })
 
