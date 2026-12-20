@@ -154,19 +154,28 @@
     .plan [aria-current] { font-weight: 500; color: var(--strong); }
     .plan [aria-current] span { color: var(--accent); }
 
-    /* A tool call: what the agent did, quietly, its state at the left. */
-    .tool { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: 12px; }
-    .tool-state { display: grid; place-items: center; flex: 0 0 auto; width: 14px; height: 14px; }
-    .tool.is-failed .tool-state { color: var(--danger); }
-    .tool-label { flex: 0 0 auto; color: var(--soft); }
-    .tool-detail {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      font-family: var(--mono);
-      font-size: 11px;
+    /* What the agent did between its words: one step on a line, several
+       folded into one that names the step it is on. */
+    .steps { color: var(--soft); font-size: 12px; }
+    .steps summary, .tool { display: flex; align-items: center; gap: 7px; min-height: 24px; }
+    .steps summary { border-radius: 6px; cursor: pointer; user-select: none; }
+    .steps summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .steps summary:hover, .steps .is-running { color: var(--strong); }
+    .steps summary::after {
+      content: '';
+      width: 5px;
+      height: 5px;
+      margin-left: 2px;
+      border: solid currentColor;
+      border-width: 1px 1px 0 0;
+      transform: rotate(45deg);
     }
+    .steps[open] summary::after { transform: rotate(135deg); }
+    .steps .failure, .steps .is-failed { color: var(--danger); }
+    .steps .stopped { flex: none; color: var(--muted); }
+    .step-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .failure, .steps summary::after, .steps .spinner { flex: none; }
+    details .tool { margin-left: 5px; padding-left: 12px; border-left: 1px solid var(--line); }
     .spinner {
       width: 10px;
       height: 10px;
@@ -526,6 +535,13 @@
     const search = document.getElementById('search')
     const options = document.getElementById('options')
     let state = null
+    // Whether the conversation is kept at its end as a reply streams in:
+    // until it is scrolled up, or a group of steps opened, to read.
+    let following = true
+    const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 2
+    const follow = () => { following = atEnd() }
+    log.addEventListener('scroll', follow)
+    log.addEventListener('toggle', follow, true)
     // Messages drawn, by id: { root, drawn }, `drawn` being the JSON drawn.
     const drawnMessages = new Map()
     // Agents being set up in Terminal, to say so until they are ready.
@@ -643,22 +659,36 @@
       return anchor
     }
 
-    const ICONS = {
-      done: '<path d="M20 6 9 17l-5-5"/>',
-      failed: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
-    }
-    function drawTool(part) {
-      const row = el('div', `tool is-${part.state}`)
-      const mark = el('span', 'tool-state')
-      if (part.state === 'running') mark.append(el('span', 'spinner'))
-      else mark.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[part.state] ?? ICONS.done}</svg>`
-      row.append(mark, el('span', 'tool-label', part.label))
-      if (part.detail) {
-        const detail = el('span', 'tool-detail', part.detail)
-        detail.title = part.detail
-        row.append(detail)
-      }
+    // One step: what it did or is doing, and how it went wrong, if it did.
+    function drawStep(call) {
+      const row = el('div', `tool is-${call.state}`)
+      const running = call.state === 'running'
+      if (running) row.append(el('span', 'spinner'))
+      row.append(el('span', 'step-name', running ? call.doing : call.label))
+      if (call.state === 'failed') row.append(el('span', 'failure', call.exitCode ? `Failed (exit ${call.exitCode})` : 'Failed'))
+      if (call.state === 'stopped') row.append(el('span', 'stopped', 'Stopped'))
       return row
+    }
+
+    // The steps in a row between the agent's words, in `block`, a .steps:
+    // one as it is; more, folded under a line that says what it is doing,
+    // or how many it took. Drawn in place, so a group opened stays open.
+    function drawSteps(block, calls) {
+      if (calls.length === 1) return block.replaceChildren(drawStep(calls[0]))
+      let group = block.querySelector('details')
+      if (!group) {
+        group = el('details')
+        group.append(el('summary'), el('div'))
+        block.replaceChildren(group)
+      }
+      const [summary, rows] = group.children
+      const running = calls.filter((call) => call.state === 'running')
+      const failed = calls.filter((call) => call.state === 'failed').length
+      summary.replaceChildren(...(running.length
+        ? [el('span', 'spinner'), el('span', 'step-name', running.at(-1).doing)]
+        : [el('span', 'step-name', `${calls.length} steps`)]))
+      if (failed) summary.append(el('span', 'failure', `${failed} failed`))
+      rows.replaceChildren(...calls.map(drawStep))
     }
 
     function drawPlan(steps, running) {
@@ -682,8 +712,8 @@
       return plan
     }
 
-    function drawMessage(message, last) {
-      const root = el('li', `message is-${message.role}`)
+    function drawMessage(message, last, previous) {
+      const root = previous ?? el('li', `message is-${message.role}`)
       if (message.role === 'user') {
         root.append(el('div', 'bubble', message.text))
         // Under it, the page that went with it, or what was selected there.
@@ -695,23 +725,30 @@
         }
         return root
       }
+      // Its parts only grow at the end, so each run of text or of steps
+      // keeps its block, drawn again only when it changed.
+      const thinking = root.querySelector('.thinking') ?? el('div', 'thinking')
+      for (const node of [...root.children]) if (!node.matches('.text, .steps')) node.remove()
+      const blocks = []
       for (const part of message.parts) {
-        if (part.kind === 'tool') root.append(drawTool(part))
-        else root.append(markdown(part.text))
+        if (blocks.at(-1)?.[0].kind === part.kind) blocks.at(-1).push(part)
+        else blocks.push([part])
       }
-      // Wrap each run of text in one block, for spacing.
-      for (const node of [...root.childNodes]) {
-        if (node.nodeType === 1 && node.classList.contains('tool')) continue
-        const previous = node.previousSibling
-        if (previous?.classList?.contains('text')) previous.append(node)
-        else {
-          const block = el('div', 'text')
-          root.insertBefore(block, node)
-          block.append(node)
-        }
+      blocks.forEach((parts, index) => {
+        const tools = parts[0].kind === 'tool'
+        const block = root.children[index] ?? root.appendChild(el('div', tools ? 'steps' : 'text'))
+        const drawn = JSON.stringify(parts)
+        if (block.drawn === drawn) return
+        block.drawn = drawn
+        if (tools) drawSteps(block, parts)
+        else block.replaceChildren(...parts.map((part) => markdown(part.text)))
+      })
+      // Between steps, and before its first word.
+      if (last && state.running && !message.parts.some((part) => part.state === 'running')) {
+        thinking.textContent = message.parts.length ? 'Working…' : 'Thinking…'
+        root.append(thinking)
       }
       if (message.plan?.length) root.append(drawPlan(message.plan, last && state.running))
-      else if (last && state.running && !message.parts.some((part) => part.kind === 'text')) root.append(el('div', 'thinking', 'Thinking…'))
       if (message.error) root.append(el('div', 'error', message.error))
       if (message.stopped) root.append(el('div', 'note', 'Stopped.'))
       return root
@@ -794,7 +831,7 @@
     }
 
     function drawMessages() {
-      const near = log.scrollHeight - log.scrollTop - log.clientHeight < 48
+      following ||= atEnd()
       const ids = new Set(state.messages.map((message) => message.id))
       for (const [id, { root }] of drawnMessages) {
         if (ids.has(id)) continue
@@ -806,17 +843,15 @@
         const drawn = JSON.stringify([message, last && state.running])
         const previous = drawnMessages.get(message.id)
         if (previous?.drawn === drawn) return
-        const root = drawMessage(message, last)
-        // Keep a manual disclosure choice while the reply streams.
-        const plan = root.querySelector('.plan')
         const oldPlan = previous?.root.querySelector('.plan')
+        const root = drawMessage(message, last, previous?.root)
+        const plan = root.querySelector('.plan')
         if (plan && oldPlan && oldPlan.dataset.manual) {
           plan.open = oldPlan.open
           plan.dataset.manual = 'true'
         }
         plan?.querySelector('summary').addEventListener('click', () => { plan.dataset.manual = 'true' })
-        if (previous) previous.root.replaceWith(root)
-        else {
+        if (!previous) {
           // Comes in from below, the first time only.
           root.classList.add('is-new')
           root.addEventListener('animationend', () => root.classList.remove('is-new'), { once: true })
@@ -824,8 +859,7 @@
         }
         drawnMessages.set(message.id, { root, drawn })
       })
-      // Kept at the bottom as a reply streams, unless scrolled up to read.
-      if (near) log.scrollTop = log.scrollHeight
+      if (following) log.scrollTop = log.scrollHeight
     }
 
     function drawComposer() {

@@ -2038,13 +2038,16 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   // while it works, and the person's once it has answered.
   await chat.executeJavaScript(`window.lit.chatAsk(${JSON.stringify(`browse ${base}/page/Browsed`)}, state.agent, state.model.id)`)
   await waitFor(async () => (await state(win)).tabs.some((tab) => tab.agent === 'Claude Code' && tab.url.endsWith('/page/Browsed')), 'the agent’s tab here')
+  assert.equal(await chat.executeJavaScript("list.querySelector('summary').textContent"), 'Opening a tab')
+  await chat.executeJavaScript("list.querySelector('summary').click()")
   // The window is still the person's: a link from another app opens in it.
   const external = `${base}/page/Elsewhere`
   app.emit('open-url', { preventDefault() {} }, external)
   await waitFor(async () => (await state(win)).tabs.some((tab) => tab.url === external), 'the link in this window')
   shown = await reply()
   const parts = shown.messages.at(-1).parts
-  assert.deepEqual(parts.map((part) => [part.kind, part.label ?? part.text, part.state ?? null]), [['tool', 'Opened', 'done'], ['text', 'Opened Browsed', null]])
+  assert.equal(await chat.executeJavaScript("list.querySelector('details[open] summary').textContent"), 'Opened a tab')
+  assert.deepEqual(parts.map((part) => [part.kind, part.label ?? part.text, part.state ?? null]), [['tool', 'Opened a tab', 'done'], ['text', 'Opened Browsed', null]])
   assert.equal(shown.messages.at(-1).error, null)
   await waitFor(async () => (await state(win)).agents.length === 0, 'the agent to go')
   const tabs = (await state(win)).tabs

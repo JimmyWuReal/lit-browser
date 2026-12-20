@@ -55,22 +55,47 @@ test('the model picker names the model chosen', () => {
   assert.equal(chat.modelName([], 'opus'), 'opus')
 })
 
-test('tool calls read as what was done, Lit’s as browsing', () => {
-  assert.deepEqual(chat.toolLabel('Bash', { command: 'ls -la\necho hi', description: 'List' }), { label: 'Ran', detail: 'ls -la' })
-  assert.deepEqual(chat.toolLabel('Read', { file_path: '/a/b.txt' }), { label: 'Read', detail: '/a/b.txt' })
-  assert.deepEqual(chat.toolLabel('mcp__lit__open', { url: 'news' }), { label: 'Opened', detail: 'news' })
-  assert.deepEqual(chat.toolLabel('mcp__lit__snapshot', {}), { label: 'Read the page', detail: '' })
-  assert.deepEqual(chat.toolLabel('mcp__github__create_issue', { title: 'x' }), { label: 'github · create_issue', detail: '' })
-  assert.deepEqual(chat.toolLabel('Mystery', null), { label: 'Mystery', detail: '' })
-  assert.equal(chat.toolLabel('Bash', { command: 'x'.repeat(500) }).detail.length, 200)
+test('tool calls read as what was done, naming only a site or a file', () => {
+  const label = (name, input) => chat.toolLabel(name, input)
+  assert.deepEqual(label('Read', { file_path: '/a/b.txt' }), { label: 'Read b.txt', doing: 'Reading b.txt' })
+  assert.deepEqual(label('Edit', {}), { label: 'Edited a file', doing: 'Editing a file' })
+  assert.deepEqual(label('Bash', { command: 'ls' }), { label: 'Ran a command', doing: 'Running a command' })
+  assert.deepEqual(label('mcp__lit__open', { url: 'https://ada:pw@www.example.com:8080/reset/abc?token=x#y' }), { label: 'Opened example.com:8080', doing: 'Opening example.com:8080' })
+  assert.deepEqual(label('mcp__lit__navigate', { url: 'http://localhost:3000/' }), { label: 'Went to localhost:3000', doing: 'Going to localhost:3000' })
+  // Words to search for, or an address that isn't one.
+  for (const url of ['my secret', 'https://', undefined, 7]) assert.equal(label('mcp__lit__open', { url }).label, 'Opened a tab')
+  assert.equal(label('mcp__lit__tabs', { close: 2 }).label, 'Closed a tab')
+  assert.equal(label('mcp__lit__tabs', { select: 2 }).doing, 'Switching tabs')
+  assert.equal(label('mcp__lit__tabs', null).label, 'Looked at its tabs')
+  assert.equal(label('mcp__lit__ask_user', { question: 'Which?' }).doing, 'Waiting for your answer')
+  assert.equal(label('mcp__github__create_issue', { title: 'x' }).label, 'Used github · create_issue')
+  assert.equal(label('toString', null).label, 'Used toString')
 })
 
-test('Codex’s shell wrapper is left out of the commands it shows', () => {
-  assert.equal(chat.shellCommand('/bin/zsh -lc ls'), 'ls')
-  assert.equal(chat.shellCommand("/bin/zsh -lc 'git status && echo '\\''hi'\\'''"), "git status && echo 'hi'")
-  assert.equal(chat.shellCommand('/bin/bash -c "npm test"'), '"npm test"')
-  assert.equal(chat.shellCommand('ls'), 'ls')
-  assert.equal(chat.shellCommand(undefined), '')
+test('tool labels never include inputs or tool errors, even for unknown tools', () => {
+  const input = { text: 'SECRET', key: 'SECRET', command: 'echo SECRET', url: 'https://SECRET@example.org/SECRET?token=SECRET', query: 'SECRET', description: 'SECRET' }
+  for (const name of ['open', 'navigate', 'type', 'press', 'fill', 'hover', 'scroll', 'wait_for', 'ask_user', 'request_login', 'profile', 'finish', 'unknown']) {
+    const action = chat.toolLabel(`mcp__lit__${name}`, input)
+    if (name !== 'unknown') assert.notEqual(action.doing, 'Using Lit')
+    assert.doesNotMatch(JSON.stringify(action), /SECRET/)
+    const parse = chat.codexParser()
+    const item = { id: 't', type: 'mcp_tool_call', server: 'lit', tool: name, arguments: input, result: { isError: true, content: 'SECRET' } }
+    assert.deepEqual(parse({ type: 'item.completed', item }), [{ type: 'tool', id: 't', ...action, state: 'failed' }])
+  }
+  for (const name of ['Bash', 'WebSearch', 'mcp__github__create_issue', 'Mystery']) assert.doesNotMatch(JSON.stringify(chat.toolLabel(name, input)), /SECRET/)
+  const parse = chat.claudeParser()
+  assert.deepEqual(parse({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't', is_error: true, content: 'SECRET' }] } }), [{ type: 'tool', id: 't', state: 'failed' }])
+})
+
+test('failed Codex commands retain only the numeric exit code', () => {
+  const conversation = chat.conversation('codex')
+  const reply = chat.addMessage(conversation, 'agent')
+  const parse = chat.codexParser()
+  for (const type of ['item.started', 'item.completed']) {
+    const item = { type: 'command_execution', id: 't', command: 'echo SECRET', exit_code: type === 'item.completed' ? 2 : null }
+    chat.apply(conversation, parse({ type, item })[0])
+  }
+  assert.deepEqual(reply.parts, [{ kind: 'tool', id: 't', label: 'Ran a command', doing: 'Running a command', state: 'failed', exitCode: 2 }])
 })
 
 // What `claude -p --output-format stream-json --verbose
@@ -103,7 +128,7 @@ test('Claude Code’s stream reads as the session, streaming text, tool calls an
     { type: 'session', id: 'cab4' },
     { type: 'delta', id: 'm1:0', text: 'Hello ' },
     { type: 'delta', id: 'm1:0', text: 'there!' },
-    { type: 'tool', id: 'tu1', label: 'Ran', detail: 'ls', state: 'running' },
+    { type: 'tool', id: 'tu1', label: 'Ran a command', doing: 'Running a command', state: 'running' },
     { type: 'tool', id: 'tu1', state: 'done' },
     { type: 'delta', id: 'm2:1', text: 'Two files.' },
     { type: 'done' },
@@ -147,11 +172,11 @@ test('Codex’s stream reads the same way, its warnings left out', () => {
   assert.deepEqual(CODEX_EVENTS.flatMap(parse), [
     { type: 'session', id: '01a2' },
     { type: 'text', id: 'item_5', text: 'Hi there!\n' },
-    { type: 'tool', id: 'item_6', label: 'Ran', detail: 'ls', state: 'running' },
-    { type: 'tool', id: 'item_6', label: 'Ran', detail: 'ls', state: 'done' },
-    { type: 'tool', id: 'item_7', label: 'Opened', detail: 'news', state: 'running' },
-    { type: 'tool', id: 'item_7', label: 'Opened', detail: 'news', state: 'failed' },
-    { type: 'tool', id: 'item_8', label: 'Edited', detail: 'a.txt, b.txt', state: 'done' },
+    { type: 'tool', id: 'item_6', label: 'Ran a command', doing: 'Running a command', state: 'running' },
+    { type: 'tool', id: 'item_6', label: 'Ran a command', doing: 'Running a command', state: 'done' },
+    { type: 'tool', id: 'item_7', label: 'Opened a tab', doing: 'Opening a tab', state: 'running' },
+    { type: 'tool', id: 'item_7', label: 'Opened a tab', doing: 'Opening a tab', state: 'failed' },
+    { type: 'tool', id: 'item_8', label: 'Edited 2 files', doing: 'Editing 2 files', state: 'done' },
     { type: 'done' },
   ])
 })
@@ -253,9 +278,9 @@ test('a conversation keeps each reply’s text and tool calls in order, as they 
     { type: 'session', id: 's1' },
     { type: 'delta', id: 'a', text: 'Hel' },
     { type: 'delta', id: 'a', text: 'lo' },
-    { type: 'tool', id: 't1', label: 'Ran', detail: 'ls', state: 'running' },
+    { type: 'tool', id: 't1', label: 'Ran a command', doing: 'Running a command', state: 'running' },
     { type: 'tool', id: 't1', state: 'done' },
-    { type: 'tool', id: 't2', label: 'Opened', detail: 'x', state: 'running' },
+    { type: 'tool', id: 't2', label: 'Opened a tab', doing: 'Opening a tab', state: 'running' },
     { type: 'text', id: 'b', text: 'Done.' },
     { type: 'done' },
   ]) chat.apply(conversation, event)
@@ -265,9 +290,9 @@ test('a conversation keeps each reply’s text and tool calls in order, as they 
   assert.equal(conversation.running, false)
   assert.deepEqual(reply.parts, [
     { kind: 'text', id: 'a', text: 'Hello' },
-    { kind: 'tool', id: 't1', label: 'Ran', detail: 'ls', state: 'done' },
+    { kind: 'tool', id: 't1', label: 'Ran a command', doing: 'Running a command', state: 'done' },
     // Still running when the reply ended, it finished with it.
-    { kind: 'tool', id: 't2', label: 'Opened', detail: 'x', state: 'done' },
+    { kind: 'tool', id: 't2', label: 'Opened a tab', doing: 'Opening a tab', state: 'done' },
     { kind: 'text', id: 'b', text: 'Done.' },
   ])
   assert.equal(reply.error, null)
@@ -277,10 +302,10 @@ test('a conversation keeps each reply’s text and tool calls in order, as they 
 test('a reply stopped or failed says so', () => {
   const conversation = chat.conversation('codex')
   chat.addMessage(conversation, 'agent')
-  chat.apply(conversation, { type: 'tool', id: 't', label: 'Ran', detail: 'sleep 9', state: 'running' })
+  chat.apply(conversation, { type: 'tool', id: 't', label: 'Ran a command', doing: 'Running a command', state: 'running' })
   chat.apply(conversation, { type: 'done', stopped: true })
   assert.equal(conversation.messages[0].stopped, true)
-  assert.equal(conversation.messages[0].parts[0].state, 'failed')
+  assert.equal(conversation.messages[0].parts[0].state, 'stopped')
   chat.addMessage(conversation, 'agent')
   chat.apply(conversation, { type: 'error', message: 'Nope' })
   assert.equal(conversation.messages[1].error, 'Nope')
