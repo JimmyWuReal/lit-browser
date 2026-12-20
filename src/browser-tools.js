@@ -210,6 +210,14 @@ const PREPARE_FIELD = `function (text, submit) {
   return { ready: true }
 }`
 
+// Run in the element keys or text are meant for, just before they are sent:
+// they go to whatever has focus, which the page may have moved since, or
+// swapped the element for another. Answers { ready }.
+const HOLDS_FOCUS = `function () {
+  const active = this.getRootNode().activeElement
+  return { ready: this.isConnected && Boolean(active) && (active === this || this.contains(active)) }
+}`
+
 // Run in the element a click is meant for, given what is at the point it
 // would land: null when that is it or inside it, 'gone' when the element
 // has left the page (as a page may swap it for another), else what is in
@@ -435,9 +443,17 @@ function createBrowserTools(agent) {
     await Promise.race([frames.catch(() => {}), sleep(500)])
   }
 
+  // Refuses, saying `refusal`, unless the element still has focus.
+  async function holdsFocus(document, objectId, refusal) {
+    const { result } = await cdp(document, 'Runtime.callFunctionOn', { objectId, functionDeclaration: HOLDS_FOCUS, returnByValue: true })
+    if (!result?.value?.ready) throw new ToolError(refusal)
+  }
+
   async function focus(document, backendNodeId) {
     await cdp(document, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
     await cdp(document, 'DOM.focus', { backendNodeId })
+    const { object: element } = await cdp(document, 'DOM.resolveNode', { backendNodeId })
+    await holdsFocus(document, element.objectId, 'The page moved focus off that element, so the key wasn’t pressed. Take a new snapshot.')
   }
 
   // Clicks the element's middle, once it is in view, unless something else
@@ -476,9 +492,12 @@ function createBrowserTools(agent) {
     if (exceptionDetails || !answer) throw new ToolError('That element can’t be typed into.')
     if (answer.error) throw new ToolError(answer.error)
     if (!answer.ready) return
+    await holdsFocus(document, element.objectId, 'The page moved focus off that field, so nothing was typed. Take a new snapshot.')
     if (text) await cdp(document, 'Input.insertText', { text })
     else await press(document, 'Backspace')
-    if (submit) await press(document, 'Enter')
+    if (!submit) return
+    await holdsFocus(document, element.objectId, 'The text was typed, but the page then moved focus off that field, so Enter wasn’t pressed to submit it. Take a new snapshot.')
+    await press(document, 'Enter')
   }
 
   const reply = (text) => ({ content: [{ type: 'text', text }] })

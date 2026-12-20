@@ -1920,6 +1920,12 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.notEqual(refOf(refreshed, 'button "Add one"'), oldButton)
     assert.equal(refOf(refreshed, 'textbox "Name"'), refOf(reloaded, 'textbox "Name"'))
     assert.equal((await client.call('click', { ref: oldButton })).isError, true)
+    // Text goes in the field named, but Enter not to where the page moves
+    // focus as it does.
+    await fullPage.executeJavaScript(`document.querySelector('[name=name]').addEventListener('input', () => document.querySelector('[name=via]').focus(), { once: true }), null`)
+    const moved = await client.call('type', { ref: refOf(reloaded, 'textbox "Name"'), text: 'old', submit: true })
+    assert.equal(moved.isError, true)
+    assert.match(moved.content[0].text, /Enter wasn’t pressed/)
     const pressed = textOf(await client.call('press', { ref: refOf(reloaded, 'textbox "Name"'), key: 'Enter' }))
     assert.match(pressed, /- Page URL: .*\/page\/Greeted\?name=old/)
     const stale = await client.call('click', { ref: 'e999' })

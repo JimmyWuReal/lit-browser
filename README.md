@@ -298,7 +298,7 @@ An agent can’t use your other tabs or windows, private windows, Lit’s own pa
 | `press` | Presses a key (`Enter`, `Shift+Tab`, `Meta+a`) on an element, by ref, or on whatever has focus |
 | `screenshot` | A PNG of what the current tab shows |
 
-`open`, `navigate` and the actions answer the page’s snapshot once a load they started has finished, and an action that opens a tab answers that tab’s. Use refs from the current tab’s latest snapshot. An element keeps its ref across consecutive snapshots of the same document, even when it moves. Replacing the element or reloading the page gives it a new ref, and refs are never reused, so an old one, or another tab’s, is refused rather than landing on something else.
+`open`, `navigate` and the actions answer the page’s snapshot once a load they started has finished, and an action that opens a tab answers that tab’s. Use refs from the current tab’s latest snapshot. An element keeps its ref across consecutive snapshots of the same document, even when it moves. Replacing the element or reloading the page gives it a new ref, and refs are never reused, so an old one, or another tab’s, is refused rather than landing on something else. So is typing, or pressing a key on an element, once the page moves focus off it.
 
 ### Setting up an agent
 

@@ -322,6 +322,28 @@ test('navigation stops field preparation, focus and submission between commands'
   }
 })
 
+test('text and keys go only to the element named, while it holds focus', async () => {
+  // How many times the page answers as if the element still had focus.
+  const refusing = async (answers, tool, args) => {
+    const agent = fakeAgent({ 'Runtime.callFunctionOn': () => ({ result: { value: { ready: answers-- > 0 } } }) })
+    const tools = createBrowserTools(agent)
+    text(await tools.call('open', { url: 'https://example.com/' }))
+    const result = await tools.call(tool, { ref: 'e3', ...args })
+    assert.equal(result.isError, true)
+    const { page } = agent.current()
+    return [result.content[0].text, page.sent('Input.insertText').length, page.sent('Input.dispatchKeyEvent').length]
+  }
+  const typed = await refusing(1, 'type', { text: 'Ada', submit: true })
+  assert.match(typed[0], /nothing was typed/)
+  assert.deepEqual(typed.slice(1), [0, 0])
+  const submitted = await refusing(2, 'type', { text: 'Ada', submit: true })
+  assert.match(submitted[0], /typed, but .*Enter wasn’t pressed/)
+  assert.deepEqual(submitted.slice(1), [1, 0])
+  const pressed = await refusing(0, 'press', { key: 'Enter' })
+  assert.match(pressed[0], /key wasn’t pressed/)
+  assert.deepEqual(pressed.slice(1), [0, 0])
+})
+
 test('refs go as the page goes to another document, before or during an action', async () => {
   const agent = fakeAgent()
   const tools = createBrowserTools(agent)
