@@ -10,13 +10,18 @@
 // where the agent is (src/agents.js serves them to coding agents over a
 // socket), only `agent`, which owns the tabs:
 //   tabs()          its tabs, each { id, title, url, error, page }, page
-//                   being the WebContents
+//                   being the WebContents; `edited` is set here on one
+//                   with something picked in it
 //   current()       the tab it acts on, or null
 //   select(id)      makes its tab `id` current, and shows it; false if none
 //   close(id)       closes its tab `id` (its window's last is left blank,
 //                   to keep the window, answering 'cleared'); answers,
 //                   once it has closed or its page stayed, false if there
 //                   is none
+//   finish(keep)    hands all its tabs to the person, closing those not in
+//                   `keep`, a Set of ids, unless the person uses them
+//   inputPage       set here: the page getting the agent's own input, to tell
+//                   it from the person's
 //   open(url)       a new tab of its own on `url`, made current; answers it
 //   navigate(tab, url)  loads `url` in the tab; answers a promise that
 //                   fails if it doesn't (as Electron's loadURL does)
@@ -96,6 +101,11 @@ const TOOLS = [
     name: 'request_login',
     description: 'Asks the person to sign in themselves on the current tab’s page (a password, a one-time code), and waits, up to 10 minutes, until they say they are done. Never ask for a password or code in chat, or type one yourself. You can’t do anything in Lit meanwhile, and refs no longer hold after: take a snapshot to see whether it worked. If they don’t finish, the tab becomes theirs.',
     inputSchema: object({}),
+  },
+  {
+    name: 'finish',
+    description: 'Call once you are done browsing. Your tabs become the person’s: those in `keep` stay open for them, and Lit closes the rest, unless the person is using them or turned that off. You can’t use them after; open starts anew.',
+    inputSchema: object({ keep: { type: 'array', items: { type: 'integer' }, description: 'The ids of the tabs to leave open, such as a result to look at or a form to send. Leave it out to keep none.' } }),
   },
 ]
 
@@ -189,7 +199,8 @@ function loadEnd(page, ms = LOAD_TIME) {
 
 // Run in the element `type` fills: a select picks the option named by the
 // text; a field is focused and what is in it selected, for the text to
-// replace. Answers { selected } or { ready }, or { error } saying why not.
+// replace. Answers { selected } or { ready }, or { error } saying why not;
+// `edited` if an option was picked, even when submission was requested.
 const PREPARE_FIELD = `function (text, submit) {
   if (!this.isConnected) return { error: 'That element is no longer on the page. Take a new snapshot.' }
   if (this.tagName === 'SELECT') {
@@ -211,12 +222,12 @@ const PREPARE_FIELD = `function (text, submit) {
     // its form is submitted as Enter in one of its fields would: by its
     // first submit button, if it has one, and not while that is disabled.
     if (submit && form) {
-      if (!this.isConnected || this.form !== form || this.value !== value) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but the page then changed the select, so its form wasn’t sent. Take a new snapshot.' }
+      if (!this.isConnected || this.form !== form || this.value !== value) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but the page then changed the select, so its form wasn’t sent. Take a new snapshot.', edited: true }
       const button = [...form.elements].find((each) => each.type === 'submit' && /^(BUTTON|INPUT)$/.test(each.tagName))
-      if (button?.disabled) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but its form’s submit button is disabled, so it wasn’t sent.' }
+      if (button?.disabled) return { error: 'Picked ' + JSON.stringify(option.label.trim()) + ', but its form’s submit button is disabled, so it wasn’t sent.', edited: true }
       form.requestSubmit(button)
     }
-    return { selected: option.label.trim() }
+    return { selected: option.label.trim(), edited: true }
   }
   const field = this.tagName === 'TEXTAREA' || (this.tagName === 'INPUT' && !/^(checkbox|radio|file|button|submit|reset|image|range|color|hidden)$/i.test(this.type))
   if (!field && !this.isContentEditable) return { error: 'It isn’t a text field. Click it instead.' }
@@ -324,7 +335,15 @@ function createBrowserTools(agent) {
     try {
       check(document)
       onWeb(page)
-      const answer = await inTime(page.debugger.sendCommand(method, params))
+      // Electron also reports our own dispatched clicks and keys to Tab.
+      const input = method.startsWith('Input.')
+      if (input) agent.inputPage = page
+      let answer
+      try {
+        answer = await inTime(page.debugger.sendCommand(method, params))
+      } finally {
+        if (input) agent.inputPage = null
+      }
       onWeb(page)
       return answer
     } catch (error) {
@@ -519,12 +538,24 @@ function createBrowserTools(agent) {
     if (documents.get(document.page) === document) await mouse('mouseReleased')
   }
 
-  async function type(document, backendNodeId, text, submit) {
+  async function type(tab, document, backendNodeId, text, submit) {
     await cdp(document, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
     const objectId = await elementOf(document, backendNodeId)
-    const { result, exceptionDetails } = await cdp(document, 'Runtime.callFunctionOn', { objectId, functionDeclaration: PREPARE_FIELD, arguments: [{ value: text }, { value: Boolean(submit) }], returnByValue: true })
-    const answer = result?.value
-    if (exceptionDetails || !answer) throw new ToolError('That element can’t be typed into.')
+    const { pageId } = tab
+    // A disconnect during the script must keep a tab it may have edited.
+    tab.preparingField = true
+    let answer
+    try {
+      const { result, exceptionDetails } = await cdp(document, 'Runtime.callFunctionOn', { objectId, functionDeclaration: PREPARE_FIELD, arguments: [{ value: text }, { value: Boolean(submit) }], returnByValue: true })
+      answer = result?.value
+      if (exceptionDetails || !answer) throw new ToolError('That element can’t be typed into.')
+      // A script's selection doesn't emit a trusted input event. Also, the
+      // page can cancel submission or fail validation. Keep the edit until
+      // its document changes.
+      if (answer.edited && tab.pageId === pageId) tab.edited = true
+    } finally {
+      delete tab.preparingField
+    }
     if (answer.error) throw new ToolError(answer.error)
     if (!answer.ready) return
     await holdsFocus(document, objectId, 'The page moved focus off that field, so nothing was typed. Take a new snapshot.')
@@ -574,6 +605,15 @@ function createBrowserTools(agent) {
   const reply = (text) => ({ content: [{ type: 'text', text }] })
 
   const handlers = {
+    finish(args) {
+      const { keep = [] } = args
+      if (Object.keys(args).some((key) => key !== 'keep') || !Array.isArray(keep) || !keep.every(Number.isSafeInteger)) throw new ToolError('Give keep as an array of tab IDs.')
+      const ids = new Set(agent.tabs().map((tab) => tab.id))
+      for (const id of keep) if (!ids.has(id)) throw new ToolError(`You have no tab ${id}.`)
+      detach()
+      agent.finish(new Set(keep))
+      return reply(keep.length ? `Your tabs are the person’s now, with ${keep.join(', ')} left open.` : 'Your tabs are the person’s now.')
+    },
     async tabs({ select, close }) {
       if (select !== undefined && !agent.select(select)) throw new ToolError(`You have no tab ${select}.`)
       const closed = close === undefined ? null : await agent.close(close)
@@ -631,7 +671,7 @@ function createBrowserTools(agent) {
       const tab = current()
       const document = documentOf(tab.page)
       const node = nodeOf(document, name)
-      return reply(await act(tab, () => type(document, node, text, submit === true)))
+      return reply(await act(tab, () => type(tab, document, node, text, submit === true)))
     },
     async press({ key, ref: name }) {
       parseKey(key)

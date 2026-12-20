@@ -345,7 +345,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
         chat.apply(conversation, event)
         if (event.type === 'done') {
           if (mine()) runs.delete(id)
-          door?.close()
+          door?.close(!event.stopped && !reply.error)
           // An error may be that it isn't signed in (any more).
           if (reply.error) check()
         }

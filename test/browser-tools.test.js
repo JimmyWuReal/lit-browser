@@ -130,7 +130,7 @@ const text = (result) => {
 }
 
 test('the tools are described for MCP, each with an object schema', () => {
-  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot', 'request_login'])
+  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot', 'request_login', 'finish'])
   for (const tool of TOOLS) {
     assert.equal(tool.inputSchema.type, 'object')
     assert.ok(tool.description.length > 20)
@@ -334,13 +334,27 @@ test('a select the page swaps as it is focused or changed is not taken as picked
     } }
     return [new Function(`return ${prepare}`)().call(select, 'L', true), select.selectedIndex, form.sent]
   }
-  assert.deepEqual(run(null), [{ selected: 'L' }, 2, 1])
+  assert.deepEqual(run(null), [{ selected: 'L', edited: true }, 2, 1])
   const focused = run('focus')
   assert.match(focused[0].error, /no longer on the page/)
   assert.deepEqual(focused.slice(1), [0, 0])
   for (const changed of [run('change'), run('reset')]) {
     assert.match(changed[0].error, /its form wasn’t sent/)
     assert.equal(changed[2], 0)
+  }
+})
+
+test('a selection marks the current document edited', async () => {
+  for (const [answer, edited] of [
+    [{ selected: 'Blue', edited: true }, true],
+    [{ error: 'Its submit button is disabled.', edited: true }, true],
+    [{ error: 'It has no such option.' }, undefined],
+  ]) {
+    const agent = fakeAgent({ 'Runtime.callFunctionOn': { result: { value: answer } } })
+    const tools = createBrowserTools(agent)
+    await tools.call('open', { url: 'https://example.com/' })
+    await tools.call('type', { ref: 'e3', text: 'blue', submit: true })
+    assert.equal(agent.list[0].edited, edited)
   }
 })
 
@@ -521,6 +535,36 @@ test('tabs lists, picks and closes the agent’s tabs', async () => {
   assert.equal(text(await tools.call('tabs', { select: 1 })), '- 1: Fake — https://one.example/ (current)\n- 2: Fake — https://two.example/')
   assert.equal(text(await tools.call('tabs', { close: 1 })), '- 2: Fake — https://two.example/ (current)')
   assert.equal((await tools.call('tabs', { select: 7 })).isError, true)
+})
+
+test('finish checks every id before handing any tab over', async () => {
+  const agent = fakeAgent()
+  const finished = []
+  agent.finish = (keep) => { finished.push([...keep]); agent.list = []; agent.now = null }
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://a.test' })
+  await tools.call('open', { url: 'https://b.test' })
+  const pages = agent.list.map((tab) => tab.page)
+  for (const args of [{ keep: [1, 9] }, { keep: 1 }, { keep: ['1'] }, { keeps: [1] }]) assert.equal((await tools.call('finish', args)).isError, true)
+  assert.deepEqual(finished, [])
+  assert.match(text(await tools.call('finish', { keep: [1] })), /1 left open/)
+  assert.deepEqual(finished, [[1]])
+  assert.ok(pages.every((page) => !page.debugger.isAttached()))
+  // It goes on with new tabs, the ones handed over out of reach.
+  assert.equal((await tools.call('snapshot', {})).isError, true)
+  text(await tools.call('open', { url: 'https://c.test' }))
+  text(await tools.call('finish', {}))
+  assert.deepEqual(finished, [[1], []])
+})
+
+test('the agent’s own input is told apart from the person’s', async () => {
+  const during = []
+  const agent = fakeAgent({ 'Input.dispatchMouseEvent': () => { during.push(agent.inputPage); return {} } })
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://a.test' })
+  text(await tools.call('click', { ref: 'e2' }))
+  assert.ok(during.length && during.every((page) => page === agent.now.page))
+  assert.equal(agent.inputPage, null)
 })
 
 test('screenshot answers a PNG of the page', async () => {

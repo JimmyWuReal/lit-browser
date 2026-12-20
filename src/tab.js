@@ -60,7 +60,9 @@
 // (see committed); `restoring` while a restored back/forward list loads;
 // `stopped`, a load stopped before its first page; `sleeping` while its page
 // closes to sleep and `keepAwake` once one refused; `closedByUser`,
-// `closeFocus` and `closeSnapshot` while it closes (see close); `submitted`,
+// `closeFocus` and `closeSnapshot` while it closes (see close); `claimed`
+// once the person uses an agent's tab, and `cleaningUp` while it closes after
+// the agent (see closeTemporary); `submitted`,
 // `loginName` and `offer` for saving a password; `fillOffer` for saving an
 // address or card; `swiped`, a swipe on its page went back or forward and
 // its wheel events haven't paused since, and `lastWheel`, when the last came; `adsOnce`, the site ad
@@ -227,7 +229,11 @@ class Tab {
         if (now - this.lastWheel > SWIPE.pause) this.swiped = false
         this.lastWheel = now
       }
-      if (['mouseDown', 'rawKeyDown', 'keyDown', 'touchStart', 'mouseWheel', 'gestureScrollBegin'].includes(input.type)) this.touched = true
+      if (['mouseDown', 'rawKeyDown', 'keyDown', 'touchStart', 'mouseWheel', 'gestureScrollBegin'].includes(input.type)) {
+        this.touched = true
+        // The agent's own clicks and keys come here too (see cdp in src/browser-tools.js).
+        if (this.agent && this.agent.inputPage !== page) this.claimed = true
+      }
       // In split view, clicking another page makes it the active one.
       if (['mouseDown', 'touchStart'].includes(input.type)) host.pagePressed(this)
       if (['mouseUp', 'touchEnd', 'touchCancel'].includes(input.type)) host.pageReleased(this)
@@ -400,6 +406,13 @@ class Tab {
         this.keepAwake = true
         return
       }
+      // Cleaning up after an agent never asks either (see closeTemporary).
+      if (this.cleaningUp && !this.closedByUser) {
+        delete this.cleaningUp
+        delete this.closeFocus
+        this.keepAwake = true
+        return
+      }
       if (host.confirmLeave()) event.preventDefault()
       // Staying cancels a close in progress, so a later close the page
       // makes itself is not taken for one made here.
@@ -427,14 +440,17 @@ class Tab {
       overrideBrowserWindowOptions: { webPreferences: PAGE_PREFERENCES },
       createWindow: (options) => {
         const toApp = permissions.opensApp(url)
-        const opened = host.addTab({
+        const tab = host.addTab({
           webContents: options.webContents,
           background: toApp || (disposition === 'background-tab' && !host.profile.settings.switchToNewTabs),
           note: !toApp,
           focus: !this.agent,
           index: host.indexOf(this) + 1,
           agent: this.agent,
-        }).page
+        })
+        // Perhaps opened by the person, in an agent's tab they use.
+        tab.claimed = this.claimed
+        const opened = tab.page
         if (toApp) opened.once('did-stop-loading', () => { if (!opened.getURL()) opened.close() })
         return opened
       },
@@ -600,6 +616,19 @@ class Tab {
     else this.page.close({ waitForBeforeUnload: true })
   }
 
+  // Closes a tab an agent left as it finished, unless it may matter to the
+  // person: they used it (`claimed`), it is pinned, or it holds something
+  // typed, asked or playing. Nothing is asked, so a page that objects to
+  // leaving stays, and Reopen Closed Tab keeps to the person's own tabs.
+  closeTemporary(keepWindow = false) {
+    if (this.closedByUser || this.pinned || this.claimed || this.edited || this.preparingField || this.keepAwake || this.page.isDestroyed()) return
+    const { asking, inUse } = this.activity()
+    if (asking || inUse || this.audible || this.fullScreen) return
+    this.cleaningUp = keepWindow ? 'keep-window' : 'close-window'
+    this.closeFocus = false
+    this.page.close({ waitForBeforeUnload: true })
+  }
+
   // Its window closed: what the page still asks is refused, a page still
   // loading is recorded, and the page closes.
   closeWithWindow() {
@@ -622,13 +651,20 @@ class Tab {
   // An agent's tab stays awake while the agent works in it.
   maySleep(now, minutes, shown) {
     if (this.sleeping || this.page.isDestroyed() || this.agent) return false
-    const { host, page } = this
+    const { asking, inUse } = this.activity()
     const site = permissions.originOf(this.url)
-    const inUse = page.isBeingCaptured() || page.isCurrentlyAudible() || page.isDevToolsOpened() || host.mediaPages.has(page) ||
-      (Boolean(site) && permissions.status(host.permissionStore.sites, site, ['notifications']) === 'allow')
-    const asking = this.prompts.length > 0 || this.signIns.length > 0 || Boolean(this.offer || this.fillOffer) || host.asksToShare(this)
+    const notifies = Boolean(site) && permissions.status(this.host.permissionStore.sites, site, ['notifications']) === 'allow'
     // The page's own address: a popup can be on one that never committed.
-    return sleepy({ ...this, shown, url: this.started && this.url && this.pageUrl(), asking, inUse }, now, minutes)
+    return sleepy({ ...this, shown, url: this.started && this.url && this.pageUrl(), asking, inUse: inUse || notifies }, now, minutes)
+  }
+
+  // Whether the tab asks the person something, or its page is in use
+  // whether or not it is on show.
+  activity() {
+    const { host, page } = this
+    const inUse = page.isBeingCaptured() || page.isCurrentlyAudible() || page.isDevToolsOpened() || host.mediaPages.has(page)
+    const asking = this.prompts.length > 0 || this.signIns.length > 0 || Boolean(this.offer || this.fillOffer) || host.asksToShare(this)
+    return { asking, inUse }
   }
 
   // Sleeping would close a video in picture in picture, so a page with one

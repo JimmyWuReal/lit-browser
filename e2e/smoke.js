@@ -1872,7 +1872,7 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(result.serverInfo.name, 'lit')
     client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
     const { result: { tools } } = await client.request('tools/list')
-    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot', 'request_login', 'profile', 'ask_user'])
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'click', 'type', 'press', 'screenshot', 'request_login', 'finish', 'profile', 'ask_user'])
     assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
 
     // A question can be the first tool. Only the trusted window opens.
@@ -2063,6 +2063,65 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     await waitFor(async () => (await state(closing)).tabs[0].prompt, 'the request to sign in')
     await closeWindow(closing)
     assert.equal(await again.exited, 0)
+    const cleanup = agentClient()
+    await cleanup.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
+    // Finish validates the entire list before handing over any tabs.
+    const open = async (page) => textOf(await cleanup.call('open', { url: base + page }))
+    const idOf = (snapshot) => Number(snapshot.match(/- Tab: (\d+)/)[1])
+    const resultId = idOf(await open('/page/Result'))
+    const results = litWindows().find((each) => !before.has(each) && each !== agentWindow)
+    const claimed = idOf(await open('/page/Claimed'))
+    clickMenu('Split View', results)
+    const split = await waitFor(async () => (await state(results)).split, 'the agent’s tab to enter Split View')
+    const other = split.find((id) => id !== claimed)
+    clickMenu('Split View', results)
+    await waitFor(async () => (await state(results)).split === null, 'Split View to end')
+    await lit(results, 'closeTab', other)
+    const temporary = await open('/agent')
+    textOf(await cleanup.call('click', { ref: refOf(temporary, 'button "Add one"') }))
+    // A form it filled and sent holds nothing of the person's.
+    const form = await open('/agent')
+    textOf(await cleanup.call('type', { ref: refOf(form, 'textbox "Name"'), text: 'Ada', submit: true }))
+    // The page can cancel submission. The selected option stays as a draft.
+    const draftSize = await open('/agent?cancel-submit')
+    const sizePage = await pageAt(base + '/agent?cancel-submit')
+    await sizePage.executeJavaScript("document.querySelector('form').addEventListener('submit', event => event.preventDefault())")
+    textOf(await cleanup.call('type', { ref: refOf(draftSize, 'combobox "Size"'), text: 'L', submit: true }))
+    for (const args of [{ keep: [resultId, keptId] }, { keep: 'all' }, { keeps: [] }]) {
+      assert.equal((await cleanup.call('finish', args)).isError, true)
+    }
+    assert.equal(textOf(await cleanup.call('tabs')).split('\n').length, 5)
+    textOf(await cleanup.call('finish', { keep: [resultId] }))
+    await waitFor(async () => (await state(results)).tabs.length === 3, 'only the result, claimed and edited tabs')
+    assert.deepEqual((await state(results)).tabs.map((tab) => [tab.id, tab.agent]), [[resultId, null], [claimed, null], [idOf(draftSize), null]])
+    assert.equal(await sizePage.executeJavaScript('document.querySelector("select[name=size]").value'), 'L')
+    assert.equal((await cleanup.call('tabs', { select: resultId })).isError, true)
+    await closeWindow(results)
+
+    // A page can object quietly. After handoff, the same connection can
+    // start again, and a normal disconnect leaves no blank window.
+    const draft = await open('/agent?draft')
+    const draftWindow = litWindows().find((each) => !before.has(each) && each !== agentWindow)
+    textOf(await cleanup.call('click', { ref: refOf(draft, 'button "Keep me"') }))
+    const draftPage = await pageAt(base + '/agent?draft')
+    const objection = new Promise((resolve) => draftPage.once('will-prevent-unload', resolve))
+    textOf(await cleanup.call('finish'))
+    await objection
+    assert.equal(draftPage.isDestroyed(), false)
+    await closeWindow(draftWindow)
+    // Turned off in Settings, its tabs all stay.
+    await settings.executeJavaScript("window.lit.settings.set('closeAgentTabs', false)")
+    await open('/page/Left')
+    const left = litWindows().find((each) => !before.has(each) && each !== agentWindow)
+    textOf(await cleanup.call('finish'))
+    await sleep(500)
+    assert.deepEqual((await state(left)).tabs.map((tab) => [tab.title, tab.agent]), [['Left', null]])
+    await settings.executeJavaScript("window.lit.settings.set('closeAgentTabs', true)")
+    await closeWindow(left)
+    await open('/page/Temporary')
+    const scratch = litWindows().find((each) => !before.has(each) && each !== agentWindow)
+    cleanup.close()
+    await waitFor(() => scratch.isDestroyed(), 'temporary window to close')
 
     // Stop lets the agent go: its bridge ends, its tabs stay as plain ones,
     // and it is asked about again next time.
@@ -2242,7 +2301,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   assert.ok(run.args.includes('--mcp-config'))
 
   // Asked to, it browses: its tab opens in this window, marked as its own
-  // while it works, and the person's once it has answered.
+  // while it works, and cleaned up once it has answered.
   await chat.executeJavaScript(`window.lit.chatAsk(${JSON.stringify(`browse ${base}/page/Browsed`)}, state.agent, state.model.id)`)
   await waitFor(async () => (await state(win)).tabs.some((tab) => tab.agent === 'Claude Code' && tab.url.endsWith('/page/Browsed')), 'the agent’s tab here')
   // The window is still the person's: a link from another app opens in it.
@@ -2254,13 +2313,36 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   assert.deepEqual(parts.map((part) => [part.kind, part.label ?? part.text, part.state ?? null]), [['tool', 'Opened', 'done'], ['text', 'Opened Browsed', null]])
   assert.equal(shown.messages.at(-1).error, null)
   await waitFor(async () => (await state(win)).agents.length === 0, 'the agent to go')
-  const tabs = (await state(win)).tabs
-  assert.equal(tabs.length, 3)
-  assert.ok(tabs.every((tab) => tab.agent === null))
+  const tabs = await waitFor(async () => {
+    const { tabs } = await state(win)
+    return tabs.length === 2 && tabs
+  }, 'the temporary tab to close')
+  assert.ok(tabs.every((tab) => tab.agent === null && !tab.url.endsWith('/page/Browsed')))
+  assert.ok(tabs.some((tab) => tab.url === external))
   // It went on with the same session.
   run = runs()[1]
   assert.equal(run.prompt, `browse ${base}/page/Browsed`, 'No page unless added')
   assert.deepEqual(run.args.slice(run.args.indexOf('--resume'), run.args.indexOf('--resume') + 2), ['--resume', `session-${runs()[0].pid}`])
+
+  // Finishing closes even its tab on show and leaves the sidebar available.
+  const finish = async (page) => {
+    await chat.executeJavaScript(`window.lit.chatAsk(${JSON.stringify(`finish ${base}/page/${page}`)}, state.agent, state.model.id)`)
+    await waitFor(async () => (await state(win)).tabs.some((tab) => tab.agent && tab.url.endsWith(page)), 'the agent’s tab here')
+  }
+  await finish('Scratch')
+  await reply()
+  await waitFor(async () => (await state(win)).tabs.length === 2, 'the finished tab to close')
+  assert.ok((await state(win)).tabs.every((tab) => !tab.url.endsWith('Scratch')))
+  await finish('Alone')
+  for (const tab of tabs) await lit(win, 'closeTab', tab.id)
+  await reply()
+  await waitFor(async () => (await state(win)).agents.length === 0, 'the agent to go')
+  assert.equal(win.isDestroyed(), false)
+  await waitFor(async () => {
+    const { tabs } = await state(win)
+    return tabs.length === 1 && !tabs[0].agent && !tabs[0].started
+  }, 'a new tab to replace the last temporary tab')
+  await visit(win, 'After cleanup')
 
   // Stop ends a run that is still going.
   // Send again before the running state reaches the sidebar. Main refuses
@@ -2271,11 +2353,11 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
     input.value = 'Follow up'
     document.getElementById('composer').requestSubmit()
   `)
-  await waitFor(async () => runs().length === 3, 'the run to start')
+  await waitFor(async () => runs().length === 5, 'the run to start')
   assert.equal((await chatState()).running, true)
   assert.equal(await chat.executeJavaScript('input.value'), 'Follow up')
   // Browsing turned off, a run going on can't browse from then on.
-  const waiting = runs()[2]
+  const waiting = runs().at(-1)
   const door = JSON.parse(waiting.args[waiting.args.indexOf('--mcp-config') + 1]).mcpServers.lit.env.LIT_AGENT_SOCKET
   assert.equal(fs.existsSync(door), true)
   await lit(win, 'openSettings')
@@ -2288,7 +2370,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   shown = await reply()
   assert.equal(shown.messages.at(-1).stopped, true)
   assert.equal(shown.messages.at(-1).error, null)
-  await waitFor(() => { try { process.kill(runs()[2].pid, 0); return false } catch { return true } }, 'the stopped run to end')
+  await waitFor(() => { try { process.kill(waiting.pid, 0); return false } catch { return true } }, 'the stopped run to end')
 
   // Codex isn't signed in: the sidebar offers to, in Terminal.
   // Selecting another agent and hitting Enter in the same frame must
@@ -2311,7 +2393,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   // New windows start with the agent chosen last.
   await waitFor(() => JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).chatAgent === 'codex', 'the choice to be saved')
   await chat.executeJavaScript("window.lit.chatChoose('claude')")
-  assert.equal((await waitFor(async () => (await chatState()).agent === 'claude' && chatState(), 'Claude Code again')).messages.length, 6)
+  assert.equal((await waitFor(async () => (await chatState()).agent === 'claude' && chatState(), 'Claude Code again')).messages.length, 10)
 
   // Closing it gives the pages their room back.
   await chat.executeJavaScript('window.lit.chatClose()')

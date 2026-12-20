@@ -38,11 +38,11 @@ process.stdin.on('end', async () => {
   const message = prompt.split('\n')[0]
   if (message === 'wait') return setInterval(() => {}, 1000)
   print({ type: 'stream_event', event: { type: 'message_start', message: { id: 'm1' } } })
-  const browse = /^browse (\S+)/.exec(message)
+  const browse = /^(?:browse|finish) (\S+)/.exec(message)
   if (browse) {
     const { mcpServers: { lit } } = JSON.parse(option('--mcp-config'))
     print({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'mcp__lit__open', input: { url: browse[1] } }] } })
-    const snapshot = await openWith(lit, browse[1])
+    const snapshot = await openWith(lit, browse[1], message.startsWith('finish'))
     print({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: false }] } })
     const title = /- Page Title: (.*)/.exec(snapshot)?.[1]
     print({ type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: `Opened ${title}` } } })
@@ -53,12 +53,13 @@ process.stdin.on('end', async () => {
   process.exit(0)
 })
 
-// Starts Lit's MCP server as a harness would and calls `open`, answering
-// the snapshot's text.
-function openWith(server, url) {
+// Starts Lit's MCP server as a harness would and calls `open`, then with
+// `finish` finishes, keeping nothing. Answers the snapshot's text.
+function openWith(server, url, finish) {
   return new Promise((resolve, reject) => {
     const bridge = spawn(server.command, server.args, { env: { ...process.env, ...server.env }, stdio: ['pipe', 'pipe', 'inherit'] })
     let buffer = ''
+    let snapshot = ''
     bridge.stdout.setEncoding('utf8')
     bridge.stdout.on('data', (chunk) => {
       buffer += chunk
@@ -66,12 +67,14 @@ function openWith(server, url) {
       while ((end = buffer.indexOf('\n')) >= 0) {
         const reply = JSON.parse(buffer.slice(0, end))
         buffer = buffer.slice(end + 1)
-        if (reply.id !== 2) continue
+        if (reply.id !== 2 && reply.id !== 3) continue
         if (reply.error || reply.result.isError) return reject(new Error(reply.error?.message ?? reply.result.content[0].text))
         // It lingers a moment on the page, as an agent reading it would.
         setTimeout(() => {
+          if (reply.id === 2) snapshot = reply.result.content[0].text
+          if (finish && reply.id === 2) return send({ id: 3, method: 'tools/call', params: { name: 'finish', arguments: {} } })
           bridge.kill()
-          resolve(reply.result.content[0].text)
+          resolve(snapshot)
         }, 1000)
       }
     })

@@ -547,6 +547,19 @@ function createWindows({
       else focusAddress()
     }
 
+    // The person used an agent's tab, so cleaning up after the agent leaves
+    // it open (see closeTemporary in src/tab.js).
+    function claim(id) {
+      const tab = find(id)
+      if (tab?.agent) tab.claimed = true
+    }
+
+    // Shows a tab the person picked.
+    function selectTab(id, focus) {
+      claim(id)
+      activate(id, focus)
+    }
+
     function activate(id, focus = true) {
       const tab = find(id)
       if (!tab) return
@@ -609,11 +622,12 @@ function createWindows({
 
     // A new tab from ⌘T or the + button, filled as Settings says. ⌘T places it
     // as Settings says too; the + button (`atEnd`) always adds it last.
-    function newTab(url, atEnd = false) {
+    function newTab(url, atEnd = false, focus = true) {
       const current = active()
       addTab({
         url: url || newTabUrl(),
         newTabPage: !url && Boolean(newTabUrl()),
+        focus,
         index: !atEnd && profile.settings.newTabPosition === 'next' && current ? tabs.indexOf(current) + 1 : tabs.length,
       })
     }
@@ -740,11 +754,13 @@ function createWindows({
         waiting.sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity))
         scheduleWake()
       }
-      const closesWindow = nextId === null && !waiting.length && !(profile.settings.keepLastWindow && openWindows.size === 1)
+      const keepsWindow = tab.cleaningUp === 'keep-window' ||
+        (!tab.cleaningUp && profile.settings.keepLastWindow && openWindows.size === 1)
+      const closesWindow = nextId === null && !waiting.length && !keepsWindow
       if (tab.closedByUser && !tab.snooze && !isPrivate) rememberClosed(profile, closesWindow ? closedWindow([history], 0, Number(tab.pinned)) : { windowKey: key, index, history, pinned: tab.pinned })
       // A page gone while full screen never leaves it, so its window does here.
       if (!closesWindow) pageFullScreenDone(tab)
-      if (nextId === null) return closesWindow ? win.close() : newTab()
+      if (nextId === null) return closesWindow ? win.close() : newTab(undefined, false, focus)
       if (nextId !== activeId) activate(nextId, focus)
       else sync()
     }
@@ -779,7 +795,7 @@ function createWindows({
     const { showFillList, hideFillList, hideFillListOf, fillListKey, pickFill, fieldLeft, fillSettingsChanged, fillPage, closeFillList } = createFillList({ win, profile, overlay, activeId: () => activeId, popupOpen: () => popupOpen, pageTop: () => pageTop, active, show, openPopup })
     // Clicking the note shows its tab, closing History, which stays open
     // while its pages are ⌘-clicked, so it doesn't cover the tab.
-    const tabToast = createTabToast({ win, profile, overlay, area: () => area, tabs, activeId: () => activeId, activate: (id) => { closePopup(false); activate(id) } })
+    const tabToast = createTabToast({ win, profile, overlay, area: () => area, tabs, activeId: () => activeId, activate: (id) => { closePopup(false); selectTab(id) } })
 
     // Screen sharing, asked in the picker (src/share-picker.js).
     const { askShare, dropShare, shareTabsChanged, shareState, chooseShare, sharing, asksToShare, isSharing } = createSharePicker({ profile, ses, openWindows, popups, tabOf, activeId: () => activeId, popupOpen: () => popupOpen, openPopup, closePopup, grantShare })
@@ -798,6 +814,7 @@ function createWindows({
     function navigate(input) {
       const tab = active()
       if (!tab || !input.trim()) return
+      claim(tab.id)
       hideSuggestions()
       tab.started = true
       // Gone somewhere on purpose, even before its new tab page has loaded.
@@ -918,7 +935,8 @@ function createWindows({
       if (id === null ? splitFull(split, activeId) : !splitWith(split, activeId, id, pane)) return
       const other = id === null ? addTab({ index: tabs.indexOf(current) + 1, background: true }) : find(id)
       split = splitWith(split, activeId, other.id, pane)
-      activate(other.id)
+      claim(current.id)
+      selectTab(other.id)
     }
 
     // Its tabs stay, the active one on show.
@@ -950,7 +968,7 @@ function createWindows({
       const blank = find(blankId)
       if (!blank || blank.started || blankId !== activeId || !inSplit(blankId) || inSplit(id) || !find(id)) return
       split = splitSwap(split, blankId, id)
-      activate(id)
+      selectTab(id)
       if (blank.page.isDestroyed()) removeTab(blank)
       else blank.page.close()
     }
@@ -1016,7 +1034,8 @@ function createWindows({
       dragTab(null)
       if (!found) return
       split = found.next
-      activate(draggedTab)
+      for (const id of splitIds(split)) claim(id)
+      selectTab(draggedTab)
     }
 
     // The sidebar's edge can move only while the sidebar shows, and in a
@@ -1067,6 +1086,7 @@ function createWindows({
     function togglePin(id) {
       const tab = find(id)
       if (!tab) return
+      claim(id)
       tabs.splice(tabs.indexOf(tab), 1)
       tab.pinned = !tab.pinned
       tabs.splice(pinCount(), 0, tab)
@@ -1089,14 +1109,14 @@ function createWindows({
     function closeOtherTabs(id) {
       const tab = find(id)
       if (!tab) return
-      activate(id)
+      selectTab(id)
       for (const other of tabs.filter((each) => each !== tab && !each.pinned)) closeTab(other.id)
     }
 
     function closeTabsToRight(id) {
       const index = tabs.indexOf(find(id))
       if (index === -1) return
-      if (!active()?.pinned && index < tabs.indexOf(active())) activate(id)
+      if (!active()?.pinned && index < tabs.indexOf(active())) selectTab(id)
       for (const other of tabs.slice(Math.max(index + 1, pinCount()))) closeTab(other.id)
     }
 
@@ -1240,7 +1260,7 @@ function createWindows({
 
     // The command palette and address bar both offer the other tabs in this window.
     const otherTabs = () => tabs.filter((tab) => tab.id !== activeId).map((tab) => ({ id: tab.id, title: tab.title, url: tab.pageUrl() }))
-    const { suggest, pickSuggestion, selectSuggestion, hideSuggestions, suggestionsPage, closeSuggestions } = createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen: () => popupOpen, active, otherTabs, activate, show, navigate, search })
+    const { suggest, pickSuggestion, selectSuggestion, hideSuggestions, suggestionsPage, closeSuggestions } = createSuggestionList({ win, ses, profile, isPrivate, overlay, popupOpen: () => popupOpen, active, otherTabs, activate: selectTab, show, navigate, search })
 
     // The agent sidebar (src/chat-panel.js), at the pages' right.
     const chatPanel = createChatPanel({
@@ -1391,20 +1411,20 @@ function createWindows({
       },
       closeTab: (id = activeId, focus = true) => closeTab(id, focus),
       // Before another tab, or last (null).
-      moveTab: (id, beforeId) => arrange(moved(ids(), id, beforeId)),
+      moveTab(id, beforeId) { claim(id); arrange(moved(ids(), id, beforeId)) },
       // One place left (-1) or right (1).
-      nudgeTab: (id, direction) => arrange(nudged(ids(), id, direction)),
+      nudgeTab(id, direction) { claim(id); arrange(nudged(ids(), id, direction)) },
       reopenTab(history, index, pinned) {
         closePopup()
         addTab({ history, pinned, index: reopenIndex(index, tabs.length) })
       },
-      activate,
+      activate: selectTab,
       otherTabs,
       navigate,
       search,
       focusAddress,
-      step: (delta) => activate(step(ids(), activeId, delta)),
-      byNumber: (number) => activate(byNumber(ids(), number)),
+      step: (delta) => selectTab(step(ids(), activeId, delta)),
+      byNumber: (number) => selectTab(byNumber(ids(), number)),
       // The active page, for back, forward and its developer tools.
       page: () => (active()?.started && !active().page.isDestroyed() ? active().page : null),
       // See togglePictureInPicture outside createWindow.
@@ -1413,9 +1433,9 @@ function createWindows({
       leavePictureInPicture: () => Promise.all(tabs.map((tab) => tab.leavePictureInPicture())),
       // Whether it failed, so there is nothing of it to print.
       failed: () => Boolean(active()?.error),
-      reload: (ignoreCache) => active()?.reload(ignoreCache),
+      reload(ignoreCache) { claim(activeId); active()?.reload(ignoreCache) },
       stop: () => active()?.stop(),
-      stepPage: (delta, newTab) => active()?.stepPage(delta, newTab),
+      stepPage(delta, newTab) { claim(activeId); active()?.stepPage(delta, newTab) },
       showStepMenu: (delta, at) => active()?.showStepMenu(delta, at),
       // The page came back while its error page or sign-in prompt had focus,
       // or asks to sign in again already.
@@ -1540,13 +1560,16 @@ function createWindows({
       // their pages opened, less any closing; whether a page is one of an
       // agent's; whether an agent works here in a window of its own (not one
       // from the agent sidebar, which works in the person's window); how
-      // many tabs the window has; a new one, on `url`, made
-      // active without taking focus; loading `url` in one; and, once the
-      // agent is gone, its tabs left as plain ones.
+      // many tabs the window has; showing one, or a new one on `url`,
+      // without taking focus; loading `url` in one; and, once the agent has
+      // finished or gone, its tabs made plain ones. Given `keep`, the ids of
+      // those to leave open, it cleans up the others (the Close temporary
+      // agent tabs setting).
       agentTabs: (agent, includeClosing) => tabs.filter((tab) => tab.agent === agent && (includeClosing || !tab.closedByUser)),
       isAgentPage: (contents) => Boolean(tabOf(contents)?.agent),
       hasAgents: () => [...agentsHere].some((agent) => !agent.door),
       tabCount: () => tabs.length,
+      selectAgentTab: (id) => activate(id, false),
       openAgentTab(agent, url) {
         agentsHere.add(agent)
         return addTab({ url, agent, focus: false })
@@ -1560,9 +1583,15 @@ function createWindows({
         if (tab.id === activeId) show(tab, false)
         return tab.page.loadURL(url)
       },
-      releaseAgent(agent) {
+      releaseAgent(agent, keep) {
         agentsHere.delete(agent)
-        for (const tab of tabs) if (tab.agent === agent) tab.agent = null
+        const owned = tabs.filter((tab) => tab.agent === agent)
+        for (const tab of owned) tab.agent = null
+        if (keep && profile.settings.closeAgentTabs && !isQuitting()) {
+          for (const tab of owned) {
+            if (!keep.has(tab.id) && !inSplit(tab.id)) tab.closeTemporary(agent.door)
+          }
+        }
         sync()
       },
       // An extension's button, clicked by its shortcut or action.openPopup.

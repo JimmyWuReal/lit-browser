@@ -507,7 +507,7 @@ const SECTIONS = [
         {
           key: 'chatBrowsing',
           label: 'Let agents browse for you',
-          description: 'The agent can open tabs in its window, beside the chat, and read, click and type in them, signed in to sites as this profile. Never your other tabs, and never with your saved passwords, addresses or cards. Its tabs become yours once it answers.',
+          description: 'The agent can open tabs in its window, beside the chat, and read, click and type in them, signed in to sites as this profile. Never your other tabs, and never with your saved passwords, addresses or cards. It can leave result tabs open for you.',
           type: 'toggle',
           default: true,
         },
@@ -528,6 +528,15 @@ const SECTIONS = [
           type: 'choice',
           options: WAITS.map((value) => ({ value, label: `${value} minutes` })),
           default: WAIT,
+        },
+      ]),
+      ...group('Agent tabs', [
+        {
+          key: 'closeAgentTabs',
+          label: 'Close temporary agent tabs',
+          description: 'When an agent finishes or disconnects, the tabs it opened close, except results it leaves for you and any you used, pinned or have in front of you. When you press Stop, they all stay. Turn this off to always keep them.',
+          type: 'toggle',
+          default: true,
         },
       ]),
       ...group('Other agents', [
