@@ -224,10 +224,14 @@ test('a select the page swaps as it is focused or changed is not taken as picked
   const run = (swapOn) => {
     const option = { label: 'L', value: 'L', index: 1, closest: () => null }
     const form = { elements: [], sent: 0, requestSubmit() { this.sent++ } }
-    const select = { tagName: 'SELECT', isConnected: true, options: [option], form, selectedIndex: 0, focus() { this.on('focus') }, dispatchEvent(event) { this.on(event.type) }, on(type) { if (type === swapOn) { this.isConnected = false; this.form = null } } }
+    const select = { tagName: 'SELECT', isConnected: true, options: [option], form, selectedIndex: 0, focus() { this.on('focus') }, dispatchEvent(event) { this.on(event.type) }, on(type) {
+      if (type === swapOn) { this.isConnected = false; this.form = null }
+      // Its options are filled again, in another order, as it is focused.
+      if (type === 'focus') { option.index = -1; this.options = [{ ...option, index: 2 }] }
+    } }
     return [new Function(`return ${prepare}`)().call(select, 'L', true), select.selectedIndex, form.sent]
   }
-  assert.deepEqual(run(null), [{ selected: 'L' }, 1, 1])
+  assert.deepEqual(run(null), [{ selected: 'L' }, 2, 1])
   const focused = run('focus')
   assert.match(focused[0].error, /no longer on the page/)
   assert.deepEqual(focused.slice(1), [0, 0])

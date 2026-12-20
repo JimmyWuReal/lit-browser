@@ -178,15 +178,15 @@ function loadEnd(page, ms = LOAD_TIME) {
 const PREPARE_FIELD = `function (text, submit) {
   if (!this.isConnected) return { error: 'That element is no longer on the page. Take a new snapshot.' }
   if (this.tagName === 'SELECT') {
+    // Focused first, as the page may then fill it, or swap it for another.
+    this.focus()
+    if (!this.isConnected) return { error: 'That element is no longer on the page. Take a new snapshot.' }
+    const form = this.form
     const wanted = text.trim().toLowerCase()
     const option = [...this.options].find((each) => each.label.trim().toLowerCase() === wanted || each.value.toLowerCase() === wanted)
     if (!option) return { error: 'It has no option ' + JSON.stringify(text) + '. Its options: ' + [...this.options].map((each) => JSON.stringify(each.label.trim())).join(', ') + '.' }
     if (this.disabled) return { error: 'It is disabled.' }
     if (option.disabled || option.closest('optgroup')?.disabled) return { error: 'Its option ' + JSON.stringify(option.label.trim()) + ' is disabled.' }
-    const form = this.form
-    this.focus()
-    // The page may swap it for another as it is focused, or changed below.
-    if (!this.isConnected) return { error: 'That element is no longer on the page. Take a new snapshot.' }
     // By its place, as two options may share a value.
     this.selectedIndex = option.index
     this.dispatchEvent(new Event('input', { bubbles: true }))
