@@ -178,6 +178,10 @@ const server = http.createServer((request, response) => {
     return response.end('<!doctype html><title>Unfinished</title><p>Already here</p><img src="/never">')
   }
   if (pathname === '/never') return
+  if (pathname === '/fill') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    return response.end(FILL_PAGE)
+  }
   // Nothing to show: a navigation here leaves the page where it was.
   if (pathname === '/nothing') {
     response.writeHead(204)
@@ -241,6 +245,25 @@ const AGENT_PAGE = `<!doctype html><title>Agent page</title>
 <div contenteditable></div>
 <script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow field">'</script>
 <script>window.clicks = 0</script>`
+const FILL_PAGE = `<!doctype html><title>Fill page</title>
+<form action="/page/Sent" onsubmit="window.sent = true">
+  <label>Name <input name="name" value="old" oninput="window.heard = this.value; history.replaceState(null, '', '?name=' + this.value)"></label>
+  <label>Email <input name="email" type="email"></label>
+  <label>Phone <input name="phone" type="tel" oninput="this.value = this.value.replace(/^(\\d{4})(\\d{3})(\\d{3})$/, '$1-$2-$3')"></label>
+  <label>Guests <input name="guests" type="number"></label>
+  <label>Arrival <input name="arrival" type="date"></label>
+  <label for="country">Country</label><select id="country" onchange="city.disabled = false; city.add(new Option('Taipei'))"><option>Choose</option><option value="TW">Taiwan</option></select>
+  <label>City <select id="city" disabled><option>Choose</option></select></label>
+  <label>Notes <textarea name="notes"></textarea></label>
+  <div id="host"></div>
+  <label>Password <input type="password"></label>
+  <label>API key <input name="apiKey"></label>
+  <label>Redirect <input onfocus="document.querySelector('[name=name]').focus()"></label>
+  <label>Reject <input oninput="this.value = ''"></label>
+  <label>Leave <input oninput="location.href = '/page/Left'"></label>
+  <button>Send</button>
+</form>
+<script>host.attachShadow({ mode: 'open' }).innerHTML = '<input aria-label="Shadow field">'</script>`
 // A page for the agent sidebar to read: words hidden and shown, a field to
 // type in, a select, and what must never be sent (a password, a card's
 // number, a one-time code, fields the person can't see), a field in a
@@ -1907,7 +1930,7 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     assert.equal(result.serverInfo.name, 'lit')
     client.bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
     const { result: { tools } } = await client.request('tools/list')
-    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'type', 'press', 'screenshot'])
+    assert.deepEqual(tools.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'type', 'fill', 'press', 'screenshot'])
     assert.equal(agentQuestions.length, 0, 'Nothing is asked before a tool is used')
 
     // The first tool asks the person; the page opens in a window of the
@@ -2059,6 +2082,81 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
   } finally {
     client.close()
     if (agentWindow) await closeWindow(agentWindow)
+  }
+})
+
+test('an agent fills several fields of a page in one call', async (win) => {
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  await settings.executeJavaScript("window.lit.settings.set('allowAgents', true)")
+  await waitFor(() => fs.existsSync(path.join(userData, 'agent.sock')), 'Lit to listen')
+  await lit(win, 'closePopup').catch(() => {})
+  const before = new Set(litWindows())
+  const client = agentClient()
+  try {
+    await client.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
+    const opened = textOf(await client.call('open', { url: `${base}/fill` }))
+    const page = await pageAt(`${base}/fill`)
+    const field = (name, text, role = 'textbox') => ({ ref: refOf(opened, `${role} "${name}"`), text })
+    const values = () => page.executeJavaScript(`Object.fromEntries([...document.querySelectorAll('input[name], textarea, select')].map((each) => [each.name || each.id, each.value]))`)
+
+    // A secret's field keeps the whole call from filling anything.
+    for (const name of ['Password', 'API key']) {
+      const refused = await client.call('fill', { fields: [field('Name', 'Ada'), field(name, 'dummy')] })
+      assert.equal(refused.isError, true)
+      assert.match(refused.content[0].text, /password, code, card or other secret.*Filled 0 of 2\.$/)
+    }
+    assert.equal((await values()).name, 'old')
+
+    // Every kind of field, in one call and one snapshot, and nothing sent:
+    // City can be picked only once Country is.
+    const ref = (name) => opened.split('\n').find((line) => line.includes(`"${name}"`)).match(/ref=(e\d+)/)[1]
+    const filled = textOf(await client.call('fill', { fields: [
+      field('Name', 'Ada'), field('Email', 'ada@example.com'), field('Phone', '0912345678'),
+      { ref: ref('Guests'), text: '3' }, { ref: ref('Arrival'), text: '2027-01-31' },
+      field('Country', 'taiwan', 'combobox'), field('City', 'Taipei', 'combobox'), field('Notes', 'Two lines\nhere'), field('Shadow field', 'deep'),
+    ] }))
+    assert.deepEqual(await values(), { name: 'Ada', email: 'ada@example.com', phone: '0912-345-678', guests: '3', arrival: '2027-01-31', country: 'TW', city: 'Taipei', notes: 'Two lines\nhere', apiKey: '' })
+    assert.match(filled, /"Shadow field".*: deep/)
+    assert.equal(filled.match(/- Page Snapshot:/g).length, 1)
+    assert.equal(await page.executeJavaScript('window.heard'), 'Ada')
+    assert.equal(await page.executeJavaScript('window.sent'), undefined)
+
+    // It stops at a field that gives its focus away, or won't keep the
+    // text, and no other field gets it.
+    for (const [name, why] of [['Redirect', 'wouldn’t take focus'], ['Reject', 'didn’t keep the text']]) {
+      const now = textOf(await client.call('snapshot'))
+      const stop = { ref: refOf(now, `textbox "${name}"`), text: 'wrong' }
+      const email = { ref: refOf(now, 'textbox "Email"'), text: `${name}@example.com` }
+      const notes = { ref: refOf(now, 'textbox "Notes"'), text: 'too far' }
+      const stopped = await client.call('fill', { fields: [email, stop, notes] })
+      assert.equal(stopped.isError, true)
+      assert.match(stopped.content[0].text, new RegExp(`^Stopped at ${stop.ref}: .*${why}.* Filled 1 of 3: ${email.ref}, left as filled\\.$`))
+      const { name: kept, email: sent, notes: untouched } = await values()
+      assert.deepEqual([kept, sent, untouched], ['Ada', `${name}@example.com`, 'Two lines\nhere'])
+    }
+
+    // One call against one for each field.
+    const now = textOf(await client.call('snapshot'))
+    const timed = ['Name', 'Email', 'Phone', 'Notes', 'Shadow field'].map((name) => ({ ref: refOf(now, `textbox "${name}"`), text: 'again' }))
+    let start = realNow()
+    textOf(await client.call('fill', { fields: timed }))
+    const together = realNow() - start
+    start = realNow()
+    for (const each of timed) textOf(await client.call('type', each))
+    const apart = realNow() - start
+    console.log(`  five fields: fill ${together}ms, type ${apart}ms`)
+    assert.ok(together < apart, `fill took ${together}ms, type ${apart}ms`)
+
+    // A page that leaves as it is filled stops it.
+    const leaving = textOf(await client.call('snapshot'))
+    const left = await client.call('fill', { fields: ['Leave', 'Name'].map((name) => ({ ref: refOf(leaving, `textbox "${name}"`), text: 'x' })) })
+    assert.equal(left.isError, true)
+    assert.match(left.content[0].text, /^Stopped at e\d+: The page changed/)
+  } finally {
+    await settings.executeJavaScript("window.lit.settings.set('allowAgents', false)")
+    client.close()
+    for (const each of litWindows()) if (!before.has(each)) await closeWindow(each)
   }
 })
 

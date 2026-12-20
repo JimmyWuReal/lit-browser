@@ -59,6 +59,7 @@ test('tool calls read as what was done, Lit’s as browsing', () => {
   assert.deepEqual(chat.toolLabel('Bash', { command: 'ls -la\necho hi', description: 'List' }), { label: 'Ran', detail: 'ls -la' })
   assert.deepEqual(chat.toolLabel('Read', { file_path: '/a/b.txt' }), { label: 'Read', detail: '/a/b.txt' })
   assert.deepEqual(chat.toolLabel('mcp__lit__open', { url: 'news' }), { label: 'Opened', detail: 'news' })
+  assert.deepEqual(chat.toolLabel('mcp__lit__fill', { fields: [{ ref: 'e2', text: 'Ada' }] }), { label: 'Filled in fields', detail: '' })
   assert.deepEqual(chat.toolLabel('mcp__lit__snapshot', {}), { label: 'Read the page', detail: '' })
   assert.deepEqual(chat.toolLabel('mcp__lit__wait_for', { text: 'Saved' }), { label: 'Waited', detail: 'Saved' })
   assert.deepEqual(chat.toolLabel('mcp__github__create_issue', { title: 'x' }), { label: 'github · create_issue', detail: '' })

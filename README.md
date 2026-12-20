@@ -296,6 +296,7 @@ An agent can’t use your other tabs or windows, private windows, Lit’s own pa
 | `wait_for` | Waits until the page shows `text`, stops showing it (`textGone`), or its address holds `urlContains` or is no longer what it was (`urlChanged`), one of them at a time, then answers a fresh snapshot. It gives up after `timeoutMs` (5 seconds unless given, 30 at most). Text is matched as the page shows it, case included, offscreen and in open shadow roots too, but not what is in fields or frames |
 | `click` | Clicks an element, by ref, in its middle once it is in view; refused, saying what is in the way, if something covers it |
 | `type` | Replaces a field’s text, by ref, or picks the option of a select; `submit` presses Enter after (for a select, submits its form) |
+| `fill` | Fills several fields at once, each by its ref, in order (`{"fields": [{"ref": "e2", "text": "Ada"}, {"ref": "e5", "text": "Taiwan"}]}`): text, number and date fields, text areas and selects. One call and one snapshot for a whole form, where `type` takes one for each field. Never submits, and refuses password, code, card and other secret fields, all checked before any is filled. If a field won’t take its text, or the page goes somewhere else, it stops and says which it filled; those stay filled |
 | `press` | Presses a key (`Enter`, `Shift+Tab`, `Meta+a`) on an element, by ref, or on whatever has focus |
 | `screenshot` | A PNG of what the current tab shows |
 

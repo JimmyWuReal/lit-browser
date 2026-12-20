@@ -1,9 +1,10 @@
 // The browser tools an agent drives Lit with: list, open and navigate its
-// tabs, read a page as a snapshot (src/snapshot.js), click, type and press
-// keys on what the snapshot names by ref, and take a screenshot. They drive
-// each page in Lit's own process, through the DevTools protocol of its
-// WebContents (`webContents.debugger`), with no debugging port open to
-// anyone else; its input events reach a page even in a window out of sight.
+// tabs, read a page as a snapshot (src/snapshot.js), click, type, fill
+// several fields at once and press keys on what the snapshot names by ref,
+// and take a screenshot. They drive each page in Lit's own process, through
+// the DevTools protocol of its WebContents (`webContents.debugger`), with no
+// debugging port open to anyone else; its input events reach a page even in
+// a window out of sight.
 //
 // TOOLS describes them, as MCP lists tools (see src/mcp.js), and
 // createBrowserTools(agent) runs them for one agent. They need nothing from
@@ -25,6 +26,8 @@
 //   describeError(tab)  what went wrong loading the tab's page, or null
 // Nothing here reads Lit's saved passwords, addresses or cards.
 const { setTimeout: delay } = require('node:timers/promises')
+const { words } = require('./forms')
+const { ABOUT, secret } = require('./page-text')
 const { snapshot, metadataOf } = require('./snapshot')
 
 // How long, in milliseconds, wait_for waits unless told, and at most.
@@ -84,6 +87,21 @@ const TOOLS = [
       text: { type: 'string', description: 'The text to put in the field. Empty clears it.' },
       submit: { type: 'boolean', description: 'Whether to submit after, as Enter does.' },
     }, ['ref', 'text']),
+  },
+  {
+    name: 'fill',
+    description: 'Fills several fields of the current tab’s page at once, in order: each, by its ref, as type would (text, number and date fields, text areas, and selects). Use it instead of type when there is more than one to fill. Never submits, and refuses passwords, codes, card details and other secrets. Answers one snapshot after all of them, or, if it has to stop, which it filled.',
+    inputSchema: object({
+      fields: {
+        type: 'array',
+        minItems: 1,
+        description: 'The fields to fill, in order.',
+        items: object({
+          ref,
+          text: { type: 'string', description: 'The text to put in the field, replacing what is there (empty clears it; a date as yyyy-mm-dd), or the option of a select.' },
+        }, ['ref', 'text']),
+      },
+    }, ['fields']),
   },
   {
     name: 'press',
@@ -250,6 +268,49 @@ const PREPARE_FIELD = `function (text, submit) {
   return { ready: true }
 }`
 
+// More words that say a field is for a secret, on top of those `secret` in
+// src/page-text.js knows.
+const SECRET_WORDS = /\b(api ?keys?|(private|secret|access) keys?|secret|tokens?|passphrase|(auth(entication|orization)?|access|verification|security|recovery|backup) codes?)\b|密碼|密码|驗證碼|验证码/
+
+// Run in a field `fill` fills, in a world of its own, where the page
+// can't stand in for what it calls. By `step`:
+//   'describe'  answers { about } (see ABOUT in src/page-text.js), which
+//               main tells a secret's field by. A disabled or hidden one
+//               passes: one filled before it may bring it out
+//   'write'     puts the text in, if it is still the field described and
+//               has focus. Straight into this field, not as keys to
+//               whatever has focus, which the page can move in between
+//   'check'     whether it still holds the text
+// Each answers { error } when it can't. Selects are written by
+// PREPARE_FIELD.
+const FILL_FIELD = `function (step, text, expected) {
+  const about = (${ABOUT})(this)
+  const select = this instanceof HTMLSelectElement
+  const loose = (value) => value.toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, '')
+  // A page may write a phone number or a name its own way as it is filled.
+  const holds = () => {
+    if (select) return [...this.selectedOptions].some((each) => [each.label, each.value].some((name) => name.trim().toLowerCase() === text.trim().toLowerCase()))
+    const typed = text.replace(/\\r\\n?/g, '\\n')
+    return this.value === typed || (loose(typed) !== '' && loose(this.value) === loose(typed))
+  }
+  const held = () => (this.isConnected && holds() ? { ok: true } : { error: 'It didn’t keep the text.' })
+  if (step === 'check') return held()
+  const field = select || this instanceof HTMLTextAreaElement ||
+    (this instanceof HTMLInputElement && !/^(checkbox|radio|file|button|submit|reset|image|range|color|hidden)$/.test(this.type))
+  if (!field) return { error: 'fill can’t fill it. Use click or type.' }
+  if (step === 'describe') return { about }
+  if (!this.isConnected || !this.checkVisibility({ visibilityProperty: true })) return { error: 'It isn’t on show.' }
+  if (this.matches(':disabled') || this.readOnly) return { error: 'It is disabled or read-only.' }
+  if (Object.keys(about).some((key) => about[key] !== expected[key])) return { error: 'It is no longer the field it was.' }
+  if (select) return { ok: true }
+  if (this.getRootNode().activeElement !== this) return { error: 'It wouldn’t take focus.' }
+  if (this.maxLength >= 0 && text.length > this.maxLength) return { error: 'It takes ' + this.maxLength + ' characters at most.' }
+  this.value = text
+  this.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText', data: text }))
+  this.dispatchEvent(new Event('change', { bubbles: true }))
+  return held()
+}`
+
 // Run in the element a click is meant for, given what is at the point it
 // would land: null when that is it or inside it, else what is in the way,
 // as its tag with its id and classes, and nothing of its other attributes
@@ -293,6 +354,8 @@ function createBrowserTools(agent) {
   // refs from its latest snapshot.
   const attached = new Set()
   const refsOf = new WeakMap()
+  let fills = 0
+
   // Once released, a tool still running sends nothing more, and one
   // waiting stops.
   const disconnected = new AbortController()
@@ -629,6 +692,62 @@ function createBrowserTools(agent) {
     }
   }
 
+  async function fill(page, fields) {
+    const refs = refsOf.get(page)
+    const targets = fields.map(({ ref: name, text }) => ({ name, text, backendNodeId: nodeOf(page, name) }))
+    if (new Set(targets.map((field) => field.name)).size !== targets.length) throw new ToolError('Give each field only once.')
+    // The page's elements are kept for this call only.
+    const objectGroup = `lit-fill-${++fills}`
+    let leaving = false
+    const started = (details) => { if (details?.isMainFrame && !details.isSameDocument) leaving = true }
+    const samePage = () => {
+      if (leaving || refsOf.get(page) !== refs) throw new ToolError('The page changed. Take a new snapshot.')
+    }
+    async function ask(field, functionDeclaration, ...args) {
+      samePage()
+      const { result, exceptionDetails } = await cdp(page, 'Runtime.callFunctionOn', { objectId: field.objectId, functionDeclaration, arguments: args.map((value) => ({ value })), returnByValue: true })
+      if (exceptionDetails || !result?.value) throw new ToolError('Lit couldn’t fill it.')
+      if (result.value.error) throw new ToolError(result.value.error)
+      return result.value
+    }
+
+    let at = null
+    let filled = []
+    page.on('did-start-navigation', started)
+    try {
+      const { frameTree } = await cdp(page, 'Page.getFrameTree')
+      const { executionContextId } = await cdp(page, 'Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'lit-fill' })
+      for (const field of targets) {
+        at = field
+        const { object: element } = await cdp(page, 'DOM.resolveNode', { backendNodeId: field.backendNodeId, executionContextId, objectGroup })
+        field.objectId = element.objectId
+        field.about = (await ask(field, FILL_FIELD, 'describe')).about
+        if (secret(field.about) || SECRET_WORDS.test(words(field.about.text))) throw new ToolError('It looks like a field for a password, code, card or other secret, which fill doesn’t take. Leave it out.')
+      }
+      for (const field of targets) {
+        at = field
+        samePage()
+        await focus(page, field.backendNodeId)
+        await ask(field, FILL_FIELD, 'write', field.text, field.about)
+        if (field.about.tag === 'select') await ask(field, PREPARE_FIELD, field.text, false)
+        filled.push(field)
+      }
+      // Filling one can clear or change another.
+      for (const field of targets) {
+        at = field
+        await ask(field, FILL_FIELD, 'check', field.text)
+      }
+    } catch (error) {
+      const reason = error instanceof ToolError ? error.message : `Lit couldn’t do that: ${error.message}.`
+      filled = filled.filter((field) => field !== at)
+      const names = (list) => list.map((field) => field.name).join(', ')
+      throw new ToolError(`${at ? `Stopped at ${at.name}: ` : ''}${reason} Filled ${filled.length} of ${targets.length}${filled.length ? `: ${names(filled)}, left as filled` : ''}.`)
+    } finally {
+      page.removeListener('did-start-navigation', started)
+      if (!released && !page.isDestroyed() && page.debugger.isAttached()) page.debugger.sendCommand('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {})
+    }
+  }
+
   const handlers = {
     wait_for: waitFor,
     async tabs({ select, close }) {
@@ -679,6 +798,14 @@ function createBrowserTools(agent) {
       const tab = current()
       const node = nodeOf(tab.page, name)
       return reply(await act(tab, () => type(tab.page, node, text, submit === true)))
+    },
+    async fill({ fields }) {
+      if (!Array.isArray(fields) || !fields.length) throw new ToolError('Give the fields to fill, each as { ref, text }.')
+      for (const field of fields) {
+        if (typeof field?.ref !== 'string' || typeof field.text !== 'string') throw new ToolError('Give each field as { ref, text }, its text a string.')
+      }
+      const tab = current()
+      return reply(await act(tab, () => fill(tab.page, fields)))
     },
     async press({ key, ref: name }) {
       parseKey(key)

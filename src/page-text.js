@@ -20,6 +20,14 @@ const EXCERPT_LENGTH = 80
 // laying out, which a big page can take a while to.
 const READ_TIME = 3000
 
+// Describes a field for both page attachments and batch fill.
+const ABOUT = `(field) => {
+  const labelled = (field.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => id && field.getRootNode().getElementById?.(id)?.textContent)
+  const said = [field.getAttribute('aria-label'), ...labelled, ...[...(field.labels || [])].map((label) => field.localName === 'select' && label.contains(field) ? [...label.childNodes].filter((node) => !node.contains(field)).map((node) => node.textContent).join(' ') : label.textContent)].filter(Boolean)
+  const before = said.length ? '' : field.previousElementSibling?.textContent || ''
+  return { autocomplete: field.getAttribute('autocomplete') || '', type: field.type, tag: field.localName, text: [field.name, field.id, field.getAttribute('placeholder'), field.title, ...said, before.length < 60 ? before : ''].filter(Boolean).join(' ') }
+}`
+
 // Runs in the frame. Answers { selection, selectedIn, text, fields, codes }: the
 // text selected (in a text field too, `selectedIn` then describing it), the
 // page's text as drawn (Chromium's innerText, which leaves out what is
@@ -59,12 +67,8 @@ const SCRIPT = `(() => {
     code.push(field)
     codeOf.set(field, codes.length - 1)
   }
-  const about = (field) => {
-    const labelled = (field.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => id && field.getRootNode().getElementById?.(id)?.textContent)
-    const said = [field.getAttribute('aria-label'), ...labelled, ...[...(field.labels || [])].map((label) => label.textContent)].filter(Boolean)
-    const before = said.length ? '' : field.previousElementSibling?.textContent || ''
-    return { code: codeOf.get(field), autocomplete: field.getAttribute('autocomplete') || '', type: field.type, tag: field.localName, text: [field.name, field.id, field.getAttribute('placeholder'), field.title, ...said, before.length < 60 ? before : ''].filter(Boolean).join(' ') }
-  }
+  const describe = ${ABOUT}
+  const about = (field) => ({ ...describe(field), code: codeOf.get(field) })
   // With a field focused, the selection is the field's own, none in a
   // secret one or one the person can't see (a page can select in it): by its offsets, or where it has none (an email or number
   // field), by getSelection, which Chromium gives a field's selection too.
@@ -189,4 +193,4 @@ async function read(frame, run) {
   }
 }
 
-module.exports = { WORLD, MAX_TEXT, SCRIPT, tidy, cut, sent, secret, selectionOf, textOf, excerpt, read }
+module.exports = { WORLD, MAX_TEXT, ABOUT, SCRIPT, tidy, cut, sent, secret, selectionOf, textOf, excerpt, read }

@@ -97,7 +97,7 @@ const text = (result) => {
 }
 
 test('the tools are described for MCP, each with an object schema', () => {
-  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'type', 'press', 'screenshot'])
+  assert.deepEqual(TOOLS.map((tool) => tool.name), ['tabs', 'open', 'navigate', 'snapshot', 'wait_for', 'click', 'type', 'fill', 'press', 'screenshot'])
   for (const tool of TOOLS) {
     assert.equal(tool.inputSchema.type, 'object')
     assert.ok(tool.description.length > 20)
@@ -695,4 +695,101 @@ test('wait_for stops at once when cancelled, let go, or its tab goes', { timeout
   const { tools, page } = waiting()
   assert.match((await tools.call('wait_for', { urlContains: 'example' }, AbortSignal.abort())).content[0].text, /Cancelled/)
   assert.deepEqual(page.commands, [])
+})
+
+// What a page with the fields `about` describes (by objectId) answers fill,
+// keeping what it was asked as `asked`, and what is written as `written`.
+function fillable(about, more = {}) {
+  const asked = []
+  const answers = {
+    'Page.getFrameTree': { frameTree: { frame: { id: 'main' } } },
+    'Page.createIsolatedWorld': { executionContextId: 5 },
+    'Runtime.callFunctionOn': ({ objectId, arguments: [step, value] }) => {
+      asked.push([step.value, objectId, value?.value])
+      return { result: { value: step.value === 'describe' ? { about: about[objectId] } : { ok: true } } }
+    },
+    ...more,
+  }
+  return { answers, asked, written: () => asked.filter(([step]) => step === 'write').map(([, , value]) => value) }
+}
+const ABOUTS = { 'object-30': { tag: 'input', type: 'text', text: 'City' }, 'object-40': { tag: 'input', type: 'text', text: 'Name' } }
+
+test('fill writes each field in order, then answers one snapshot, sending no key', async () => {
+  const { answers, written } = fillable(ABOUTS)
+  const agent = fakeAgent(answers)
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  text(await tools.call('fill', { fields: [{ ref: 'e3', text: 'Ada' }, { ref: 'e2', text: '' }] }))
+  assert.deepEqual(written(), ['Ada', ''])
+  assert.deepEqual(page.sent('DOM.focus'), [{ backendNodeId: 40 }, { backendNodeId: 30 }])
+  assert.equal(page.sent('Accessibility.getFullAXTree').length, 2, 'one for open, one for fill')
+  assert.equal(page.sent('Input.dispatchKeyEvent').length + page.sent('Input.insertText').length, 0)
+  assert.equal(page.sent('Runtime.releaseObjectGroup').length, 1)
+  assert.equal(page.listenerCount('did-start-navigation'), 0)
+})
+
+test('fill touches nothing when any field is unknown, given twice or for a secret', async () => {
+  const abouts = { ...ABOUTS }
+  const { answers, written } = fillable(abouts)
+  const agent = fakeAgent(answers)
+  const tools = createBrowserTools(agent)
+  await tools.call('open', { url: 'https://example.com/' })
+  const { page } = agent.list[0]
+  const city = { ref: 'e2', text: 'Taipei' }
+  const fill = async (fields) => {
+    const result = await tools.call('fill', { fields })
+    assert.equal(result.isError, true)
+    return result.content[0].text
+  }
+  assert.match(await fill(undefined), /Give the fields/)
+  assert.match(await fill([]), /Give the fields/)
+  assert.match(await fill([city, null]), /Give each field as/)
+  assert.match(await fill([city, { ref: 'e3' }]), /Give each field as/)
+  assert.match(await fill([city, city]), /only once/)
+  assert.match(await fill([city, { ref: 'e99', text: '' }]), /no e99/)
+  for (const secret of [{ type: 'password' }, { autocomplete: 'one-time-code' }, { autocomplete: 'section-a cc-number' }, { text: 'CVV' }, { text: 'Card number' }, { text: 'PIN' }, { text: 'apiKey' }, { text: 'Access token' }, { text: 'Verification code' }, { text: '驗證碼' }]) {
+    abouts['object-40'] = { tag: 'input', type: 'text', text: '', ...secret }
+    assert.match(await fill([city, { ref: 'e3', text: 'x' }]), /^Stopped at e3: .*Leave it out\. Filled 0 of 2\.$/, JSON.stringify(secret))
+  }
+  assert.equal(page.sent('DOM.focus').length, 0)
+  assert.deepEqual(written(), [])
+  // Words near those of a secret are no secret.
+  for (const label of ['Tokyo', 'Secretary', 'Zip code', 'Shipping address']) {
+    abouts['object-40'] = { tag: 'input', type: 'text', text: label }
+    text(await tools.call('fill', { fields: [city, { ref: 'e3', text: 'x' }] }))
+  }
+})
+
+test('fill stops once the page goes somewhere else, or a field refuses, saying what it filled', async () => {
+  const fields = [{ ref: 'e2', text: 'first' }, { ref: 'e3', text: 'second' }]
+  const run = async (more) => {
+    const { answers, written } = fillable(ABOUTS, more(() => agent.list[0].page))
+    const agent = fakeAgent(answers)
+    const tools = createBrowserTools(agent)
+    await tools.call('open', { url: 'https://example.com/' })
+    const result = await tools.call('fill', { fields })
+    return { result, written: written(), page: agent.list[0].page }
+  }
+  const onSecond = (act) => (page) => ({ 'DOM.focus': ({ backendNodeId }) => { if (backendNodeId === 40) act(page()) } })
+  for (const leave of [
+    (page) => page.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false }),
+    (page) => page.emit('did-navigate'),
+    () => { throw new Error('No node with given id found') },
+    () => { throw new Error('Something unexpected') },
+  ]) {
+    const { result, written, page } = await run(onSecond(leave))
+    assert.equal(result.isError, true)
+    assert.match(result.content[0].text, /^Stopped at e3: .* Filled 1 of 2: e2, left as filled\.$/)
+    assert.deepEqual(written, ['first'])
+    assert.equal(page.sent('Accessibility.getFullAXTree').length, 1, 'no snapshot after')
+    assert.equal(page.sent('Runtime.releaseObjectGroup').length, 1)
+  }
+  // A page that only changes its address, as web apps do, or loads a frame
+  // is still the page.
+  for (const details of [{ isMainFrame: true, isSameDocument: true }, { isMainFrame: false }]) {
+    const { result, written } = await run(onSecond((page) => page.emit('did-start-navigation', details)))
+    text(result)
+    assert.deepEqual(written, ['first', 'second'])
+  }
 })
