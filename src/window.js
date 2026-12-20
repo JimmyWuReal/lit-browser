@@ -859,7 +859,7 @@ function createWindows({
         isPrivate,
         extensionItems: isPage && !isPrivate && tabOf(contents) ? profile.extensions.getContextMenuItems(contents, params) : [],
         // Only a tab's page can be added to a message.
-        agentName: isPage && tabOf(contents) ? chatPanel.agentName() : null,
+        agentName: isPage && tabOf(contents) && !tabOf(contents).agent ? chatPanel.agentName() : null,
       })
       // The page the menu opened on, which Ask is about: never one the tab
       // went to while the menu was open.
@@ -1264,7 +1264,7 @@ function createWindows({
 
     // The agent sidebar (src/chat-panel.js), at the pages' right.
     const chatPanel = createChatPanel({
-      win, profile, isPrivate, overlay, active, addTab, agentSetup, agents, bridge, changeSetting,
+      win, profile, isPrivate, overlay, tabs, active, addTab, agentSetup, agents, bridge, changeSetting,
       controls: () => controls,
       layout: () => { layout(); sync() },
       raise: () => { for (const view of Object.values(popups)) win.contentView.addChildView(view) },

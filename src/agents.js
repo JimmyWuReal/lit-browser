@@ -328,7 +328,6 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
       agent.window = null
       agent.last = null
     }
-    agent.isSigningIn = () => tools.paused()
     // Its calls run one at a time, in order.
     let queue = Promise.resolve()
     const session = createSession({

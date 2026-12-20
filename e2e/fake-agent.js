@@ -4,7 +4,7 @@
 // answers in Claude Code's stream JSON:
 //   "browse <url>"  opens <url> with Lit's browser tools, through the MCP
 //                   server it was given (--mcp-config), and says its title
-//   "wait"          answers nothing until it is stopped
+//   "wait"          updates its plan and waits to be stopped
 //   anything else   "You said: **<message>**"
 // `<command> auth status` (and `login status`) exits as LIT_FAKE_SIGNED_IN
 // says: 0 for the agents it names. `codex debug models` prints a catalog of
@@ -36,7 +36,14 @@ process.stdin.on('end', async () => {
   const session = option('--resume') ?? `session-${process.pid}`
   print({ type: 'system', subtype: 'init', session_id: session })
   const message = prompt.split('\n')[0]
-  if (message === 'wait') return setInterval(() => {}, 1000)
+  if (message === 'wait') {
+    for (const id of ['first', 'second']) {
+      const todos = [{ content: 'Read', status: id === 'first' ? 'in_progress' : 'completed' }, { content: 'Test <code>', status: id === 'first' ? 'pending' : 'in_progress' }]
+      print({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'TodoWrite', input: { todos } }] } })
+      print({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id }] } })
+    }
+    return setInterval(() => {}, 1000)
+  }
   print({ type: 'stream_event', event: { type: 'message_start', message: { id: 'm1' } } })
   const browse = /^(?:browse|finish) (\S+)/.exec(message)
   if (browse) {
