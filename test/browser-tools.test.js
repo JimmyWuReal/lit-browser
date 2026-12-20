@@ -233,8 +233,11 @@ test('a content change settles early, after the last change, and leaves no liste
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const action = tools.call('press', { key: 'Enter' })
   await new Promise(setImmediate)
-  page.debugger.emit('message', {}, 'DOM.childNodeInserted')
-  t.mock.timers.tick(60)
+  // In batches, past what a page with no reaction gets.
+  for (let batch = 0; batch < 6; batch++) {
+    page.debugger.emit('message', {}, 'DOM.childNodeInserted')
+    t.mock.timers.tick(60)
+  }
   page.debugger.emit('message', {}, 'DOM.characterDataModified')
   t.mock.timers.tick(60)
   await new Promise(setImmediate)

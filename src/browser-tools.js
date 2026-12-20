@@ -95,10 +95,10 @@ class ToolError extends Error {}
 const ANSWER_TIME = 10_000
 const LOAD_TIME = 15_000
 // And after an action (see settle): the page must stay unchanged once it has
-// reacted, it has to react at all, and requests it makes are waited for.
+// reacted, it has to react at all, and all of that may take.
 const QUIET_TIME = 100
 const SETTLE_TIME = 300
-const REQUEST_TIME = 2_000
+const REACTION_TIME = 2_000
 // What tells that a page reacted: its elements, their attributes, styles or
 // text changed. The protocol sends these once read has asked for the DOM.
 const DOM_CHANGE = /^DOM\.(childNode|characterData|attribute|inlineStyle)/
@@ -355,37 +355,31 @@ function createBrowserTools(agent) {
 
   // Does `action` on the page and waits for what comes of it: until a load
   // starts, or the requests it made are answered and the page has been still
-  // since. A page that shows no reaction gets SETTLE_TIME to, unless the
-  // action is `quiet`, one that seldom has any (typing, say). Nothing more
-  // is waited for once `elsewhere()`, a load the action began in another tab.
+  // since, though never longer than REACTION_TIME. A page that shows no
+  // reaction gets SETTLE_TIME to, unless the action is `quiet`, one that
+  // seldom has any (typing, say). Nothing more is waited for once
+  // `elsewhere()`, a load the action began in another tab.
   async function settle(page, action, quiet, elsewhere) {
     const events = page.debugger
     const requests = new Set()
     let reacted = quiet
     let finish = null
-    let still, idle, limit
-    const changed = () => {
-      reacted = true
-      if (!finish || requests.size) return
-      clearTimeout(still)
-      still = setTimeout(finish, QUIET_TIME)
-    }
+    let still, limit
+    // Starts the wait for stillness over, unless an answer is on its way.
     const wait = () => {
       clearTimeout(still)
-      clearTimeout(idle)
-      if (!finish || requests.size) return
-      idle = setTimeout(finish, SETTLE_TIME)
-      if (reacted) still = setTimeout(finish, QUIET_TIME)
+      if (finish && !requests.size) still = setTimeout(finish, reacted ? QUIET_TIME : SETTLE_TIME)
+    }
+    const changed = () => {
+      reacted = true
+      wait()
     }
     const heard = (_event, method, params) => {
       if (DOM_CHANGE.test(method)) changed()
       else if (method === 'Network.requestWillBeSent' && ANSWERING.has(params.type)) {
         requests.add(params.requestId)
         wait()
-      } else if (/^Network\.loading(Finished|Failed)$/.test(method) && requests.delete(params.requestId)) {
-        reacted = true
-        wait()
-      }
+      } else if (/^Network\.loading(Finished|Failed)$/.test(method) && requests.delete(params.requestId)) changed()
     }
     let gone = false
     const go = () => { gone = true; finish?.() }
@@ -400,11 +394,12 @@ function createBrowserTools(agent) {
       if (gone || elsewhere()) return
       await new Promise((resolve) => {
         finish = resolve
-        limit = setTimeout(resolve, REQUEST_TIME)
+        limit = setTimeout(resolve, REACTION_TIME)
         wait()
       })
     } finally {
-      for (const timer of [still, idle, limit]) clearTimeout(timer)
+      clearTimeout(still)
+      clearTimeout(limit)
       events.removeListener('message', heard)
       page.removeListener('did-start-navigation', started)
       page.removeListener('destroyed', go)
