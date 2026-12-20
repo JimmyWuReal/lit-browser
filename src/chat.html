@@ -82,6 +82,8 @@
     .icon-button:active { transform: scale(.94); }
     .icon-button:disabled { opacity: .35; cursor: default; background: transparent; transform: none; }
 
+    /* The agent's tasks, under the head, which the clock shows; its dot is
+       for one running, or answered, out of sight. */
     #history-button { position: relative; }
     #history-button[aria-expanded="true"] { color: var(--strong); background: var(--hover); }
     #history-button.has-update::after {
@@ -691,8 +693,8 @@
       document.getElementById('who-name').textContent = agent.name
       whoButton.classList.toggle('is-ready', isReady(agent))
       whoButton.classList.toggle('is-signed-out', agent.installed === true && agent.signedIn === false)
-      whoButton.classList.toggle('is-running', agent.running)
-      whoButton.title = agent.running ? `${agent.name} is answering` : agent.installed === false ? `${agent.name} isn’t installed` : agent.signedIn === false ? `${agent.name} isn’t signed in` : `${agent.name}. Click to pick another agent or model.`
+      whoButton.classList.toggle('is-running', state.running)
+      whoButton.title = state.running ? `${agent.name} is answering` : agent.installed === false ? `${agent.name} isn’t installed` : agent.signedIn === false ? `${agent.name} isn’t signed in` : `${agent.name}. Click to pick another agent or model.`
     }
 
     // What setting the agent up takes, if anything.
@@ -832,6 +834,7 @@
 
     const historyButton = document.getElementById('history-button')
     const historyPanel = document.getElementById('tasks')
+    // What was typed in each task left, by its id.
     const drafts = new Map()
 
     function showHistory(show) {
@@ -870,14 +873,15 @@
         open.onclick = () => {
           api.chatOpenTask(task.id)
           showHistory(false)
-          historyButton.focus()
+          ;(input.disabled ? historyButton : input).focus()
         }
         const action = el('button', 'task-action', task.running ? 'Stop' : 'Clear')
         action.classList.toggle('stop', task.running)
         action.setAttribute('aria-label', `${action.textContent} task ${task.title}`)
-        action.onclick = () => {
+        action.onclick = (event) => {
           if (task.running) api.chatStop(task.id)
-          else api.chatRemoveTask(task.id)
+          // Not the second click of a double-click on Stop, or on the row above.
+          else if (event.detail < 2) api.chatRemoveTask(task.id)
         }
         row.append(open, action)
         historyPanel.append(row)
@@ -1059,8 +1063,12 @@
     api.onChatState((next) => {
       const switched = state && state.task !== next.task
       if (switched) {
-        drafts.set(state.task, input.value)
-        input.value = drafts.get(next.task) ?? ''
+        // Left in its task, but New, or another agent, takes it along unless
+        // something is typed there already.
+        const typed = drafts.get(next.task) ?? ''
+        const carry = !typed && (next.agent !== state.agent || !next.messages.length)
+        drafts.set(state.task, carry ? '' : input.value)
+        if (!carry) input.value = typed
         fit()
       }
       for (const id of drafts.keys()) if (!next.taskIds.includes(id)) drafts.delete(id)
@@ -1096,11 +1104,7 @@
       // Keep a rejected draft and any edits made while waiting for main.
       const task = state.task
       const accepted = await api.chatAsk(draft, state.agent, state.model.id, state.attached?.id ?? null, task)
-      if (state.task !== task) {
-        if (accepted && drafts.get(task) === draft) drafts.delete(task)
-        return
-      }
-      if (!accepted || input.value !== draft) return
+      if (!accepted || state.task !== task || input.value !== draft) return
       input.value = ''
       fit()
       drawComposer()

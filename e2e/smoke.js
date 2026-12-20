@@ -2092,7 +2092,7 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   `)
   await waitFor(async () => (await chatState()).agent === 'codex' && !(await chatState()).checking, 'Codex to be chosen')
   assert.equal(await chat.executeJavaScript("document.getElementById('setup-title').textContent"), 'Sign in to Codex')
-  assert.equal(await chat.executeJavaScript('input.value'), '', 'Drafts stay with their tasks')
+  assert.equal(await chat.executeJavaScript('input.value'), 'Follow up')
   assert.deepEqual((await chatState()).tasks, [])
   assert.equal((await chatState()).messages.length, 0, 'Each agent has its own conversation')
   await chat.executeJavaScript("document.getElementById('set-up').click()")
@@ -2107,25 +2107,41 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await chat.executeJavaScript("window.lit.chatChoose('claude')")
   assert.equal((await waitFor(async () => (await chatState()).agent === 'claude' && chatState(), 'Claude Code again')).messages.length, 6)
 
+  // New keeps the task and takes the draft along; a message for the task
+  // left is refused.
   assert.equal(await chat.executeJavaScript('input.value'), 'Follow up')
   const first = (await chatState()).task
   const ui = (code) => chat.executeJavaScript(code)
   assert.equal(await ui("api.chatReset(); api.chatAsk('stale', state.agent, state.model.id, null, state.task)"), false)
   await waitFor(async () => (await chatState()).task !== first, 'a fresh task')
-  assert.equal(await ui('input.value'), '')
+  assert.equal(await ui('input.value'), 'Follow up')
+  // The new one runs on its own, going on while the first is on show again,
+  // and each has its draft.
   await ui("input.value = 'wait'; document.getElementById('composer').requestSubmit()")
   await waitFor(async () => runs().length === 4 && (await chatState()).running, 'another independent run')
   assert.ok(!runs()[3].args.includes('--resume'))
-  await ui("historyButton.click(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); document.activeElement.click()")
+  await ui("input.value = 'Later'; historyButton.click(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); document.activeElement.click()")
   await waitFor(async () => (await chatState()).task === first, 'the earlier task')
-  assert.equal(await ui('input.value'), 'Follow up')
+  assert.equal(await ui('input.value'), '')
+  assert.equal((await chatState()).running, false)
+  assert.equal(await ui("whoButton.classList.contains('is-running')"), false, 'The head is the task on show’s')
+  assert.equal(await ui("historyButton.classList.contains('has-update')"), true)
+  await ui("historyPanel.hidden && historyButton.click(); document.querySelectorAll('.task-open')[0].click()")
+  await waitFor(async () => (await ui('input.value')) === 'Later', 'its draft')
+  await ui("historyButton.click(); document.querySelectorAll('.task-open')[1].click()")
+  await waitFor(async () => (await chatState()).task === first, 'the earlier task again')
+  // Stopped from the list, it can then be cleared, but not by a double-click.
   await ui("historyButton.click(); historyPanel.querySelector('.stop').click()")
-  await waitFor(async () => (await chatState()).tasks[0].unseen, 'the background task to stop')
+  await waitFor(async () => !(await chatState()).tasks[0].running, 'the background task to stop')
+  assert.equal((await chatState()).tasks[0].unseen, false)
+  await ui("historyPanel.querySelector('.task-action').dispatchEvent(new MouseEvent('click', { detail: 2, bubbles: true }))")
+  assert.equal((await chatState()).tasks.length, 2)
   await ui("historyPanel.querySelector('.task-action').click()")
   await waitFor(async () => (await chatState()).tasks.length === 1, 'only the first task left')
   await ui("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
   assert.equal(await ui('historyPanel.hidden && document.activeElement === historyButton'), true)
-  await ui("document.getElementById('composer').requestSubmit()")
+  // The first goes on with its own session.
+  await ui("input.value = 'Follow up'; document.getElementById('composer').requestSubmit()")
   await waitFor(async () => runs().length === 5 && !(await chatState()).running && (await chatState()).messages.length === 8, 'the resumed reply')
   assert.ok(runs()[4].args.includes(`session-${runs()[0].pid}`))
 

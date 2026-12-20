@@ -1,10 +1,10 @@
 // A window's agent sidebar: src/chat.html in a view at the right of its
 // pages, where the person chats with Claude Code or Codex (src/chat.js).
-// It keeps the window's tasks, conversations with an agent to switch
-// between (src/chat-tasks.js), each going on out of sight, and switching
-// agents and back finds the agent's selected task. It runs the agents: each
-// message is one run, in the Working folder setting's folder, told the page on show only when
-// the person adds it to that message (the paperclip, or Ask in a page's
+// It keeps the window's tasks with each agent (src/chat-tasks.js), which
+// go on out of sight, and the one selected for each, so switching agents
+// and back loses neither. It runs the agents: each message is one run, in
+// the Working folder setting's folder, told the page on show only when the
+// person adds it to that message (the paperclip, or Ask in a page's
 // right-click menu): the text they selected on it, or else its text, read
 // from their tab (src/page-text.js). And, while Let agents browse for you
 // is on, with Lit's browser tools by a door of the run's own
@@ -52,8 +52,9 @@ const shareable = (tab) => (tab && /^https?:/i.test(tab.url) && !tab.error ? { t
 function createChatPanel({ win, profile, isPrivate, overlay, controls, active, addTab, layout, raise, focusPage, agentSetup, agents, bridge, changeSetting }) {
   let view = null
   let shown = false
-  // Each agent remembers its selected task. Runs are keyed by task id,
-  // with a null handle until the process starts.
+  // The window's tasks with each agent, and those of the one chatted with.
+  // Runs, while they answer, by their task's id: { conversation, handle,
+  // door }, the handle null until it starts.
   const histories = Object.fromEntries(Object.keys(chat.AGENTS).map((id) => [id, chatTasks.create(id)]))
   let tasks = histories[profile.settings.chatAgent]
   const runs = new Map()
@@ -76,7 +77,7 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
   let attachCount = 0
 
   const settings = () => profile.settings
-  // The agent chatted with: the current task's.
+  // The agent chatted with.
   const agentNow = () => tasks.current.agent
   const browsing = () => settings().chatBrowsing
   const page = () => shareable(active())
@@ -358,7 +359,8 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
         chat.apply(conversation, event)
         if (event.type === 'done') {
           if (mine()) runs.delete(conversation.id)
-          conversation.unseen = conversation !== tasks.current
+          // One the person stopped has nothing new to see.
+          conversation.unseen = !event.stopped && conversation !== tasks.current
           door?.close()
           // An error may be that it isn't signed in (any more).
           if (reply.error) check()
@@ -412,24 +414,25 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     stopAll() {
       for (const id of [...runs.keys()]) stop(id)
     },
+    // A new task with the current agent. The others stay, going on if they
+    // were, and the page added goes with the new one.
     reset() {
       tasks.reset()
-      detach()
+      send()
     },
+    // Back to one of the current agent's tasks. The page added was for the
+    // task left, so it is taken out.
     openTask(id) {
       if (id !== tasks.current.id && tasks.open(id)) detach()
     },
+    // Forgets a task, unless it is running.
     removeTask(id) {
-      const selected = tasks.current.id === id
-      if (!tasks.remove(id)) return
-      if (selected) detach()
-      else send()
+      if (tasks.remove(id)) send()
     },
     choose(id) {
       if (!Object.hasOwn(histories, id) || id === agentNow()) return
       tasks = histories[id]
       tasks.current.unseen = false
-      detach()
       // New windows start with it too.
       if (settings().chatAgent !== id) changeSetting(profile, 'chatAgent', id)
       if (!ready(id)) check(Boolean(status))

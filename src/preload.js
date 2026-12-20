@@ -216,9 +216,9 @@ contextBridge.exposeInMainWorld('lit', {
   },
   // For the agent sidebar only (src/chat.html). State is { agent, agents:
   // [{ id, name, installed, signedIn, running, model, models }], checking,
-  // problem, browsing, model, page, attached, task, tasks, full, taskIds, messages,
-  // running }: the agent chatted with; each agent, `installed` and `signedIn` null while not
-  // yet known (signedIn also when it couldn't say), its model setting
+  // problem, browsing, model, page, attached, task, tasks, full, taskIds,
+  // messages, running }: the agent chatted with; each agent, `installed`
+  // and `signedIn` null while not yet known (signedIn also when it couldn't say), its model setting
   // ('' for its own default) and the models it offers ([{ id, name,
   // note? }], null until it has said); whether they are being looked
   // for; why setting one up failed, or null; whether agents may browse;
@@ -226,9 +226,11 @@ contextBridge.exposeInMainWorld('lit', {
   // default; the page on show that can go with a message, { title, url },
   // or null; whether it goes with the next one, { id, quote } (`quote` an
   // excerpt of the text selected on it, or null for its whole text), or
-  // null; the selected task id, this agent's tasks in order of last send
-  // ([{ id, title, running, unseen }]), whether all slots are running,
-  // live ids for draft cleanup, and the selected conversation (src/chat.js).
+  // null; the id of the task on show; the agent's tasks, the last messaged
+  // first ([{ id, title, running, unseen }]); whether they are all running,
+  // with no room for a new one; the ids of every agent's tasks, whose drafts
+  // the page keeps; and the conversation on show (see conversation in
+  // src/chat.js).
   onChatState: (callback) => on('chat-state', callback),
   onChatFocus: (callback) => ipcRenderer.on('chat-focus', () => callback()),
   // Sends `text` in the task `task` (the state's task; null for whichever
