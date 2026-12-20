@@ -2131,9 +2131,11 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await ui("historyButton.click(); document.querySelectorAll('.task-open')[1].click()")
   await waitFor(async () => (await chatState()).task === first, 'the earlier task again')
   // Stopped from the list, it can then be cleared, but not by a double-click.
-  await ui("historyButton.click(); historyPanel.querySelector('.stop').click()")
+  // Focus stays on the other row's Clear meanwhile.
+  await ui("historyButton.click(); document.querySelectorAll('.task-action')[1].focus(); historyPanel.querySelector('.stop').click()")
   await waitFor(async () => !(await chatState()).tasks[0].running, 'the background task to stop')
   assert.equal((await chatState()).tasks[0].unseen, false)
+  assert.equal(await ui("document.activeElement === document.querySelectorAll('.task-action')[1]"), true)
   await ui("historyPanel.querySelector('.task-action').dispatchEvent(new MouseEvent('click', { detail: 2, bubbles: true }))")
   assert.equal((await chatState()).tasks.length, 2)
   await ui("historyPanel.querySelector('.task-action').click()")
@@ -2144,6 +2146,13 @@ test('the agent sidebar chats with an agent on the Mac, which can browse beside 
   await ui("input.value = 'Follow up'; document.getElementById('composer').requestSubmit()")
   await waitFor(async () => runs().length === 5 && !(await chatState()).running && (await chatState()).messages.length === 8, 'the resumed reply')
   assert.ok(runs()[4].args.includes(`session-${runs()[0].pid}`))
+  // Cleared while on show, its draft and the page added go with it.
+  await ui("input.value = 'Gone'; document.getElementById('attach').click()")
+  await waitFor(async () => (await chatState()).attached, 'the page to be added')
+  await ui("historyButton.click(); historyPanel.querySelector('.task-action').click()")
+  await waitFor(async () => (await chatState()).tasks.length === 0, 'it to be cleared')
+  assert.equal(await ui('input.value'), '')
+  assert.equal((await chatState()).attached, null)
 
   // Closing it gives the pages their room back.
   await chat.executeJavaScript('window.lit.chatClose()')

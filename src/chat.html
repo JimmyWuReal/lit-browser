@@ -858,7 +858,8 @@
       const key = JSON.stringify([state.task, state.tasks])
       if (key === historyPanel.dataset.drawn) return
       historyPanel.dataset.drawn = key
-      const focused = document.activeElement.closest('.task')
+      const focused = document.activeElement.closest('.task button')
+      const focusedId = focused?.closest('.task').dataset.id
       const heading = state.tasks.length ? `${current().name} tasks` : 'No tasks yet'
       historyPanel.replaceChildren(el('h3', '', heading))
       for (const task of state.tasks) {
@@ -887,8 +888,11 @@
         historyPanel.append(row)
       }
       if (focused) {
-        const row = historyPanel.querySelector(`[data-id="${focused.dataset.id}"] .task-open`)
-        ;(row ?? historyPanel.querySelector('.task-open') ?? historyButton).focus()
+        // The same button again, but never a Clear that was Stop, which a
+        // second press would hit.
+        const buttons = [...historyPanel.querySelectorAll(`[data-id="${focusedId}"] button`)]
+        const same = buttons.find((button) => button.className === focused.className)
+        ;(same ?? buttons[0] ?? historyPanel.querySelector('.task-open') ?? historyButton).focus()
       }
     }
 
@@ -1064,9 +1068,9 @@
       const switched = state && state.task !== next.task
       if (switched) {
         // Left in its task, but New, or another agent, takes it along unless
-        // something is typed there already.
+        // something is typed there already. A task cleared takes its own with it.
         const typed = drafts.get(next.task) ?? ''
-        const carry = !typed && (next.agent !== state.agent || !next.messages.length)
+        const carry = !typed && next.taskIds.includes(state.task) && (next.agent !== state.agent || !next.messages.length)
         drafts.set(state.task, carry ? '' : input.value)
         if (!carry) input.value = typed
         fit()

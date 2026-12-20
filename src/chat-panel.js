@@ -425,9 +425,12 @@ function createChatPanel({ win, profile, isPrivate, overlay, controls, active, a
     openTask(id) {
       if (id !== tasks.current.id && tasks.open(id)) detach()
     },
-    // Forgets a task, unless it is running.
+    // Forgets a task, unless it is running, and the page added for it.
     removeTask(id) {
-      if (tasks.remove(id)) send()
+      const selected = id === tasks.current.id
+      if (!tasks.remove(id)) return
+      if (selected) detach()
+      else send()
     },
     choose(id) {
       if (!Object.hasOwn(histories, id) || id === agentNow()) return
