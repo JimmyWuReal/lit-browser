@@ -49,7 +49,6 @@ const FAKE_ANSWERS = {
   'DOM.getDocument': { root: { nodeName: '#document', backendNodeId: 1, children: [] } },
   'DOM.getContentQuads': { quads: [[10, 20, 30, 20, 30, 40, 10, 40]] },
   'Page.getLayoutMetrics': { cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } },
-  'DOM.getNodeForLocation': { backendNodeId: 30 },
   'DOM.resolveNode': ({ backendNodeId }) => ({ object: { objectId: `object-${backendNodeId}` } }),
   'Runtime.callFunctionOn': { result: { value: { ready: true } } },
 }
@@ -153,8 +152,7 @@ test('click lands in the middle of the element, by its ref', async () => {
 
 test('a click on an element under another is refused, saying what is over it', async () => {
   const agent = fakeAgent({
-    'DOM.getNodeForLocation': { backendNodeId: 99 },
-    'Runtime.callFunctionOn': { result: { value: '<div class="cookie-banner">' } },
+    'Runtime.callFunctionOn': { result: { value: { over: '<div class="cookie-banner">' } } },
   })
   const tools = createBrowserTools(agent)
   await tools.call('open', { url: 'https://example.com/' })
@@ -165,7 +163,7 @@ test('a click on an element under another is refused, saying what is over it', a
   // the button never went down.
   assert.deepEqual(agent.list[0].page.sent('Input.dispatchMouseEvent').map(({ type }) => type), ['mouseMoved'])
   // Nor does it where Lit can't tell what is there.
-  const unknown = fakeAgent({ 'DOM.getNodeForLocation': () => { throw new Error('No node found at given location') } })
+  const unknown = fakeAgent({ 'Runtime.callFunctionOn': { result: {}, exceptionDetails: {} } })
   const blind = createBrowserTools(unknown)
   await blind.call('open', { url: 'https://example.com/' })
   const refused = await blind.call('click', { ref: 'e2' })
@@ -383,7 +381,7 @@ test('refs go as the page goes to another document, before or during an action',
   assert.match(text(await tools.call('snapshot')), /button "Go" \[ref=e5\]/)
   page.debugger.sendCommand = new Proxy(page.debugger.sendCommand, {
     apply(target, self, args) {
-      if (args[0] === 'DOM.getNodeForLocation') page.emit('did-navigate')
+      if (args[0] === 'Runtime.callFunctionOn') page.emit('did-navigate')
       return Reflect.apply(target, self, args)
     },
   })
@@ -509,7 +507,7 @@ test('a tab taken off the web while a tool works in it gives the agent nothing o
   assert.equal(shot.isError, true)
   assert.equal(shot.content[0].type, 'text')
   // And a click's button never goes down on it.
-  const clicking = fakeAgent({ 'DOM.getNodeForLocation': () => { clicking.list[0].page.url = file; return { backendNodeId: 30 } } })
+  const clicking = fakeAgent({ 'Runtime.callFunctionOn': () => { clicking.list[0].page.url = file; return { result: { value: { ready: true } } } } })
   const clicker = createBrowserTools(clicking)
   await clicker.call('open', { url: 'https://example.com/' })
   assert.equal((await clicker.call('click', { ref: 'e2' })).isError, true)

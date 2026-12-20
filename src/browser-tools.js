@@ -222,18 +222,20 @@ const HOLDS_FOCUS = `function () {
   return { ready: this.isConnected && Boolean(active) && (active === this || this.contains(active)) }
 }`
 
-// Run in the element a click is meant for, given what is at the point it
-// would land: null when that is it or inside it, 'gone' when the element
-// has left the page (as a page may swap it for another), else what is in
-// the way, as its tag with its id and classes, and nothing of its other
-// attributes or what is in it (a value there could be a password).
-const COVERED_BY = `function (hit) {
-  if (!this.isConnected) return 'gone'
-  for (let node = hit; node; node = node.parentNode || node.host) if (node === this) return null
-  const element = hit && (hit.nodeType === 1 ? hit : hit.parentElement)
-  if (!element) return 'something else'
-  const named = ['id', 'class'].filter((name) => element.getAttribute(name)).map((name) => ' ' + name + '=' + JSON.stringify(element.getAttribute(name).slice(0, 80)))
-  return '<' + element.localName + named.join('') + '>'
+// Run in the element a click is meant for, with the point it would land on,
+// just before the button goes down: answers { ready } when what is there is
+// it or inside it, { gone } when it has left the page (as a page may swap
+// it for another), else what is in the way as { over }: its tag with its id
+// and classes, and nothing of its other attributes or what is in it (a
+// value there could be a password). The element's own root is asked, as a
+// document only sees the host of a shadow root.
+const AT_POINT = `function (x, y) {
+  if (!this.isConnected) return { gone: true }
+  const hit = this.getRootNode().elementFromPoint(x, y)
+  if (!hit) return {}
+  for (let node = hit; node; node = node.parentNode || node.host) if (node === this) return { ready: true }
+  const named = ['id', 'class'].filter((name) => hit.getAttribute(name)).map((name) => ' ' + name + '=' + JSON.stringify(hit.getAttribute(name).slice(0, 80)))
+  return { over: '<' + hit.localName + named.join('') + '>' }
 }`
 
 function createBrowserTools(agent) {
@@ -473,17 +475,15 @@ function createBrowserTools(agent) {
     const x = Math.round(point.x)
     const y = Math.round(point.y)
     const mouse = (type) => cdp(document, 'Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 })
+    const { object: element } = await cdp(document, 'DOM.resolveNode', { backendNodeId })
     await painted(document)
     await mouse('mouseMoved')
     await painted(document)
-    const hit = await cdp(document, 'DOM.getNodeForLocation', { x, y, includeUserAgentShadowDOM: true }).catch(() => null)
-    if (!hit?.backendNodeId) throw new ToolError('Lit couldn’t tell what is at that element’s middle, so it didn’t click. Take a new snapshot.')
-    if (hit.backendNodeId !== backendNodeId) {
-      const [target, over] = await Promise.all([backendNodeId, hit.backendNodeId].map((id) => cdp(document, 'DOM.resolveNode', { backendNodeId: id })))
-      const { result } = await cdp(document, 'Runtime.callFunctionOn', { objectId: target.object.objectId, functionDeclaration: COVERED_BY, arguments: [{ objectId: over.object.objectId }], returnByValue: true })
-      if (result?.value === 'gone') throw new ToolError('That element is no longer on the page. Take a new snapshot.')
-      if (result?.value) throw new ToolError(`Something else is over that element and would take the click: ${result.value}`)
-    }
+    const { result } = await cdp(document, 'Runtime.callFunctionOn', { objectId: element.objectId, functionDeclaration: AT_POINT, arguments: [{ value: x }, { value: y }], returnByValue: true })
+    const { ready, gone, over } = result?.value ?? {}
+    if (gone) throw new ToolError('That element is no longer on the page. Take a new snapshot.')
+    if (over) throw new ToolError(`Something else is over that element and would take the click: ${over}`)
+    if (!ready) throw new ToolError('Lit couldn’t tell what is at that element’s middle, so it didn’t click. Take a new snapshot.')
     await mouse('mousePressed')
     if (documents.get(document.page) === document) await mouse('mouseReleased')
   }

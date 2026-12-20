@@ -1868,6 +1868,11 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     // Click, by ref.
     const clicked = textOf(await client.call('click', { ref: refOf(opened, 'button "Add one"') }))
     assert.match(clicked, /Count: 1/)
+    // And further down the page than it shows, once scrolled to.
+    const agentPage = await pageAt(`${base}/agent`)
+    await agentPage.executeJavaScript("document.querySelector('button').style.marginTop = '3000px', null")
+    assert.match(textOf(await client.call('click', { ref: refOf(clicked, 'button "Add one"') })), /Count: 2/)
+    assert.ok(await agentPage.executeJavaScript('scrollY') > 0)
     // Something over an element keeps the click from it.
     const covered = await client.call('click', { ref: refOf(clicked, 'button "Covered"') })
     assert.equal(covered.isError, true)
