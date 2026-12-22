@@ -1811,6 +1811,10 @@ test('an unpacked extension loads from its folder at launch and from Settings, r
     state = await call('reloadExtension', mine)
     assert.equal(at(mine).version, '1.1.0')
     assert.equal(at(mine).id, loaded.id)
+    // Chromium's own reasons come without the folder, which Settings shows.
+    write(mine, { ...loaded.manifest, version: '1.1.1', options_page: 'missing.html' })
+    state = await call('reloadExtension', mine)
+    assert.equal(state.error, 'Could not load options page \'missing.html\'.')
     write(mine, '{ broken')
     state = await call('reloadExtension', mine)
     assert.equal(state.error, 'Its manifest.json isn’t valid JSON.')

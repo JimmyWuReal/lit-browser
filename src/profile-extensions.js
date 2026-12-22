@@ -306,7 +306,8 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
       await profile.session.extensions.loadExtension(folder)
       return null
     } catch (error) {
-      return error?.message || 'Couldn’t load the extension.'
+      // Chromium's reason, without the folder Settings already shows.
+      return String(error?.message || '').replace(/^Loading extension at .* failed with: /s, '') || 'Couldn’t load the extension.'
     }
   }
 
