@@ -325,13 +325,24 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
     }
   }
 
+  // Runs `work` once the profile's unpacked changes before it (loading at
+  // launch, Load Unpacked, reloading, a confirmed removal) are done, so one
+  // can't land in the middle of another. Answers what `work` does.
+  function queued(profile, work) {
+    const next = (profile.unpackedQueue || Promise.resolve()).then(work)
+    profile.unpackedQueue = next.catch(() => {})
+    return next
+  }
+
   // At launch, the profile's unpacked folders, one at a time.
-  async function loadUnpackedFolders(profile) {
-    for (const folder of profile.unpacked) {
-      if (profile.deleted) return
-      const error = await loadFolder(profile, folder)
-      if (error) profile.unpackedErrors.set(folder, error)
-    }
+  function loadUnpackedFolders(profile) {
+    return queued(profile, async () => {
+      for (const folder of profile.unpacked) {
+        if (profile.deleted) return
+        const error = await loadFolder(profile, folder)
+        if (error) profile.unpackedErrors.set(folder, error)
+      }
+    })
   }
 
   // Saves the unpacked folders; answers whether it could.
@@ -351,22 +362,28 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
   async function loadUnpacked(win, profile) {
     const options = { title: 'Load Unpacked Extension', buttonLabel: 'Load', properties: ['openDirectory'] }
     const { canceled, filePaths } = await (win && !win.isDestroyed() ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options))
-    if (canceled || !filePaths?.length || profile.deleted) return
+    if (canceled || !filePaths?.length) return
     const folder = path.resolve(filePaths[0])
-    if (profile.unpacked.includes(folder)) return reloadUnpacked(profile, folder)
     if (!isUnpacked(profile, folder)) return 'That folder holds an extension added from the store.'
-    const error = await loadFolder(profile, folder)
-    if (error) return error
-    if (!saveUnpacked(profile, [...profile.unpacked, folder])) {
-      const loaded = loadedFrom(profile, folder)
-      if (loaded) profile.unloadExtension(loaded.id)
-      return 'Couldn’t save the extension, so it wasn’t loaded.'
-    }
+    return queued(profile, async () => {
+      if (profile.deleted) return
+      if (profile.unpacked.includes(folder)) return reload(profile, folder)
+      const error = await loadFolder(profile, folder)
+      if (error) return error
+      if (!saveUnpacked(profile, [...profile.unpacked, folder])) {
+        const loaded = loadedFrom(profile, folder)
+        if (loaded) profile.unloadExtension(loaded.id)
+        return 'Couldn’t save the extension, so it wasn’t loaded.'
+      }
+    })
   }
 
   // Loads an unpacked folder again, picking up what changed in it. If it
   // no longer loads, it stays listed with why, to reload once mended.
-  async function reloadUnpacked(profile, folder) {
+  function reloadUnpacked(profile, folder) {
+    return queued(profile, () => reload(profile, folder))
+  }
+  async function reload(profile, folder) {
     if (!profile.unpacked.includes(folder) || profile.deleted) return
     const loaded = loadedFrom(profile, folder)
     if (loaded) {
@@ -678,16 +695,27 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
       detail: folder ? `It stops running and is removed from ${from}. Its folder stays where it is.` : `It stops running and is removed from ${from}.`,
     })
     if (response !== 0 || profile.deleted) return
+    // An unpacked one, once a reload under way is done, as whatever is then
+    // loaded from its folder.
     if (folder) {
-      if (!saveUnpacked(profile, profile.unpacked.filter((each) => each !== folder))) return 'Couldn’t remove the extension.'
-      profile.unpackedErrors.delete(folder)
-      if (!extension) return
-      profile.unloadExtension(extension.id)
-    } else {
-      await profile.extensionUpdate
+      return queued(profile, async () => {
+        if (!profile.unpacked.includes(folder) || profile.deleted) return
+        if (!saveUnpacked(profile, profile.unpacked.filter((each) => each !== folder))) return 'Couldn’t remove the extension.'
+        profile.unpackedErrors.delete(folder)
+        const loaded = loadedFrom(profile, folder)
+        if (!loaded) return
+        profile.unloadExtension(loaded.id)
+        try {
+          await profile.extensionRequests.forget(loaded.id)
+          await profile.userScripts.forget(loaded.id)
+        } catch {
+          return 'Couldn’t remove the extension.'
+        }
+      })
     }
+    await profile.extensionUpdate
     try {
-      if (!folder) await webStore.uninstallExtension(extension.id, { session: profile.session, extensionsPath: profile.extensionsPath })
+      await webStore.uninstallExtension(extension.id, { session: profile.session, extensionsPath: profile.extensionsPath })
       await profile.extensionRequests.forget(extension.id)
       await profile.userScripts.forget(extension.id)
     } catch {

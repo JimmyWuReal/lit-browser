@@ -1832,6 +1832,13 @@ test('an unpacked extension loads from its folder at launch and from Settings, r
     // and leaves its folder be.
     let asked = null
     dialog.showMessageBox = async (_win, options) => { asked = options; return { response: 0 } }
+    // A removal confirmed while a reload is under way waits for it, then
+    // removes what loaded.
+    await Promise.all([call('reloadExtension', mine), call('removeExtension', mine)])
+    assert.ok(!at(mine))
+    assert.deepEqual(saved(), [unpackedAtLaunch.folder, unpackedGone])
+    choose(mine)
+    assert.equal((await call('loadUnpackedExtension')).error, undefined)
     state = await call('removeExtension', at(mine).id)
     assert.equal(asked.message, 'Remove “Lit Mine”?')
     assert.match(asked.detail, /Its folder stays where it is/)
