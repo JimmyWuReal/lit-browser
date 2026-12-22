@@ -339,6 +339,10 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
     return next
   }
 
+  // Tells the profile's open Settings of a change to its unpacked
+  // extensions that no extension event announces (one that didn't load).
+  const listChanged = (profile) => { for (const controls of windowsOf(profile)) controls.extensionsChanged() }
+
   // At launch, the profile's unpacked folders, one at a time.
   function loadUnpackedFolders(profile) {
     return queued(profile, async () => {
@@ -347,9 +351,7 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
         const error = await loadFolder(profile, folder)
         if (error) profile.unpackedErrors.set(folder, error)
       }
-      // Settings, if open, lists those that didn't load, which no extension
-      // event announces.
-      if (profile.unpackedErrors.size) for (const controls of windowsOf(profile)) controls.extensionsChanged()
+      if (profile.unpackedErrors.size) listChanged(profile)
     })
   }
 
@@ -400,8 +402,12 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
       for (const key of extensionIcons.keys()) if (key.startsWith(`${loaded.id}@`)) extensionIcons.delete(key)
     }
     const error = await loadFolder(profile, folder)
-    if (error) profile.unpackedErrors.set(folder, error)
-    else profile.unpackedErrors.delete(folder)
+    if (error) {
+      profile.unpackedErrors.set(folder, error)
+      listChanged(profile)
+    } else {
+      profile.unpackedErrors.delete(folder)
+    }
     return error || undefined
   }
 
@@ -716,6 +722,7 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
         const id = loaded?.id || (remembered && !profile.session.extensions.getExtension(remembered) ? remembered : null)
         profile.unpackedIds.delete(folder)
         if (loaded) profile.unloadExtension(loaded.id)
+        else listChanged(profile)
         if (!id) return
         try {
           await profile.extensionRequests.forget(id)
