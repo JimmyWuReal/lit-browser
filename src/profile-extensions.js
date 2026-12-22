@@ -55,18 +55,20 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
     profile.unpackedErrors = new Map()
     profile.unpackedIds = new Map()
     // Anything else that removes an unpacked extension (the Web Store page's
-    // Remove, for one whose key gives a listed id) removes it from Lit, so it
-    // doesn't come back at launch. Lit's own reload and remove unload it
-    // with `unloadExtension`, which keeps its folder listed.
+    // Remove, for one whose key gives a listed id) removes it from Lit as
+    // Settings does, so it doesn't come back at launch; if Lit can't save
+    // that, it stays. Lit's own reload and remove unload it with
+    // `unloadExtension`, which keeps its folder listed.
     const extensions = ses.extensions
     profile.unloadExtension = extensions.removeExtension.bind(extensions)
     extensions.removeExtension = (id) => {
       const extension = extensions.getExtension(id)
-      if (extension && isUnpacked(profile, extension.path) && !profile.deleted) {
-        saveUnpacked(profile, profile.unpacked.filter((each) => each !== extension.path))
-        profile.unpackedErrors.delete(extension.path)
-      }
-      return profile.unloadExtension(id)
+      if (!extension || !isUnpacked(profile, extension.path) || profile.deleted) return profile.unloadExtension(id)
+      if (!saveUnpacked(profile, profile.unpacked.filter((each) => each !== extension.path))) throw new Error('Couldn’t remove the extension.')
+      profile.unpackedErrors.delete(extension.path)
+      profile.unpackedIds.delete(extension.path)
+      profile.unloadExtension(id)
+      Promise.all([profile.extensionRequests.forget(id), profile.userScripts.forget(id)]).catch(() => {})
     }
     // The library and Lit each follow extensions loading and unloading, once
     // per profile: more listeners than Node's default of 10 before it warns of
@@ -709,7 +711,9 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
         if (!saveUnpacked(profile, profile.unpacked.filter((each) => each !== folder))) return 'Couldn’t remove the extension.'
         profile.unpackedErrors.delete(folder)
         const loaded = loadedFrom(profile, folder)
-        const id = loaded?.id || profile.unpackedIds.get(folder)
+        // Not an id another extension has since loaded with (its store version).
+        const remembered = profile.unpackedIds.get(folder)
+        const id = loaded?.id || (remembered && !profile.session.extensions.getExtension(remembered) ? remembered : null)
         profile.unpackedIds.delete(folder)
         if (loaded) profile.unloadExtension(loaded.id)
         if (!id) return

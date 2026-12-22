@@ -1866,8 +1866,11 @@ test('an unpacked extension loads from its folder at launch and from Settings, r
     assert.deepEqual(saved(), [unpackedAtLaunch.folder])
     // Removed some other way (the Web Store page's Remove), it is forgotten
     // too, so it doesn't come back at launch.
+    const launchKept = ['Extension Rules', 'Extension Scripts'].map((name) => path.join(userData, name, `${unpackedAtLaunch.id}.json`))
+    for (const file of launchKept) fs.writeFileSync(file, '[]')
     extensions.removeExtension(unpackedAtLaunch.id)
     assert.deepEqual(saved(), [])
+    await waitFor(() => launchKept.every((file) => !fs.existsSync(file)), 'what it kept to go')
     assert.ok(fs.existsSync(path.join(unpackedAtLaunch.folder, 'manifest.json')))
   } finally {
     dialog.showOpenDialog = pick
