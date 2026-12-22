@@ -1849,6 +1849,21 @@ test('an unpacked extension loads from its folder at launch and from Settings, r
     assert.deepEqual(unpackedOf(state).map(({ folder }) => folder), [unpackedAtLaunch.folder])
     assert.deepEqual(saved(), [unpackedAtLaunch.folder])
     await waitFor(async () => !(await inToolbar(win, "[...document.querySelectorAll('.extension-action')].some((each) => each.title === 'Lit Mine')")), 'its button to go')
+    // One removed while broken still takes what it kept (its rules and user
+    // scripts), by the id it last loaded with.
+    choose(mine)
+    assert.equal((await call('loadUnpackedExtension')).error, undefined)
+    const mineId = at(mine).id
+    write(mine, '{ broken')
+    assert.ok((await call('reloadExtension', mine)).error)
+    const kept = ['Extension Rules', 'Extension Scripts'].map((name) => path.join(userData, name, `${mineId}.json`))
+    for (const file of kept) {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, '[]')
+    }
+    await call('removeExtension', mine)
+    for (const file of kept) assert.ok(!fs.existsSync(file), file)
+    assert.deepEqual(saved(), [unpackedAtLaunch.folder])
     // Removed some other way (the Web Store page's Remove), it is forgotten
     // too, so it doesn't come back at launch.
     extensions.removeExtension(unpackedAtLaunch.id)

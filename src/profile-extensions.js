@@ -48,10 +48,12 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
     const ses = profile.session
     profile.extensionsPath = path.join(profile.folder, extensionStore.FOLDER)
     profile.approvedInstalls = new Map()
-    // The folders loaded unpacked, as saved, and why each that didn't load
-    // couldn't, by folder.
+    // The folders loaded unpacked, as saved; why each that didn't load
+    // couldn't, by folder; and the id each had when it last loaded, to clear
+    // what it kept (its rules and user scripts) when removed while broken.
     profile.unpacked = extensionStore.loadUnpacked(profile.files[extensionStore.UNPACKED_FILE])
     profile.unpackedErrors = new Map()
+    profile.unpackedIds = new Map()
     // Anything else that removes an unpacked extension (the Web Store page's
     // Remove, for one whose key gives a listed id) removes it from Lit, so it
     // doesn't come back at launch. Lit's own reload and remove unload it
@@ -317,7 +319,8 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
     const other = id && profile.session.extensions.getExtension(id)
     if (other && other.path !== folder) return `It has the same ID as “${extensionStore.describe(other).name}”, which is already added.`
     try {
-      await profile.session.extensions.loadExtension(folder)
+      const extension = await profile.session.extensions.loadExtension(folder)
+      profile.unpackedIds.set(folder, extension.id)
       return null
     } catch (error) {
       // Chromium's reason, without the folder Settings already shows.
@@ -342,6 +345,9 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
         const error = await loadFolder(profile, folder)
         if (error) profile.unpackedErrors.set(folder, error)
       }
+      // Settings, if open, lists those that didn't load, which no extension
+      // event announces.
+      if (profile.unpackedErrors.size) for (const controls of windowsOf(profile)) controls.extensionsChanged()
     })
   }
 
@@ -696,18 +702,20 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
     })
     if (response !== 0 || profile.deleted) return
     // An unpacked one, once a reload under way is done, as whatever is then
-    // loaded from its folder.
+    // loaded from its folder, or (broken) by the id it last loaded with.
     if (folder) {
       return queued(profile, async () => {
         if (!profile.unpacked.includes(folder) || profile.deleted) return
         if (!saveUnpacked(profile, profile.unpacked.filter((each) => each !== folder))) return 'Couldn’t remove the extension.'
         profile.unpackedErrors.delete(folder)
         const loaded = loadedFrom(profile, folder)
-        if (!loaded) return
-        profile.unloadExtension(loaded.id)
+        const id = loaded?.id || profile.unpackedIds.get(folder)
+        profile.unpackedIds.delete(folder)
+        if (loaded) profile.unloadExtension(loaded.id)
+        if (!id) return
         try {
-          await profile.extensionRequests.forget(loaded.id)
-          await profile.userScripts.forget(loaded.id)
+          await profile.extensionRequests.forget(id)
+          await profile.userScripts.forget(id)
         } catch {
           return 'Couldn’t remove the extension.'
         }
