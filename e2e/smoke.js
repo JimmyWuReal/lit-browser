@@ -1842,6 +1842,11 @@ test('an unpacked extension loads from its folder at launch and from Settings, r
     assert.deepEqual(unpackedOf(state).map(({ folder }) => folder), [unpackedAtLaunch.folder])
     assert.deepEqual(saved(), [unpackedAtLaunch.folder])
     await waitFor(async () => !(await inToolbar(win, "[...document.querySelectorAll('.extension-action')].some((each) => each.title === 'Lit Mine')")), 'its button to go')
+    // Removed some other way (the Web Store page's Remove), it is forgotten
+    // too, so it doesn't come back at launch.
+    extensions.removeExtension(unpackedAtLaunch.id)
+    assert.deepEqual(saved(), [])
+    assert.ok(fs.existsSync(path.join(unpackedAtLaunch.folder, 'manifest.json')))
   } finally {
     dialog.showOpenDialog = pick
     dialog.showMessageBox = ask
