@@ -107,13 +107,14 @@ let currentProfile
 // - folder: where its files are, its new tab background among them; and
 //   background, that image as read last (see backgroundOf).
 // - extensions: its Chrome extensions (see setUpExtensions), and
-//   extensionsPath, the folder they are installed in.
+//   extensionsPath, the folder they are installed in; unpacked, the folders
+//   loaded unpacked, with unpackedErrors.
 // `deleted` is set once it is deleted, when nothing of it is saved any more.
 // Its id never changes; its name and color follow the saved list.
 function openProfile({ id, name, color }) {
   const folder = profileStore.folder(app.getPath('userData'), id)
   const partition = profileStore.partition(id)
-  const files = Object.fromEntries(['settings', 'zoom', 'permissions', 'passwords', 'autofill', 'history', 'bookmarks', 'tiles', 'quick-search', 'extension-shortcuts'].map((file) => [file, path.join(folder, `${file}.json`)]))
+  const files = Object.fromEntries(['settings', 'zoom', 'permissions', 'passwords', 'autofill', 'history', 'bookmarks', 'tiles', 'quick-search', 'extension-shortcuts', extensionStore.UNPACKED_FILE].map((file) => [file, path.join(folder, `${file}.json`)]))
   // A profile other than the first takes the first's for settings that
   // were once shared (see load in src/settings.js).
   const own = settingsStore.load(files.settings, profiles[0]?.settings)
@@ -409,7 +410,7 @@ const { saveVisited, setVisited, recordVisit, takeBack, setBookmarks, setTiles, 
 // private windows (as in Chrome, where Incognito runs none until allowed).
 // See src/profile-extensions.js; each window tells electron-chrome-extensions
 // of its pages and which is active (newView and sync in createWindow).
-const { setUpExtensions, updateExtensions, extensionNewTab, extensionCommands, setExtensionShortcut, runExtensionCommand, extensionsOf, removeExtension, openForProfile } = createProfileExtensions({
+const { setUpExtensions, updateExtensions, extensionNewTab, extensionCommands, setExtensionShortcut, runExtensionCommand, extensionsOf, removeExtension, loadUnpacked, reloadUnpacked, openForProfile } = createProfileExtensions({
   windows: () => openWindows,
   controlsOf,
   isToolbar: (contents) => windowsByToolbar.has(contents),
@@ -768,7 +769,7 @@ registerMessages({
   createWindow, switchProfile, addProfile, updateProfile, deleteProfile, changeSetting, chooseBackground, setBackground, choosePermission, forgetClosed, toggleTabSidebar,
   setPasswords, setAutofill, setQuickSearch, setVisited,
   cookiesState, removeCookies,
-  removeExtension, setExtensionShortcut, openForProfile,
+  removeExtension, loadUnpacked, reloadUnpacked, setExtensionShortcut, openForProfile,
   downloadsOf, downloadsState, removeDownloads,
   makeDefaultBrowser,
   importSources, importFrom, openDiskAccess,

@@ -567,9 +567,10 @@ const SECTIONS = [
     title: 'Extensions',
     scope: 'profile',
     // Only the profile's Chrome extensions (src/extensions.js), to open
-    // their options or remove them, and the way to the Chrome Web Store.
+    // their options or remove them, the way to the Chrome Web Store, and
+    // loading one unpacked from a folder.
     list: 'extensions',
-    listWords: 'Extensions Chrome Web Store add-ons plugins install remove options',
+    listWords: 'Extensions Chrome Web Store add-ons plugins install remove options load unpacked folder developer reload',
     settings: [],
   },
   {

@@ -224,6 +224,9 @@ test('an extension\'s button menu goes to its store page, options, Settings, or 
   // One with a side panel opens or closes it.
   assert.deepEqual(commands(extensionMenu({ name: 'x', options: true, sidePanel: 'open' })), ['store', 'sidePanel', 'options', 'manage', 'remove'])
   assert.equal(extensionMenu({ name: 'x', options: true, sidePanel: 'close' })[2].label, 'Close Side Panel')
+  // One loaded unpacked has no store page to go to.
+  assert.equal(extensionMenu({ name: 'x', options: true })[0].enabled, true)
+  assert.equal(extensionMenu({ name: 'x', options: true, unpacked: true })[0].enabled, false)
 })
 
 test('bulk close commands skip pins', () => {
