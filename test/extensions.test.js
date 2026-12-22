@@ -1,6 +1,9 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { describe, optionsUrl, iconFile, warnings, asks, addedWarnings, matches, guard } = require('../src/extensions')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { describe, optionsUrl, iconFile, warnings, asks, addedWarnings, matches, guard, loadUnpacked, isInside, idOfKey, unpackedProblem } = require('../src/extensions')
 
 const extension = (manifest, extra = {}) => ({ id: 'abc', name: manifest.name, version: manifest.version, manifest, ...extra })
 
@@ -333,4 +336,43 @@ test('guard closes tabs through Lit, not the library', async () => {
   await call('none', 'tabs.remove', [1, 2])
   await call('none', 'tabs.remove', 3)
   assert.deepEqual(closed, [1, 2, 3])
+})
+
+test('loadUnpacked reads the saved folders, each once, and nothing from a bad file', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-unpacked-'))
+  const file = path.join(folder, 'unpacked-extensions.json')
+  try {
+    assert.deepEqual(loadUnpacked(file), [])
+    fs.writeFileSync(file, JSON.stringify(['/a/one', 'relative/two', '/a/one', 3, '/b/three']))
+    assert.deepEqual(loadUnpacked(file), ['/a/one', '/b/three'])
+    fs.writeFileSync(file, '{ not json')
+    assert.deepEqual(loadUnpacked(file), [])
+    fs.writeFileSync(file, JSON.stringify({ folders: ['/a'] }))
+    assert.deepEqual(loadUnpacked(file), [])
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+test('isInside tells a folder\'s contents from the folder itself and its neighbors', () => {
+  assert.equal(isInside('/p/Extensions/abc/1.0_0', '/p/Extensions'), true)
+  assert.equal(isInside('/p/Extensions', '/p/Extensions'), false)
+  assert.equal(isInside('/p/Extensions-mine/x', '/p/Extensions'), false)
+  assert.equal(isInside('/p/Extensions/../mine', '/p/Extensions'), false)
+  assert.equal(isInside('/elsewhere/..folder', '/elsewhere'), true)
+})
+
+test('idOfKey gives the id Chromium takes from a manifest key', () => {
+  // As Electron gave for an extension with this key.
+  assert.equal(idOfKey('MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBALomv7sWDQ8NijVpFG9YCN7yRx2JGUj96Jyvf5uQsmBLn3umb5DCm8jxecD1g2vmL9AuukkRHTBgXjL6+TEm4tsCAwEAAQ=='), 'hcocfhkkcdpnnikodinicnoadjphijom')
+  assert.equal(idOfKey(undefined), null)
+  assert.equal(idOfKey(''), null)
+})
+
+test('unpackedProblem refuses all but Manifest V3', () => {
+  assert.equal(unpackedProblem({ manifest_version: 3, name: 'Mine', version: '1' }), null)
+  assert.match(unpackedProblem({ manifest_version: 2, name: 'Old' }), /Manifest V3 extensions only, and this one is Manifest V2/)
+  assert.match(unpackedProblem({ name: 'No version' }), /missing its manifest_version/)
+  assert.match(unpackedProblem([]), /isn’t a manifest/)
+  assert.match(unpackedProblem(null), /isn’t a manifest/)
 })

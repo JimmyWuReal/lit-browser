@@ -1176,9 +1176,11 @@ function createWindows({
       if (!extension) return
       const options = extensionStore.optionsUrl(extension)
       const panel = profile.extensionHost.hasSidePanel(id) ? (controls.sidePanelOpen(id) ? 'close' : 'open') : null
-      popup(extensionMenu({ name: extensionStore.describe(extension).name, options: Boolean(options), sidePanel: panel }), (command) => {
+      // One loaded unpacked has no store page.
+      const unpacked = !extensionStore.isInside(extension.path, profile.extensionsPath)
+      popup(extensionMenu({ name: extensionStore.describe(extension).name, options: Boolean(options), sidePanel: panel, unpacked }), (command) => {
         if (command === 'sidePanel') return controls.toggleSidePanel(id)
-        if (command === 'store') return newTab(`${extensionStore.STORE_URL}detail/${id}`)
+        if (command === 'store' && !unpacked) return newTab(`${extensionStore.STORE_URL}detail/${id}`)
         if (command === 'options' && options) return newTab(options)
         if (command === 'manage') return openPopup('settings', 'extensions')
         if (command === 'remove') return removeExtension(win, profile, id)

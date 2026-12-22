@@ -5,7 +5,11 @@
 // popup, and right-click menu items. Main sets both up in each profile's
 // session and ties them to its tabs. This is the plain part: what Settings
 // lists of each, which icon it shows, and what Lit says an extension may do
-// before it is added. Tested in test/extensions.test.js.
+// before it is added; and which folders were loaded unpacked. Tested in
+// test/extensions.test.js.
+const crypto = require('node:crypto')
+const fs = require('node:fs')
+const path = require('node:path')
 const { globMatches } = require('./patterns')
 
 const STORE_URL = 'https://chromewebstore.google.com/'
@@ -14,6 +18,45 @@ const STORE_URL = 'https://chromewebstore.google.com/'
 const FOLDER = 'Extensions'
 // How often Lit asks the Web Store for newer versions, as Chrome does.
 const UPDATE_EVERY = 5 * 60 * 60 * 1000
+
+// Unpacked extensions: folders loaded where they are, as with Chrome's Load
+// unpacked, for people making one. The profile keeps their paths in this
+// file (a JSON list), and loads them again at launch.
+const UNPACKED_FILE = 'unpacked-extensions'
+
+// The saved folders: absolute paths, each once; none if the file is missing
+// or broken.
+function loadUnpacked(file) {
+  try {
+    const list = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return Array.isArray(list) ? [...new Set(list.filter((each) => typeof each === 'string' && path.isAbsolute(each)))] : []
+  } catch {
+    return []
+  }
+}
+
+// Whether `file` is in `folder` (and not the folder itself).
+function isInside(file, folder) {
+  const relative = path.relative(folder, file)
+  return Boolean(relative) && relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative)
+}
+
+// The id Chromium gives an extension whose manifest has this `key` (its
+// public key, base64): the first 32 hex digits of the key's SHA-256, written
+// a–p. Without a key, Chromium takes the id from the folder's path instead.
+function idOfKey(key) {
+  if (typeof key !== 'string' || !key) return null
+  const digest = crypto.createHash('sha256').update(Buffer.from(key, 'base64')).digest('hex').slice(0, 32)
+  return [...digest].map((digit) => String.fromCharCode(97 + parseInt(digit, 16))).join('')
+}
+
+// Why a folder's manifest (as parsed) can't be loaded unpacked, or null.
+// Lit runs Manifest V3 extensions only, as Chrome now does.
+function unpackedProblem(manifest) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return 'Its manifest.json isn’t a manifest.'
+  if (manifest.manifest_version !== 3) return `Lit runs Manifest V3 extensions only, and this one is ${Number.isInteger(manifest.manifest_version) ? `Manifest V${manifest.manifest_version}` : 'missing its manifest_version'}.`
+  return null
+}
 
 // A manifest string still naming a message (__MSG_name__) is no use to show.
 const shown = (text) => (typeof text === 'string' && !/^__MSG_\w+__$/.test(text) ? text.trim() : '')
@@ -450,4 +493,4 @@ function guard(router, { extensionOf, indexOf, isActive = () => undefined, isPin
   }
 }
 
-module.exports = { STORE_URL, NEW_TAB_URL, FOLDER, UPDATE_EVERY, describe, optionsUrl, iconFile, warnings, asks, addedWarnings, matches, reaches, rightsOf, guard }
+module.exports = { STORE_URL, NEW_TAB_URL, FOLDER, UPDATE_EVERY, UNPACKED_FILE, loadUnpacked, isInside, idOfKey, unpackedProblem, describe, optionsUrl, iconFile, warnings, asks, addedWarnings, matches, reaches, rightsOf, guard }

@@ -75,6 +75,15 @@ for (const [version, permissions] of [['1.0.0', []], ['1.1.0', ['tabs']]]) {
   fs.mkdirSync(folder, { recursive: true })
   fs.writeFileSync(path.join(folder, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Lit Pending', version, key: pending.key.toString('base64'), permissions }))
 }
+// Two extensions loaded unpacked when Lit last ran, kept in the default
+// profile's unpacked-extensions.json: one in a folder of its own outside
+// Lit's data, with a key, and one whose folder has since gone.
+const unpackedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-e2e-unpacked-'))
+const unpackedAtLaunch = { folder: path.join(unpackedRoot, 'at-launch'), ...storeKey() }
+fs.mkdirSync(unpackedAtLaunch.folder)
+fs.writeFileSync(path.join(unpackedAtLaunch.folder, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Lit Unpacked', version: '0.1.0', key: unpackedAtLaunch.key.toString('base64') }))
+const unpackedGone = path.join(unpackedRoot, 'gone')
+fs.writeFileSync(path.join(userData, 'unpacked-extensions.json'), JSON.stringify([unpackedAtLaunch.folder, unpackedGone]))
 // The agent sidebar's agents (src/agent-setup.js): stand-ins
 // (e2e/fake-agent.js) as `claude` and `codex`, on the PATH a stand-in login
 // shell gives; Claude Code signed in, Codex not. Setting one up opens
@@ -1747,6 +1756,128 @@ test('an installed extension runs in pages, shows its button and menu item, open
   assert.ok(!fs.existsSync(path.join(userData, 'Extensions', extensionId)))
 })
 
+test('an unpacked extension loads from its folder at launch and from Settings, reloads, and goes without its folder', async (win) => {
+  const extensions = session.defaultSession.extensions
+  const at = (folder) => extensions.getAllExtensions().find((extension) => extension.path === folder)
+  const launched = await waitFor(() => at(unpackedAtLaunch.folder), 'the unpacked extension from last time')
+  assert.equal(launched.id, unpackedAtLaunch.id)
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  const call = (method, ...args) => settings.executeJavaScript(`window.lit.settings.${method}(${args.map((arg) => JSON.stringify(arg)).join(', ')})`)
+  const unpackedOf = (state) => state.extensions.filter(({ folder }) => folder).map(({ id, name, version, folder, error }) => ({ id, name, version, folder, ...(error && { error }) }))
+  const saved = () => JSON.parse(fs.readFileSync(path.join(userData, 'unpacked-extensions.json'), 'utf8'))
+  // Settings lists it with its folder, and the one whose folder went with why.
+  const listed = unpackedOf(await call('get'))
+  assert.deepEqual(listed[0], { id: null, name: 'gone', version: '', folder: unpackedGone, error: 'There’s no manifest.json in that folder.' })
+  assert.deepEqual(listed[1], { id: unpackedAtLaunch.id, name: 'Lit Unpacked', version: '0.1.0', folder: unpackedAtLaunch.folder })
+  const pick = dialog.showOpenDialog
+  const ask = dialog.showMessageBox
+  const mine = path.join(unpackedRoot, 'mine')
+  try {
+    const choose = (folder) => { dialog.showOpenDialog = async () => ({ canceled: !folder, filePaths: folder ? [folder] : [] }) }
+    const write = (folder, manifest) => {
+      fs.mkdirSync(folder, { recursive: true })
+      fs.writeFileSync(path.join(folder, 'manifest.json'), typeof manifest === 'string' ? manifest : JSON.stringify(manifest))
+    }
+    // Loading one from a folder: with no key, Chromium takes its id from the path.
+    write(mine, { manifest_version: 3, name: 'Lit Mine', version: '1.0.0', action: { default_title: 'Lit Mine' }, background: { service_worker: 'background.js' } })
+    fs.writeFileSync(path.join(mine, 'background.js'), "chrome.action.setBadgeText({ text: 'M' })")
+    choose(mine)
+    let state = await call('loadUnpackedExtension')
+    assert.equal(state.error, undefined)
+    const loaded = at(mine)
+    assert.ok(loaded)
+    assert.deepEqual(unpackedOf(state).find(({ folder }) => folder === mine), { id: loaded.id, name: 'Lit Mine', version: '1.0.0', folder: mine })
+    assert.deepEqual(saved(), [unpackedAtLaunch.folder, unpackedGone, mine])
+    // Its button shows.
+    await waitFor(() => inToolbar(win, "[...document.querySelectorAll('.extension-action')].some((each) => each.title === 'Lit Mine')"), 'its button')
+    // Canceling loads nothing; nor do Manifest V2, a store extension's folder,
+    // or one whose key is another's.
+    choose(null)
+    assert.equal((await call('loadUnpackedExtension')).error, undefined)
+    write(path.join(unpackedRoot, 'old'), { manifest_version: 2, name: 'Lit Old', version: '1' })
+    choose(path.join(unpackedRoot, 'old'))
+    assert.match((await call('loadUnpackedExtension')).error, /Manifest V3 extensions only/)
+    choose(path.join(userData, 'Extensions', pending.id, '1.0.0_0'))
+    assert.equal((await call('loadUnpackedExtension')).error, 'That folder holds an extension added from the store.')
+    write(path.join(unpackedRoot, 'twin'), { manifest_version: 3, name: 'Lit Twin', version: '1', key: unpackedAtLaunch.key.toString('base64') })
+    choose(path.join(unpackedRoot, 'twin'))
+    assert.equal((await call('loadUnpackedExtension')).error, 'It has the same ID as “Lit Unpacked”, which is already added.')
+    assert.equal(at(unpackedAtLaunch.folder).manifest.name, 'Lit Unpacked')
+    assert.deepEqual(saved(), [unpackedAtLaunch.folder, unpackedGone, mine])
+    // Reloading picks up its changes; broken, it stays listed with why, and
+    // once mended loads again.
+    write(mine, { ...loaded.manifest, version: '1.1.0' })
+    state = await call('reloadExtension', mine)
+    assert.equal(at(mine).version, '1.1.0')
+    assert.equal(at(mine).id, loaded.id)
+    // Chromium's own reasons come without the folder, which Settings shows.
+    write(mine, { ...loaded.manifest, version: '1.1.1', options_page: 'missing.html' })
+    state = await call('reloadExtension', mine)
+    assert.equal(state.error, 'Could not load options page \'missing.html\'.')
+    write(mine, '{ broken')
+    state = await call('reloadExtension', mine)
+    assert.equal(state.error, 'Its manifest.json isn’t valid JSON.')
+    assert.ok(!at(mine))
+    assert.deepEqual(unpackedOf(state).find(({ folder }) => folder === mine), { id: null, name: 'mine', version: '', folder: mine, error: 'Its manifest.json isn’t valid JSON.' })
+    write(mine, { ...loaded.manifest, version: '1.2.0' })
+    state = await call('reloadExtension', mine)
+    assert.equal(state.error, undefined)
+    assert.equal(at(mine).version, '1.2.0')
+    // Loading the same folder again reloads it, as in Chrome.
+    choose(mine)
+    assert.equal((await call('loadUnpackedExtension')).error, undefined)
+    assert.deepEqual(saved(), [unpackedAtLaunch.folder, unpackedGone, mine])
+    // Removing one forgets it, by id or (one that didn't load) by folder,
+    // and leaves its folder be.
+    let asked = null
+    dialog.showMessageBox = async (_win, options) => { asked = options; return { response: 0 } }
+    // A removal confirmed while a reload is under way waits for it, then
+    // removes what loaded.
+    await Promise.all([call('reloadExtension', mine), call('removeExtension', mine)])
+    assert.ok(!at(mine))
+    assert.deepEqual(saved(), [unpackedAtLaunch.folder, unpackedGone])
+    choose(mine)
+    assert.equal((await call('loadUnpackedExtension')).error, undefined)
+    state = await call('removeExtension', at(mine).id)
+    assert.equal(asked.message, 'Remove “Lit Mine”?')
+    assert.match(asked.detail, /Its folder stays where it is/)
+    assert.ok(!at(mine))
+    assert.ok(fs.existsSync(path.join(mine, 'manifest.json')))
+    state = await call('removeExtension', unpackedGone)
+    assert.equal(asked.message, 'Remove “gone”?')
+    assert.deepEqual(unpackedOf(state).map(({ folder }) => folder), [unpackedAtLaunch.folder])
+    assert.deepEqual(saved(), [unpackedAtLaunch.folder])
+    await waitFor(async () => !(await inToolbar(win, "[...document.querySelectorAll('.extension-action')].some((each) => each.title === 'Lit Mine')")), 'its button to go')
+    // One removed while broken still takes what it kept (its rules and user
+    // scripts), by the id it last loaded with.
+    choose(mine)
+    assert.equal((await call('loadUnpackedExtension')).error, undefined)
+    const mineId = at(mine).id
+    write(mine, '{ broken')
+    assert.ok((await call('reloadExtension', mine)).error)
+    const kept = ['Extension Rules', 'Extension Scripts'].map((name) => path.join(userData, name, `${mineId}.json`))
+    for (const file of kept) {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, '[]')
+    }
+    await call('removeExtension', mine)
+    for (const file of kept) assert.ok(!fs.existsSync(file), file)
+    assert.deepEqual(saved(), [unpackedAtLaunch.folder])
+    // Removed some other way (the Web Store page's Remove), it is forgotten
+    // too, so it doesn't come back at launch.
+    const launchKept = ['Extension Rules', 'Extension Scripts'].map((name) => path.join(userData, name, `${unpackedAtLaunch.id}.json`))
+    for (const file of launchKept) fs.writeFileSync(file, '[]')
+    extensions.removeExtension(unpackedAtLaunch.id)
+    assert.deepEqual(saved(), [])
+    await waitFor(() => launchKept.every((file) => !fs.existsSync(file)), 'what it kept to go')
+    assert.ok(fs.existsSync(path.join(unpackedAtLaunch.folder, 'manifest.json')))
+  } finally {
+    dialog.showOpenDialog = pick
+    dialog.showMessageBox = ask
+  }
+})
+
 test('an extension blocks with its rules, runs user scripts, and has its shortcut, side panel and new tab page', async (win) => {
   // A second extension, added while Lit runs, as the Web Store adds one.
   const { key, id } = storeKey()
@@ -2987,6 +3118,7 @@ setTimeout(() => { console.error('The smoke tests took too long.'); app.exit(2) 
 main().then((failed) => {
   server.close()
   fs.rmSync(userData, { recursive: true, force: true })
+  fs.rmSync(unpackedRoot, { recursive: true, force: true })
   app.exit(failed ? 1 : 0)
 }, (error) => {
   console.error(error)

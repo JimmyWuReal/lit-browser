@@ -292,10 +292,15 @@ contextBridge.exposeInMainWorld('lit', {
     removeCookies: (target) => ipcRenderer.invoke('cookies-remove', target),
     // The profile's extensions come with the state, as `extensions`: [{ id,
     // name, version, description, options, icon, commands: [{ name, label,
-    // accelerator }] }]. Removing one asks first
-    // and answers with the state; its options and the Chrome Web Store open
-    // in a tab.
+    // accelerator }], folder?, error? }], `folder` for one loaded unpacked
+    // and `error` (with no id) for one of those that didn't load. Removing
+    // one (by id, else folder) asks first and answers with the state, as do
+    // loading one unpacked, which asks for its folder, and loading an
+    // unpacked one's folder again; its options and the Chrome Web Store
+    // open in a tab.
     removeExtension: (id) => ipcRenderer.invoke('extensions-remove', id),
+    loadUnpackedExtension: () => ipcRenderer.invoke('extensions-load-unpacked'),
+    reloadExtension: (folder) => ipcRenderer.invoke('extensions-reload', folder),
     // An extension command's shortcut ('' for none): the state, with
     // `error` if it can't be used.
     setExtensionShortcut: (id, command, accelerator) => ipcRenderer.invoke('extensions-shortcut', id, command, accelerator),

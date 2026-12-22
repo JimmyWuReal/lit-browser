@@ -562,8 +562,9 @@
     }
     .cookie-meta { font-size: 11px; color: var(--dim); }
 
-    /* Extensions: the Web Store's row, then one box each, its icon, name
-       and version over its description, and its buttons. */
+    /* Extensions: the Web Store's and Load Unpacked's rows, then one box
+       each, its icon, name and version over its description (and an
+       unpacked one's folder, and why it didn't load), and its buttons. */
     .extension-list { display: flex; flex-direction: column; gap: 14px; }
     .extension-list > .control-text { flex: none; }
     /* Installed, after the store's row: a new list, so more room above. */
@@ -600,6 +601,9 @@
       color: var(--sub);
       user-select: text;
     }
+    .extension-folder, .extension-error { overflow: hidden; font-size: 11px; white-space: nowrap; text-overflow: ellipsis; user-select: text; }
+    .extension-folder { color: var(--dim); }
+    .extension-error { color: var(--danger); white-space: normal; }
 
     /* Profiles: one box each, its name and, below it, its color. */
     .profiles-list { display: flex; flex-direction: column; gap: 14px; }
@@ -1642,26 +1646,43 @@
     }
 
     // The profile's extensions, sent with the state: each to open its
-    // options or remove (which main asks about first), and the way to the
-    // Chrome Web Store, where they are added.
+    // options or remove (which main asks about first), and an unpacked one
+    // to load again; the way to the Chrome Web Store, where they are added,
+    // and Load Unpacked, which asks main for a folder to load.
     lists.extensions = () => {
       const element = el('div', 'extension-list')
       const row = el('div', 'control-row')
       const text = el('div', 'control-text')
       text.append(el('strong', '', 'Chrome Web Store'))
       text.append(el('span', '', 'Add an extension from its page in the store. Extensions run in this profile’s windows, not in private ones.'))
-      const error = el('span', 'error')
-      error.setAttribute('role', 'alert')
-      text.append(error)
       const store = el('button', 'outline-button', 'Open store')
       store.type = 'button'
       store.setAttribute('aria-label', 'Open the Chrome Web Store')
       store.addEventListener('click', () => settings.openWebStore())
       row.append(text, store)
+      const unpackedRow = el('div', 'control-row')
+      const unpackedText = el('div', 'control-text')
+      unpackedText.append(el('strong', '', 'Unpacked'))
+      unpackedText.append(el('span', '', 'Load an extension you’re making from its folder. Lit runs it from there; reload it after you change its files.'))
+      const load = el('button', 'outline-button', 'Load unpacked…')
+      load.type = 'button'
+      load.setAttribute('aria-label', 'Load an unpacked extension from a folder')
+      // Main's answer, with the state; also for removing and reloading.
+      const answered = (ask) => (next) => {
+        if (ask !== saves || !next) return
+        state = next
+        redraw({ extensions: next.error || '' })
+      }
+      load.addEventListener('click', () => settings.loadUnpackedExtension().then(answered(++saves)))
+      unpackedRow.append(unpackedText, load)
+      // What went wrong (a removal, a shortcut, a load) shows under the heading.
       const heading = el('div', 'control-text')
       heading.append(el('strong', '', 'Installed'))
+      const error = el('span', 'error')
+      error.setAttribute('role', 'alert')
+      heading.append(error)
       const body = el('div', 'sites')
-      element.append(row, heading, body)
+      element.append(row, unpackedRow, heading, body)
       let shown = null
       // A command's shortcut: click to record, then press it; Escape cancels
       // and Delete removes it, as for Lit's own (see controls.shortcut).
@@ -1694,11 +1715,7 @@
             pressed: (accelerator) => {
               stop()
               const ask = ++saves
-              settings.setExtensionShortcut(id, command, accelerator).then((next) => {
-                if (ask !== saves || !next) return
-                state = next
-                redraw({ extensions: next.error || '' })
-              })
+              settings.setExtensionShortcut(id, command, accelerator).then(answered(ask))
             },
           }
           settings.record(true, layout)
@@ -1711,7 +1728,9 @@
         row.append(words, keys)
         return row
       }
-      function extensionBox({ id, name, version, description, options, icon, commands = [] }) {
+      // An unpacked one has its `folder`; one that didn't load has no id but
+      // its `error`, and can be reloaded or removed.
+      function extensionBox({ id, name, version, description, options, icon, commands = [], folder, error: problem }) {
         const box = el('div', 'extension')
         let picture
         if (icon) {
@@ -1728,7 +1747,22 @@
         if (version) title.append(el('span', 'extension-version', version))
         words.append(title)
         if (description) words.append(el('span', 'extension-description', description))
+        if (folder) {
+          const place = el('span', 'extension-folder', folder)
+          place.title = folder
+          words.append(place)
+        }
+        if (problem) words.append(el('span', 'extension-error', problem))
         box.append(picture, words)
+        if (folder) {
+          const reload = el('button', 'icon-button')
+          reload.type = 'button'
+          reload.title = 'Reload'
+          reload.setAttribute('aria-label', `Reload ${name}`)
+          reload.append(document.getElementById('reset-icon').content.cloneNode(true))
+          reload.addEventListener('click', () => settings.reloadExtension(folder).then(answered(++saves)))
+          box.append(reload)
+        }
         if (options) {
           const open = el('button', 'outline-button', 'Options')
           open.type = 'button'
@@ -1741,14 +1775,7 @@
         remove.title = 'Remove'
         remove.setAttribute('aria-label', `Remove ${name}`)
         remove.append(document.getElementById('remove-icon').content.cloneNode(true))
-        remove.addEventListener('click', () => {
-          const ask = ++saves
-          settings.removeExtension(id).then((next) => {
-            if (ask !== saves || !next) return
-            state = next
-            redraw({ extensions: next.error || '' })
-          })
-        })
+        remove.addEventListener('click', () => settings.removeExtension(id || folder).then(answered(++saves)))
         box.append(remove)
         if (!commands.length) return box
         const item = el('div', 'extension-item')

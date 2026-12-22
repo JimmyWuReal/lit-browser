@@ -16,7 +16,8 @@
 // - setPasswords, setAutofill, setQuickSearch, setVisited: save into a profile
 //   (src/profile-data.js).
 // - cookiesState, removeCookies (src/site-cookies.js); removeExtension,
-//   setExtensionShortcut, openForProfile (src/profile-extensions.js);
+//   loadUnpacked, reloadUnpacked, setExtensionShortcut, openForProfile
+//   (src/profile-extensions.js);
 //   downloadsOf, downloadsState, removeDownloads (src/download-list.js);
 //   makeDefaultBrowser (src/default-browser.js); importSources, importFrom,
 //   openDiskAccess (src/browser-import.js); stopAgents(controls), which
@@ -46,7 +47,7 @@ function registerMessages({
   createWindow, switchProfile, addProfile, updateProfile, deleteProfile, changeSetting, chooseBackground, setBackground, choosePermission, forgetClosed, toggleTabSidebar,
   setPasswords, setAutofill, setQuickSearch, setVisited,
   cookiesState, removeCookies,
-  removeExtension, setExtensionShortcut, openForProfile,
+  removeExtension, loadUnpacked, reloadUnpacked, setExtensionShortcut, openForProfile,
   downloadsOf, downloadsState, removeDownloads,
   makeDefaultBrowser,
   importSources, importFrom, openDiskAccess,
@@ -296,9 +297,14 @@ function registerMessages({
   }))
 
   ipcMain.handle('cookies-get', fromSettings((c) => cookiesState(c.profile)))
-  // Extensions: removing one (after asking) answers with the state; its
-  // options and the Web Store open in a tab, closing Settings.
+  // Extensions: removing one (after asking; by id, or by folder for an
+  // unpacked one that didn't load), loading one unpacked (asking for its
+  // folder) and loading an unpacked one again answer with the state, with
+  // `error` if it went wrong; its options and the Web Store open in a tab,
+  // closing Settings.
   ipcMain.handle('extensions-remove', fromSettings(async (c, id) => settingsState(c.profile, typeof id === 'string' ? await removeExtension(c.win, c.profile, id) : undefined)))
+  ipcMain.handle('extensions-load-unpacked', fromSettings(async (c) => settingsState(c.profile, await loadUnpacked(c.win, c.profile))))
+  ipcMain.handle('extensions-reload', fromSettings(async (c, folder) => settingsState(c.profile, typeof folder === 'string' ? await reloadUnpacked(c.profile, folder) : undefined)))
   ipcMain.handle('extensions-shortcut', fromSettings((c, id, command, accelerator) => {
     if (typeof id !== 'string' || typeof command !== 'string' || typeof accelerator !== 'string') return settingsState(c.profile)
     const error = setExtensionShortcut(c.profile, id, command, accelerator)
