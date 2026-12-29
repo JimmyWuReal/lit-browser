@@ -64,6 +64,10 @@ const { createQuestions } = require('./questions')
 const { createAgents } = require('./agents')
 const { createAgentQuestion } = require('./agent-question')
 const { createAgentSetup } = require('./agent-setup')
+const { chromeUserAgent } = require('./user-agent')
+
+// Before any session is made, which takes its user agent from this.
+app.userAgentFallback = chromeUserAgent(app.userAgentFallback)
 
 // The toolbar's webContents -> its window's controls, so toolbar messages
 // only ever act on their own window. Each popup's webContents ->
