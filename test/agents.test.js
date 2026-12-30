@@ -54,6 +54,7 @@ function fakeWindows() {
       },
       tabCount: () => tabs.length,
       isActive: (id) => id === controls.activeId,
+      activeTabId: () => controls.activeId,
       selectAgentTab(id) { controls.activate(id) },
       activate(id) { controls.activeId = id },
       closeTab(id) {
@@ -575,6 +576,7 @@ test('an agent can work in the background of the person’s window, only in tabs
   while (!one.login) await new Promise((resolve) => setTimeout(resolve, 5))
   assert.equal(mine.activeId, one.id)
   one.login.answer(one.login.prompt().id, 'allow')
+  assert.equal(mine.activeId, own.id, 'Done, the person’s tab is back')
   assert.ok(!(await client.call('finish')).isError)
   assert.equal(mine.win.listenerCount('closed'), 0)
   mine.win.emit('closed')

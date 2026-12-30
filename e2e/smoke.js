@@ -2526,6 +2526,17 @@ test('an agent works hidden, or in the background of the person’s window, as S
     assert.deepEqual(did.splice(0), [['show', left.id]])
     assert.equal(menuItem().enabled, false)
     await closeWindow(left)
+    // With every tab kept, it comes out on the result.
+    await set('closeAgentTabs', false)
+    const answer = idOf(await open('/page/Answer'))
+    await open('/page/Aside')
+    const both = fresh()
+    textOf(await client.call('finish', { keep: [answer] }))
+    await waitFor(async () => (await state(both)).activeId === answer, 'the result on show')
+    assert.equal((await state(both)).tabs.length, 2)
+    assert.deepEqual(did.splice(0), [['show', both.id]])
+    await set('closeAgentTabs', true)
+    await closeWindow(both)
     // One in sight hides once done, but not one the person asked to see.
     await set('agentDone', 'hide')
     const seen = idOf(await open('/page/Seen', 'window'))
@@ -2575,6 +2586,7 @@ test('an agent works hidden, or in the background of the person’s window, as S
   } finally {
     Object.assign(BrowserWindow.prototype, { showInactive, hide })
     client.close()
+    await set('closeAgentTabs', true)
     await set('agentPlace', 'window')
     await set('agentDone', 'show')
     await set('allowAgents', false)

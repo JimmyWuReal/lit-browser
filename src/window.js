@@ -1615,6 +1615,7 @@ function createWindows({
       // Without `keep` it was stopped, and what it had always shows.
       agentTabs: (agent, includeClosing) => tabs.filter((tab) => tab.agent === agent && (includeClosing || !tab.closedByUser)),
       isAgentPage: (contents) => Boolean(tabOf(contents)?.agent),
+      activeTabId: () => activeId,
       hasAgents: () => [...agentsHere].some((agent) => !agent.guest),
       agentNames: () => [...agentsHere].map((agent) => agent.name),
       isHidden: () => hidden,
@@ -1652,8 +1653,9 @@ function createWindows({
         }
         sync()
         if (isQuitting() || profile.deleted) return
-        if (agent.background && keep && show) {
-          // A result it leaves in the person's window comes on show.
+        if ((agent.background || hidden) && keep && show) {
+          // Coming on show, from behind the person's tabs or in a window out
+          // of sight, it is a result they see, not another tab left open.
           const results = owned.filter((tab) => keep.has(tab.id))
           const result = results.find((tab) => tab.id === agent.last) ?? results.at(-1)
           if (result) activate(result.id, false)

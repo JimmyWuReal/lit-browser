@@ -18,6 +18,8 @@ let nextId = 1
 function requestLogin(agent, tab, signal) {
   const { page } = tab
   const id = nextId++
+  // The person's own tab, if this one comes on show in their window.
+  const theirs = agent.background ? agent.window.activeTabId() : null
   return new Promise((resolve) => {
     const cancel = () => finish('cancelled')
     const closed = () => finish('closed')
@@ -36,6 +38,9 @@ function requestLogin(agent, tab, signal) {
       } else if (agent.window.isHidden()) {
         // Out only for this.
         agent.window.win.hide()
+      } else if (theirs !== null && agent.window.isActive(tab.id)) {
+        // As was this tab: back to the one they were on, if still there.
+        agent.window.selectAgentTab(theirs)
       }
       tab.host.sync()
       resolve(outcome)
