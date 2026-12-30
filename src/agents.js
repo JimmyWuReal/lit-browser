@@ -316,13 +316,14 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, wi
       place = null
       if (!windowOpen()) return false
       const controls = agent.window
-      controls.releaseAgent(agent, keep, show)
+      // Nor the tab they are looking at, in its own window.
+      controls.releaseAgent(agent, agent.guest ? keep : new Set([...keep, ...inFront(agent)]), show)
       agent.leave()
       return controls.isHidden()
     }
-    // Its tabs became the person's midway, as they cancelled a sign-in: its
-    // window goes to them too, and its next tab opens elsewhere, where the
-    // task said (`place`). A sidebar's agent stays beside its chat.
+    // Its tabs became the person's midway, as they cancelled a sign-in. Its
+    // own window goes to them too, and its next tab opens in a new one, or
+    // behind the person's own, as the task said (`place`). A sidebar's agent stays beside its chat.
     let place = null
     agent.handOver = () => {
       if (door || !windowOpen()) return
@@ -459,6 +460,14 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, wi
     return agent
   }
 
+  // The ids of the agent's tabs the person has in front of them, at most one.
+  function inFront(agent) {
+    const watched = agent.guest || agent.window.win.isFocused()
+    // Its last tab, closed, was left blank (see agent.close).
+    const blank = (tab) => !tab.page.isDestroyed() && tab.page.getURL() === 'about:blank'
+    return agent.tabs().filter((tab) => watched && agent.window.isActive(tab.id) && !blank(tab)).map((tab) => tab.id)
+  }
+
   // Disconnects the agent; its tabs become the person's. `finished`, as it
   // left by itself, they are cleaned up, but for one the person has in front
   // of them. Stopped by the person (`forget`), or let go otherwise, they all
@@ -470,11 +479,7 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, wi
     live.delete(agent)
     agent.release()
     if (agent.window && isOpen(agent.window)) {
-      const watched = agent.guest || agent.window.win.isFocused()
-      // Its last tab, closed, was left blank (see agent.close).
-      const blank = (tab) => !tab.page.isDestroyed() && tab.page.getURL() === 'about:blank'
-      const inFront = agent.tabs().filter((tab) => watched && agent.window.isActive(tab.id) && !blank(tab)).map((tab) => tab.id)
-      agent.window.releaseAgent(agent, finished ? new Set(inFront) : null)
+      agent.window.releaseAgent(agent, finished ? new Set(inFront(agent)) : null)
     }
     agent.leave()
     const { key } = agent

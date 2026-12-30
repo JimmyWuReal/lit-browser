@@ -594,6 +594,23 @@ test('an agent can work in the background of the person’s window, only in tabs
   assert.equal(mine.win.listenerCount('closed'), 0)
 })
 
+test('finish keeps the tab the person is looking at in the agent’s window', async (t) => {
+  const { agents, windows, socket, folder } = setUp()
+  t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  for (const focused of [true, false]) {
+    await client.call('open', { url: 'https://one.example/' })
+    await client.call('open', { url: 'https://two.example/' })
+    const controls = windows.opened.at(-1)
+    controls.win.focused = focused
+    const [result, watched] = controls.tabs.map((tab) => tab.id)
+    await client.call('finish', { keep: [result] })
+    assert.deepEqual(controls.kept, [focused ? [result, watched] : [result]])
+  }
+})
+
 test('a cancelled sign-in leaves the person the window, and the agent goes on in another', async (t) => {
   const { agents, windows, socket, folder } = setUp()
   t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
