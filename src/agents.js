@@ -310,14 +310,25 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, wi
     // Done for now: its tabs become the person's, with its window if it has
     // one of its own, and are cleaned up but for those in `keep`. Still
     // connected, it opens another window for its next task.
-    // `show` says whether its own window is on show after, the person's
-    // setting if undefined. Answers whether that is hidden.
+    // `show` says whether they see what it leaves, the person's setting if
+    // undefined. Answers whether its own window is hidden.
     agent.finish = (keep, show) => {
+      place = null
       if (!windowOpen()) return false
       const controls = agent.window
       controls.releaseAgent(agent, keep, show)
       agent.leave()
       return controls.isHidden()
+    }
+    // Its tabs became the person's midway, as they cancelled a sign-in: its
+    // window goes to them too, and its next tab opens elsewhere, where the
+    // task said (`place`). A sidebar's agent stays beside its chat.
+    let place = null
+    agent.handOver = () => {
+      if (door || !windowOpen()) return
+      agent.window.releaseAgent(agent)
+      agent.leave()
+      agent.last = null
     }
     // Its first tab opens its window, without taking focus from where the
     // person is, or joins the person's. `where` can show or hide its window
@@ -327,16 +338,18 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, wi
       if (windowOpen()) {
         if (where && agent.guest !== (where === 'existing')) return null
         if (where && !agent.guest) agent.window.setHidden(where === 'hidden')
+        place = where ?? place
         tab = agent.window.openAgentTab(agent, url)
       } else {
-        const place = where ?? agent.profile.settings.agentPlace
+        place = where ?? place
+        const now = place ?? agent.profile.settings.agentPlace
         // With no window of theirs open, it gets one of its own.
-        const theirs = place === 'existing' ? windowOf(agent.profile) : null
+        const theirs = now === 'existing' ? windowOf(agent.profile) : null
         if (theirs) {
           enter(theirs, true)
           tab = theirs.openAgentTab(agent, url)
         } else {
-          const opened = createWindow({ profile: agent.profile, url, agent, inactive: true, hidden: place === 'hidden' })
+          const opened = createWindow({ profile: agent.profile, url, agent, inactive: true, hidden: now === 'hidden' })
           enter(opened, false)
           ;[tab] = opened.agentTabs(agent)
         }
@@ -364,9 +377,7 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, wi
     agent.restart = () => {
       tools.release()
       tools = createBrowserTools(agent)
-      if (windowOpen()) agent.window.releaseAgent(agent)
-      agent.leave()
-      agent.last = null
+      agent.handOver()
     }
     // Its calls run one at a time, in order.
     let queue = Promise.resolve()

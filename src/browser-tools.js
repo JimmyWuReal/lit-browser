@@ -22,10 +22,12 @@
 //                   is none
 //   finish(keep, show)  hands all its tabs to the person, closing those not
 //                   in `keep`, a Set of ids, unless the person uses them.
-//                   `show` says whether they see its window then, their
-//                   setting if undefined; answers whether it is hidden
+//                   `show` says whether they see the results then, their
+//                   setting if undefined; answers whether its window is hidden
 //   inputPage       set here: the page getting the agent's own input, to tell
 //                   it from the person's
+//   handOver()      its tabs became the person's as a sign-in was cancelled:
+//                   leaves its window to them
 //   open(url, where)  a new tab of its own on `url`, made current; answers
 //                   it. `where` (one of PLACES) says where it works, the
 //                   person's setting if undefined
@@ -171,7 +173,7 @@ const TOOLS = [
     description: 'Call once you are done browsing. Your tabs become the person’s: those in `keep` stay open for them, and Lit closes the rest, unless the person is using them or turned that off. You can’t use them after; open starts anew.',
     inputSchema: object({
       keep: { type: 'array', items: { type: 'integer' }, description: 'The ids of the tabs to leave open, such as a result to look at or a form to send. Leave it out to keep none.' },
-      show: { type: 'boolean', description: 'Only if the person said for this task whether to show them the results: true shows your window, false hides it. Otherwise leave it out, and their setting decides.' },
+      show: { type: 'boolean', description: 'Only if the person said for this task whether to show them the results: true brings them up, false leaves them out of sight. Otherwise leave it out, and their setting decides.' },
     }),
   },
 ]

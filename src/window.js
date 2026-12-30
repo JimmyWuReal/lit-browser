@@ -1610,8 +1610,8 @@ function createWindows({
       // in the background, not; loading `url` in one; and, once the agent
       // has finished or gone, its tabs made plain ones. Given `keep`, the
       // ids of those to leave open, it cleans up the others (the Close
-      // temporary agent tabs setting), and its window shows what is left, or
-      // hides, as `show` says, or else the When an agent is done setting.
+      // temporary agent tabs setting), and what is left comes on show, or its
+      // window hides, as `show` says, or else the When an agent is done setting.
       // Without `keep` it was stopped, and what it had always shows.
       agentTabs: (agent, includeClosing) => tabs.filter((tab) => tab.agent === agent && (includeClosing || !tab.closedByUser)),
       isAgentPage: (contents) => Boolean(tabOf(contents)?.agent),
@@ -1651,7 +1651,14 @@ function createWindows({
           }
         }
         sync()
-        if (agent.guest || isQuitting() || profile.deleted) return
+        if (isQuitting() || profile.deleted) return
+        if (agent.background && keep && show) {
+          // A result it leaves in the person's window comes on show.
+          const results = owned.filter((tab) => keep.has(tab.id))
+          const result = results.find((tab) => tab.id === agent.last) ?? results.at(-1)
+          if (result) activate(result.id, false)
+        }
+        if (agent.guest) return
         if (hidden) hiddenAgentsChanged()
         if (!keep || show) {
           // Not for tabs about to close, unless a page objects to it.

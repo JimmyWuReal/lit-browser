@@ -2392,6 +2392,14 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     cleanup.close()
     await waitFor(() => scratch.isDestroyed(), 'temporary window to close')
 
+    // After the cancelled sign-in, it goes on in another window than the
+    // one that became the person's.
+    const earlier = new Set(litWindows())
+    textOf(await client.call('open', { url: `${base}/page/Continued` }))
+    assert.equal((await state(agentWindow)).agents.length, 0)
+    await closeWindow(agentWindow)
+    agentWindow = litWindows().find((each) => !earlier.has(each))
+    textOf(await client.call('open', { url: `${base}/page/More` }))
     // Stop lets the agent go: its bridge ends, its tabs stay as plain ones,
     // and it is asked about again next time.
     await lit(agentWindow, 'stopAgents')
@@ -2553,6 +2561,12 @@ test('an agent works hidden, or in the background of the person’s window, as S
     await waitFor(async () => (await state(win)).tabs.length === mineBefore + 1, 'only the result to stay')
     assert.equal((await state(win)).activeId, mine)
     assert.deepEqual(did, [])
+    // Told to show it, the result comes on show.
+    const wanted = idOf(await open('/page/Wanted', 'existing'))
+    assert.equal((await state(win)).activeId, mine)
+    textOf(await client.call('finish', { keep: [wanted], show: true }))
+    await waitFor(async () => (await state(win)).activeId === wanted, 'the result on show')
+    await lit(win, 'closeTab', wanted)
     // Stop there lets it go, its tabs and the window staying.
     await open('/page/Stopped', 'existing')
     await lit(win, 'stopAgents')

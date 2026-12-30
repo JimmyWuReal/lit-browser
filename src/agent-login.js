@@ -32,8 +32,7 @@ function requestLogin(agent, tab, signal) {
       if (outcome !== 'resumed') {
         tab.agent = null
         for (const each of agent.tabs(true)) each.agent = null
-        // Theirs now, so no longer hidden.
-        agent.window?.setHidden(false)
+        agent.handOver()
       } else if (agent.window.isHidden()) {
         // Out only for this.
         agent.window.win.hide()

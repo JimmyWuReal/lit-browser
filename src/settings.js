@@ -545,7 +545,7 @@ const SECTIONS = [
         {
           key: 'agentDone',
           label: 'When an agent is done',
-          description: 'Show the window with the results it leaves, or hide it until you choose Show Hidden Agent Windows in the Window menu. Tabs it opened in your own window stay there either way. You can ask an agent for another choice for one task.',
+          description: 'Bring up the results it leaves, or hide its window until you choose Show Hidden Agent Windows in the Window menu. In your own window, that is whether you are taken to its result or its tab stays in the background. You can ask an agent for another choice for one task.',
           type: 'choice',
           options: [{ value: 'show', label: 'Show results' }, { value: 'hide', label: 'Hide results' }],
           default: 'show',

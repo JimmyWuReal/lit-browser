@@ -592,6 +592,33 @@ test('an agent can work in the background of the person’s window, only in tabs
   assert.equal(mine.win.listenerCount('closed'), 0)
 })
 
+test('a cancelled sign-in leaves the person the window, and the agent goes on in another', async (t) => {
+  const { agents, windows, socket, folder } = setUp()
+  t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  await client.call('open', { url: 'https://one.example/', where: 'hidden' })
+  const [first] = windows.opened
+  const [tab] = first.tabs
+  Object.assign(tab, { host: { sync() {} } })
+  first.win.showInactive = () => {}
+  const asking = client.call('request_login')
+  while (!tab.login) await new Promise((resolve) => setTimeout(resolve, 5))
+  tab.login.answer(tab.login.prompt().id, 'block')
+  assert.equal((await asking).isError, true)
+  assert.deepEqual(first.kept, [undefined], 'All its tabs stay')
+  // Hidden still, as asked for this task, but not with the person's tabs.
+  await client.call('open', { url: 'https://two.example/' })
+  assert.equal(windows.opened.length, 2)
+  assert.equal(windows.opened[1].hidden, true)
+  assert.equal(first.tabs.length, 1)
+  // The next task goes by the setting again.
+  await client.call('finish')
+  await client.call('open', { url: 'https://three.example/' })
+  assert.equal(windows.opened[2].hidden, false)
+})
+
 test('finish asks the person nothing', async () => {
   const { agents, asked, socket, folder } = setUp()
   agents.enable(true)
