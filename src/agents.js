@@ -24,6 +24,12 @@
 // name, and nothing changes unless the person agrees: then its tabs so far
 // stay with the person, in the profile they were opened in, and its next
 // tab opens in a window of the new one, whose answer is kept instead.
+//
+// Its window can be hidden while it works, or it can have none and work in
+// the background of the person's own (the While an agent works setting, or
+// the open tool's `where` for one task): it is that window's `guest` then,
+// and `background`, as its tabs don't come on show there.
+//
 // Its tabs are the person's once it finishes (the finish
 // tool) or goes: the Close temporary agent tabs setting closes those it left
 // behind, but never after Stop (see releaseAgent in src/window.js).
@@ -42,7 +48,8 @@
 //   in a window of its own, until `signal` aborts; answers the tool's result
 //   (src/questions.js).
 // - createWindow(options): opens a window, as main does; isOpen(controls):
-//   whether one is still open.
+//   whether one is still open; windowOf(profile): the one the person browses
+//   in as `profile`, used last, if any.
 // - version: Lit's version, for the agent.
 // - warn(message, detail): tells the person something went wrong.
 // - changed(): refresh the remembered agents in Settings.
@@ -84,6 +91,13 @@ function instructions(sidebar) {
   ].join('\n')
 }
 
+// The browser tools for the sidebar's agents, which always work beside the
+// chat: without a say in where.
+const SIDEBAR_TOOLS = TOOLS.map((tool) => {
+  const { where: _where, show: _show, ...properties } = tool.inputSchema.properties
+  return { ...tool, inputSchema: { ...tool.inputSchema, properties } }
+})
+
 // The tool that answers, and asks to switch, the agent's profile.
 const PROFILE_TOOL = {
   name: 'profile',
@@ -124,7 +138,7 @@ const grantId = (key) => crypto.createHash('sha256').update(key, 'utf16le').dige
 const said = (text) => ({ content: [{ type: 'text', text }] })
 const failed = (text) => ({ ...said(text), isError: true })
 
-function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, version = '', warn = () => {}, changed = () => {} }) {
+function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, windowOf = () => null, version = '', warn = () => {}, changed = () => {} }) {
   // Whether Lit should be listening (the setting), and the server, while it
   // is or is trying to.
   let wanted = false
@@ -231,8 +245,24 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
   // `door.controls`.
   function connect(socket, door = null) {
     // `gone` aborts as it ends, closing a question about it.
-    const agent = { id: ++count, name: nameOf(null), client: {}, profile: door?.profile ?? null, window: door?.controls ?? null, door: Boolean(door), last: null, ended: false, refused: null, key: '', socket, gone: new AbortController() }
+    const agent = { id: ++count, name: nameOf(null), client: {}, profile: door?.profile ?? null, window: door?.controls ?? null, door: Boolean(door), guest: Boolean(door), background: false, last: null, ended: false, refused: null, key: '', socket, gone: new AbortController() }
     const windowOpen = () => Boolean(agent.window) && isOpen(agent.window)
+    // Works in the window `controls`, the person's own if `guest`. Closing
+    // it lets the agent go, as Stop does, though it may come back without
+    // asking; not once it has left it (`leave`).
+    let leave = () => {}
+    const enter = (controls, guest) => {
+      const closed = () => end(agent)
+      controls.win.once('closed', closed)
+      agent.window = controls
+      agent.guest = agent.background = guest
+      leave = () => {
+        controls.win.removeListener('closed', closed)
+        agent.window = null
+        agent.guest = agent.background = false
+        leave = () => {}
+      }
+    }
     agent.tabs = (includeClosing = false) => (windowOpen() ? agent.window.agentTabs(agent, includeClosing) : [])
     // The tab it picked or opened last, whichever tab the person looks at;
     // once that is closed, the one on show, else its newest.
@@ -241,9 +271,9 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
       return tabs.find((tab) => tab.id === agent.last) ?? tabs.find((tab) => agent.window.isActive(tab.id)) ?? tabs.at(-1) ?? null
     }
     const mine = (id) => agent.tabs().find((tab) => tab.id === id)
-    agent.select = (id) => {
+    agent.select = (id, show = !agent.background) => {
       if (!mine(id)) return false
-      agent.window.selectAgentTab(id)
+      if (show) agent.window.selectAgentTab(id)
       agent.last = id
       return true
     }
@@ -280,26 +310,36 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
     // Done for now: its tabs become the person's, with its window if it has
     // one of its own, and are cleaned up but for those in `keep`. Still
     // connected, it opens another window for its next task.
-    agent.finish = (keep) => {
-      if (!windowOpen()) return
+    // `show` says whether its own window is on show after, the person's
+    // setting if undefined. Answers whether that is hidden.
+    agent.finish = (keep, show) => {
+      if (!windowOpen()) return false
       const controls = agent.window
-      if (!door) {
-        agent.window = null
-      }
-      controls.releaseAgent(agent, keep)
+      controls.releaseAgent(agent, keep, show)
+      if (!door) leave()
+      return controls.isHidden()
     }
     // Its first tab opens its window, without taking focus from where the
-    // person is. Closing the window lets the agent go, as Stop does, though
-    // it may come back without asking.
-    agent.open = (url) => {
+    // person is, or joins the person's. `where` can show or hide its window
+    // later too, but the tabs it has can't move to another: null then.
+    agent.open = (url, where) => {
       let tab
-      if (windowOpen()) tab = agent.window.openAgentTab(agent, url)
-      else {
-        const opened = createWindow({ profile: agent.profile, url, agent, inactive: true })
-        agent.window = opened
-        // Unless it left the window for another profile's since.
-        opened.win.once('closed', () => { if (agent.window === opened) end(agent) })
-        ;[tab] = opened.agentTabs(agent)
+      if (windowOpen()) {
+        if (where && agent.guest !== (where === 'existing')) return null
+        if (where && !agent.guest) agent.window.setHidden(where === 'hidden')
+        tab = agent.window.openAgentTab(agent, url)
+      } else {
+        const place = where ?? agent.profile.settings.agentPlace
+        // With no window of theirs open, it gets one of its own.
+        const theirs = place === 'existing' ? windowOf(agent.profile) : null
+        if (theirs) {
+          enter(theirs, true)
+          tab = theirs.openAgentTab(agent, url)
+        } else {
+          const opened = createWindow({ profile: agent.profile, url, agent, inactive: true, hidden: place === 'hidden' })
+          enter(opened, false)
+          ;[tab] = opened.agentTabs(agent)
+        }
       }
       agent.last = tab.id
       return tab
@@ -325,7 +365,7 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
       tools.release()
       tools = createBrowserTools(agent)
       if (windowOpen()) agent.window.releaseAgent(agent)
-      agent.window = null
+      leave()
       agent.last = null
     }
     // Its calls run one at a time, in order.
@@ -333,7 +373,7 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
     const session = createSession({
       serverInfo: { name: 'lit', title: 'Lit', version },
       instructions: instructions(door),
-      tools: [...TOOLS, PROFILE_TOOL, ASK_TOOL],
+      tools: [...(door ? SIDEBAR_TOOLS : TOOLS), PROFILE_TOOL, ASK_TOOL],
       send(message) {
         if (!socket.destroyed) socket.write(`${JSON.stringify(message)}\n`)
       },
@@ -386,7 +426,9 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
           }
           if (name === ASK_TOOL.name) {
             // Before its first tab, an agent has no window with Stop in it.
-            return askUser({ name: agent.name, profile: agent.profile, sidebar: agent.door, parent: agent.window?.win, stop: () => stop([agent]), args }, pending)
+            // On one that is hidden, the question would be out of sight too.
+            const parent = agent.window?.isHidden() ? undefined : agent.window?.win
+            return askUser({ name: agent.name, profile: agent.profile, sidebar: agent.door, parent, stop: () => stop([agent]), args }, pending)
           }
           return tools.call(name, args, pending)
         }).finally(() => {
@@ -417,7 +459,7 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, ve
     live.delete(agent)
     agent.release()
     if (agent.window && isOpen(agent.window)) {
-      const watched = agent.door || agent.window.win.isFocused()
+      const watched = agent.guest || agent.window.win.isFocused()
       // Its last tab, closed, was left blank (see agent.close).
       const blank = (tab) => !tab.page.isDestroyed() && tab.page.getURL() === 'about:blank'
       const inFront = agent.tabs().filter((tab) => watched && agent.window.isActive(tab.id) && !blank(tab)).map((tab) => tab.id)

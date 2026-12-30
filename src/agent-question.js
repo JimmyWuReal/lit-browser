@@ -53,7 +53,7 @@ function createAgentQuestion({ app, dialog, BrowserWindow, profiles, windows, pl
       choices,
       buttons: [...choices.map((profile) => (open.length > 1 ? `Allow as ${profile.name}` : 'Allow')), 'Don’t Allow'],
       message: `Let ${name} control Lit?`,
-      detail: `${name} asks to browse in a Lit window of its own: to open pages, read them, and click and type in them, signed in to sites as ${as}. It never sees your other tabs, private windows, or saved passwords, addresses and cards. Stop it from its window at any time.`,
+      detail: `${name} asks to browse in tabs of its own: to open pages, read them, and click and type in them, signed in to sites as ${as}. It never sees your other tabs, private windows, or saved passwords, addresses and cards. Stop it from the top of its window at any time.`,
     }
   }
 

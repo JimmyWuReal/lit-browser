@@ -28,15 +28,18 @@ contextBridge.exposeInMainWorld('lit', {
   activateTab: (id, focus = true) => ipcRenderer.send('activate-tab', id, focus),
   // Lets go of the agents working in the window (see src/agents.js).
   stopAgents: () => ipcRenderer.send('stop-agents'),
+  // Shows the windows agents keep out of sight.
+  showHiddenAgents: () => ipcRenderer.send('show-hidden-agents'),
   // Before another tab, or last (null).
   moveTab: (id, beforeId) => ipcRenderer.send('move-tab', id, beforeId),
   // One place left (-1) or right (1), from where it is by then.
   nudgeTab: (id, direction) => ipcRenderer.send('nudge-tab', id, direction),
   // Focus to the active tab's page, or what stands in for it.
   focusActive: () => ipcRenderer.send('focus-active'),
-  // { activeId, navigationButtons, framed, tabsAt, split, actionTab, agents, tabs: [{ id, title, url, address, favicon, loading,
+  // { activeId, navigationButtons, framed, tabsAt, split, actionTab, agents, hiddenAgents, tabs: [{ id, title, url, address, favicon, loading,
   // started, asleep, agent, canGoBack, canGoForward, audio, find, zoom, signIn, prompt, error }] },
-  // `agents` being the names of the agents working in the window, and a
+  // `agents` being the names of the agents working in the window,
+  // `hiddenAgents` of those at work in windows out of sight, and a
   // tab's `agent` the name of the one working in it, or null,
   // `asleep` being a tab whose page is closed until it is shown,
   // `address` being the url's parts to draw (addressParts in src/url.js),

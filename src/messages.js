@@ -21,7 +21,8 @@
 //   downloadsOf, downloadsState, removeDownloads (src/download-list.js);
 //   makeDefaultBrowser (src/default-browser.js); importSources, importFrom,
 //   openDiskAccess (src/browser-import.js); stopAgents(controls), which
-//   lets go of the agents working in a window, and revokeAgent(id), which
+//   lets go of the agents working in a window, showHiddenAgents(), which
+//   shows the windows they keep out of sight, and revokeAgent(id), which
 //   forgets a remembered agent and disconnects it (src/agents.js).
 //   agentClients(), how to add Lit to other agents (src/agent-clients.js).
 // - pageAccent: the accent in plain colors, for web pages (src/theme.js).
@@ -51,7 +52,7 @@ function registerMessages({
   downloadsOf, downloadsState, removeDownloads,
   makeDefaultBrowser,
   importSources, importFrom, openDiskAccess,
-  stopAgents, agentClients, revokeAgent,
+  stopAgents, showHiddenAgents, agentClients, revokeAgent,
   pageAccent,
 }) {
   // Toolbar messages, each checked against the window that sent it.
@@ -83,6 +84,8 @@ function registerMessages({
   // Stop, beside the agents' names in the strip: the agents the sidebar
   // started too.
   ipcMain.on('stop-agents', fromToolbar((c) => { stopAgents(c); c.chat.stopAll() }))
+  // Show, beside the names of those working hidden.
+  ipcMain.on('show-hidden-agents', fromToolbar(() => showHiddenAgents()))
   // The agent sidebar's button.
   ipcMain.on('toggle-chat', fromToolbar((c) => c.toggleChat()))
   ipcMain.on('profile-menu', fromToolbar((c, at) => isPoint(at) && c.showProfileMenu(at)))

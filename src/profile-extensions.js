@@ -33,6 +33,8 @@ const EXTENSION_APIS_PRELOAD = path.join(__dirname, 'extension-apis.js')
 
 function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow, setBookmarks, recordVisit, setVisited, reopenClosed, downloadsOf, removeDownloads, downloadForExtension, menuChanged, profileCount }) {
   const windowsOf = (profile) => [...windows()].filter((controls) => controls.profile === profile)
+  // Those the person can see, newest last; no private window has extensions.
+  const browsingWindowsOf = (profile) => windowsOf(profile).filter((controls) => !controls.isPrivate && !controls.isHidden())
 
   // Chrome extensions: each profile's own, in its session, and never in its
   // private windows (as in Chrome, where Incognito runs none until allowed).
@@ -142,7 +144,7 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
       const tab = tabOf(tabId)
       return tab && { ...tab, windowId: tab.controls.win.id }
     }
-    const lastWindow = () => windowsOf(profile).filter((each) => !each.isPrivate).at(-1)
+    const lastWindow = () => browsingWindowsOf(profile).at(-1)
     const downloadsHere = () => downloadsOf(ses)
     // The profile's recently closed tabs and windows as chrome.sessions gives
     // them, the one closed last first.
@@ -461,7 +463,7 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
     return { action: added ? 'allow' : 'deny' }
   }
   function confirmMore(profile, name, lines) {
-    const controls = windowsOf(profile).filter((each) => !each.isPrivate).at(-1)
+    const controls = browsingWindowsOf(profile).at(-1)
     return confirmExtension(controls?.win, name, lines, { adding: false })
   }
 
@@ -543,7 +545,7 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
   // wants. With no `url`, a new tab's search box.
   function extensionTab(profile, { url, active = true, index, windowId } = {}) {
     const own = windowsOf(profile).filter((each) => !each.isPrivate)
-    const controls = own.find((each) => each.win.id === windowId) || own.at(-1)
+    const controls = own.find((each) => each.win.id === windowId) || browsingWindowsOf(profile).at(-1)
     if (!controls) {
       const opened = createWindow({ profile, url })
       return [opened.activePage(), opened.win]
@@ -747,7 +749,7 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
   // where its extensions run.
   function openForProfile(controls, url) {
     if (!controls.isPrivate) return controls.openLink(url)
-    const normal = windowsOf(controls.profile).filter((each) => !each.isPrivate).at(-1)
+    const normal = browsingWindowsOf(controls.profile).at(-1)
     if (!normal) return createWindow({ profile: controls.profile, url })
     if (normal.win.isMinimized()) normal.win.restore()
     normal.win.focus()

@@ -32,6 +32,11 @@ function requestLogin(agent, tab, signal) {
       if (outcome !== 'resumed') {
         tab.agent = null
         for (const each of agent.tabs(true)) each.agent = null
+        // Theirs now, so no longer hidden.
+        agent.window?.setHidden(false)
+      } else if (agent.window.isHidden()) {
+        // Out only for this.
+        agent.window.win.hide()
       }
       tab.host.sync()
       resolve(outcome)
@@ -59,9 +64,9 @@ function requestLogin(agent, tab, signal) {
     page.once('destroyed', closed)
     page.once('render-process-gone', closed)
     signal?.addEventListener('abort', cancel, { once: true })
-    if (signal?.aborted || !agent.select(tab.id)) return cancel()
-    // In sight, but without the keyboard, so nothing being typed elsewhere
-    // lands in the page.
+    if (signal?.aborted || !agent.select(tab.id, true)) return cancel()
+    // In sight, even if the agent works hidden, but without the keyboard, so
+    // nothing being typed elsewhere lands in the page.
     agent.window.win.showInactive()
     tab.host.sync()
   })

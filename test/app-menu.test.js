@@ -4,7 +4,7 @@ const settingsStore = require('../src/settings')
 const { createAppMenu } = require('../src/app-menu')
 
 // Two profiles with the default settings, and what the menu did in Lit.
-function menuOf({ settings = {}, closed = [], commands = [] } = {}) {
+function menuOf({ settings = {}, closed = [], commands = [], hidden = [] } = {}) {
   const defaults = settingsStore.load('/nonexistent/settings.json')
   const personal = { id: 'default', name: 'Personal', closed, settings: { ...defaults, ...settings } }
   const work = { id: 'work', name: 'Work', closed: [], settings: defaults }
@@ -14,6 +14,7 @@ function menuOf({ settings = {}, closed = [], commands = [] } = {}) {
     appName: () => 'Lit',
     controlsOf: (win) => state.windows.get(win),
     openWindows: new Set(),
+    hiddenWindows: () => hidden,
     profiles: () => [personal, work],
     currentProfile: () => state.current,
     picker: () => state.picker,
@@ -53,6 +54,16 @@ test('⌘+ zooms in too, unless Zoom In moved or another command has ⇧⌘=', (
 test('Reopen Closed Tab is grayed out with nothing to reopen', () => {
   assert.equal(find(menuOf().menu.menuTemplate(), 'Reopen Closed Tab')[0].enabled, false)
   assert.equal(find(menuOf({ closed: [{}] }).menu.menuTemplate(), 'Reopen Closed Tab')[0].enabled, true)
+})
+
+test('Show Hidden Agent Windows shows them all, and is grayed out with none', () => {
+  assert.equal(find(menuOf().menu.menuTemplate(), 'Show Hidden Agent Windows')[0].enabled, false)
+  const shown = []
+  const hidden = ['one', 'two'].map((name) => ({ reveal: () => shown.push(name) }))
+  const [item] = find(menuOf({ hidden }).menu.menuTemplate(), 'Show Hidden Agent Windows')
+  assert.equal(item.enabled, true)
+  item.click()
+  assert.deepEqual(shown, ['one', 'two'])
 })
 
 test('menu items act on the focused window, or open one', () => {
