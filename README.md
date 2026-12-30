@@ -343,7 +343,7 @@ When a site needs a password or a one-time code, the agent asks with `request_lo
 Settings › Agents › Agent tabs decides what you see of agents that connect to Lit, for each profile:
 
 - **While an agent works:** Show its window (the default), Hide its window, or Use my window, which opens its tabs in the background of the window you used last in that profile, leaving your tab on show. With no window of yours open, it gets one of its own.
-- **When an agent is done:** Show results (the default) brings up its window, or in your window takes you to its result, without taking the keyboard; Hide results leaves its window hidden, or its tabs in the background of yours. A window with nothing left in it just closes.
+- **When an agent is done:** Show results (the default) brings up its window, or in your window takes you to its result, without taking the keyboard; Hide results leaves its window hidden, or its tabs in the background of yours. A window already on show stays where it is, rather than coming in front of what you are doing. A window with nothing left in it just closes.
 
 To choose for one task, tell the agent, as in “use Lit hidden” or “don’t show me the results”: it passes that on with `where` when it opens its first tab and `show` when it finishes.
 
