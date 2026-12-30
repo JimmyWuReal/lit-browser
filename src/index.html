@@ -1787,7 +1787,7 @@
       // And those working out of sight, and Show.
       const hiddenAgents = next.hiddenAgents ?? []
       document.body.classList.toggle('has-hidden-agents', hiddenAgents.length > 0)
-      hiddenAgentsName.textContent = hiddenAgents.length ? `${hiddenAgents.join(' and ')} ${hiddenAgents.length > 1 ? 'are' : 'is'} working hidden` : ''
+      hiddenAgentsName.textContent = hiddenAgents.length ? `${hiddenAgents.join(' and ')} ${hiddenAgents.length > 1 ? 'are' : 'is'} hidden` : ''
       // A new layout puts the thumb straight in place, rather than gliding
       // it across from where the tabs were.
       placeThumb({ animate: !relaid })

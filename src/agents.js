@@ -249,18 +249,18 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, wi
     const windowOpen = () => Boolean(agent.window) && isOpen(agent.window)
     // Works in the window `controls`, the person's own if `guest`. Closing
     // it lets the agent go, as Stop does, though it may come back without
-    // asking; not once it has left it (`leave`).
-    let leave = () => {}
+    // asking; not once it has left it (`agent.leave`).
+    agent.leave = () => {}
     const enter = (controls, guest) => {
       const closed = () => end(agent)
       controls.win.once('closed', closed)
       agent.window = controls
       agent.guest = agent.background = guest
-      leave = () => {
+      agent.leave = () => {
         controls.win.removeListener('closed', closed)
         agent.window = null
         agent.guest = agent.background = false
-        leave = () => {}
+        agent.leave = () => {}
       }
     }
     agent.tabs = (includeClosing = false) => (windowOpen() ? agent.window.agentTabs(agent, includeClosing) : [])
@@ -316,7 +316,7 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, wi
       if (!windowOpen()) return false
       const controls = agent.window
       controls.releaseAgent(agent, keep, show)
-      if (!door) leave()
+      agent.leave()
       return controls.isHidden()
     }
     // Its first tab opens its window, without taking focus from where the
@@ -365,7 +365,7 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, wi
       tools.release()
       tools = createBrowserTools(agent)
       if (windowOpen()) agent.window.releaseAgent(agent)
-      leave()
+      agent.leave()
       agent.last = null
     }
     // Its calls run one at a time, in order.
@@ -465,6 +465,7 @@ function createAgents({ folder, profiles, ask, askUser, createWindow, isOpen, wi
       const inFront = agent.tabs().filter((tab) => watched && agent.window.isActive(tab.id) && !blank(tab)).map((tab) => tab.id)
       agent.window.releaseAgent(agent, finished ? new Set(inFront) : null)
     }
+    agent.leave()
     const { key } = agent
     agent.socket.destroy()
     if (forget && key && Object.hasOwn(allowedNow(), key)) {

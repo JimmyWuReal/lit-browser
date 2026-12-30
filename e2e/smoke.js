@@ -2471,7 +2471,7 @@ test('an agent works hidden, or in the background of the person’s window, as S
     assert.match(textOf(await client.call('click', { ref: refOf(page, 'button "Add one"') })), /Count: 1/)
     assert.equal((await client.call('screenshot')).content[0].type, 'image')
     await waitFor(async () => (await hiddenAgents()).length === 1, 'the person’s window to say so')
-    assert.equal(await inToolbar(win, "document.getElementById('hidden-agents').innerText.replace(/\\s+/g, ' ').trim()"), 'Claude Code is working hidden Show')
+    assert.equal(await inToolbar(win, "document.getElementById('hidden-agents').innerText.replace(/\\s+/g, ' ').trim()"), 'Claude Code is hidden Show')
     assert.deepEqual((await state(first)).hiddenAgents, [], 'Its own window names it already')
     assert.equal(menuItem().enabled, true)
     // Links from other apps go to a window in sight.

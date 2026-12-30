@@ -583,6 +583,13 @@ test('an agent can work in the background of the person’s window, only in tabs
   await client.call('open', { url: 'https://three.example/', where: 'existing' })
   mine.win.emit('closed')
   await client.closed
+  // So does disconnecting, which leaves nothing behind on it.
+  const other = await connect(socket)
+  await other.call('open', { url: 'https://four.example/', where: 'existing' })
+  const kept = mine.kept.length
+  other.connection.destroy()
+  while (mine.kept.length === kept) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(mine.win.listenerCount('closed'), 0)
 })
 
 test('finish asks the person nothing', async () => {
