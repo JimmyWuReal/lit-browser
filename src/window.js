@@ -543,13 +543,12 @@ function createWindows({
     // hidden window on screen by itself for a question on it (a page's
     // alert, leaving a page), as request_login does for a sign-in; it is
     // still `hidden`, and goes again after. `revealed` is whether the person
-    // asked to see it, so finishing doesn't take it from them.
+    // asked to see it: then it is never hidden again.
     let revealed = false
     function setHidden(next) {
-      if (hidden === next || win.isDestroyed()) return
+      if (hidden === next || (next && revealed) || win.isDestroyed()) return
       hidden = next
       if (hidden) {
-        revealed = false
         putLast()
         win.hide()
       } else win.showInactive()
@@ -1653,9 +1652,9 @@ function createWindows({
         }
         sync()
         if (isQuitting() || profile.deleted) return
-        if ((agent.background || hidden) && keep && show) {
-          // Coming on show, from behind the person's tabs or in a window out
-          // of sight, it is a result they see, not another tab left open.
+        if (!agent.door && keep && show && (agent.guest || !win.isFocused())) {
+          // It is a result they see, not another tab left open; but in the
+          // agent's own window, the tab they are on while they use it.
           const results = owned.filter((tab) => keep.has(tab.id))
           const result = results.find((tab) => tab.id === agent.last) ?? results.at(-1)
           if (result) activate(result.id, false)
@@ -1666,7 +1665,7 @@ function createWindows({
           // Not for tabs about to close, unless a page objects to it.
           if (tabs.some((tab) => !tab.cleaningUp)) setHidden(false)
           else for (const tab of tabs) tab.page.once('will-prevent-unload', () => setHidden(false))
-        } else if (!revealed && !win.isFocused() && tabs.every((tab) => owned.includes(tab) && !tab.claimed)) {
+        } else if (!win.isFocused() && tabs.every((tab) => owned.includes(tab) && !tab.claimed)) {
           // Never from someone using it.
           setHidden(true)
         }

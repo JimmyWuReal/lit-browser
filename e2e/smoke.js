@@ -2535,8 +2535,16 @@ test('an agent works hidden, or in the background of the person’s window, as S
     await waitFor(async () => (await state(both)).activeId === answer, 'the result on show')
     assert.equal((await state(both)).tabs.length, 2)
     assert.deepEqual(did.splice(0), [['show', both.id]])
-    await set('closeAgentTabs', true)
     await closeWindow(both)
+    // So does one in sight all along.
+    const plain = idOf(await open('/page/Plain', 'window'))
+    await open('/page/Aside')
+    const seenAll = fresh()
+    textOf(await client.call('finish', { keep: [plain] }))
+    await waitFor(async () => (await state(seenAll)).activeId === plain, 'the result on show there')
+    assert.deepEqual(did.splice(0), [['show', seenAll.id]])
+    await set('closeAgentTabs', true)
+    await closeWindow(seenAll)
     // One in sight hides once done, but not one the person asked to see.
     await set('agentDone', 'hide')
     const seen = idOf(await open('/page/Seen', 'window'))
@@ -2550,6 +2558,8 @@ test('an agent works hidden, or in the background of the person’s window, as S
     await waitFor(async () => (await hiddenAgents()).length === 1, 'the note again')
     await inToolbar(win, "document.getElementById('show-hidden-agents').click()")
     await waitFor(() => did.length, 'Show to show it')
+    // Shown by the person, it stays, even if the agent says hidden again.
+    await open('/page/Again', 'hidden')
     textOf(await client.call('finish', { keep: [watched] }))
     assert.deepEqual(did.splice(0), [['show', watching.id]])
     await closeWindow(watching)
