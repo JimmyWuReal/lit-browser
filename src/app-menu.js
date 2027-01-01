@@ -4,6 +4,7 @@
 // `createAppMenu` takes what the menu does in the rest of Lit (see
 // src/main.js): `appName`; controlsOf, the controls of a BrowserWindow, if
 // it is one of Lit's windows; `openWindows`, every window's controls;
+// `hiddenWindows`, those agents keep out of sight;
 // `profiles`, `currentProfile` and `picker`, the profiles, the one in front
 // and the profile picker's window, if open; and createWindow, newWindow,
 // switchProfile, addProfile, reopenClosed, toggleTabSidebar,
@@ -20,7 +21,7 @@ function print(page) {
   })
 }
 
-function createAppMenu({ appName, controlsOf, openWindows, profiles, currentProfile, picker, createWindow, newWindow, switchProfile, addProfile, reopenClosed, toggleTabSidebar, toggleBookmarkBar, extensionCommands, runExtensionCommand }) {
+function createAppMenu({ appName, controlsOf, openWindows, hiddenWindows, profiles, currentProfile, picker, createWindow, newWindow, switchProfile, addProfile, reopenClosed, toggleTabSidebar, toggleBookmarkBar, extensionCommands, runExtensionCommand }) {
   const inFocused = (action) => (_item, win) => {
     const controls = controlsOf(win)
     if (controls) action(controls)
@@ -223,6 +224,8 @@ function createAppMenu({ appName, controlsOf, openWindows, profiles, currentProf
           ...numbers,
           { type: 'separator' },
           { label: 'Downloads', accelerator: key('downloads'), click: togglePopup('downloads') },
+          // What agents do, or left, out of sight (setHidden in src/window.js).
+          { id: 'showHiddenAgents', label: 'Show Hidden Agent Windows', accelerator: key('showHiddenAgents'), enabled: hiddenWindows().length > 0, click: () => { for (const each of hiddenWindows()) each.reveal() } },
           { label: 'Extensions', accelerator: key('extensions'), click: (_item, win) => (controlsOf(win) || createWindow()).openPopup('settings', 'extensions') },
           // The extensions' own shortcuts (chrome.commands), out of sight.
           ...extensionCommands(currentProfile()).flatMap(({ extension, commands }) => commands.filter((command) => command.accelerator).map((command) =>

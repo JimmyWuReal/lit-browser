@@ -442,8 +442,9 @@ class Tab {
         const toApp = permissions.opensApp(url)
         const tab = host.addTab({
           webContents: options.webContents,
-          background: toApp || (disposition === 'background-tab' && !host.profile.settings.switchToNewTabs),
-          note: !toApp,
+          // One an agent works in behind the person's own stays there.
+          background: toApp || (this.agent?.background && !host.isActive(this)) || (disposition === 'background-tab' && !host.profile.settings.switchToNewTabs),
+          note: !toApp && !this.agent?.background,
           focus: !this.agent,
           index: host.indexOf(this) + 1,
           agent: this.agent,

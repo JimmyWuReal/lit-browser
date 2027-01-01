@@ -2392,6 +2392,14 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
     cleanup.close()
     await waitFor(() => scratch.isDestroyed(), 'temporary window to close')
 
+    // After the cancelled sign-in, it goes on in another window than the
+    // one that became the person's.
+    const earlier = new Set(litWindows())
+    textOf(await client.call('open', { url: `${base}/page/Continued` }))
+    assert.equal((await state(agentWindow)).agents.length, 0)
+    await closeWindow(agentWindow)
+    agentWindow = litWindows().find((each) => !earlier.has(each))
+    textOf(await client.call('open', { url: `${base}/page/More` }))
     // Stop lets the agent go: its bridge ends, its tabs stay as plain ones,
     // and it is asked about again next time.
     await lit(agentWindow, 'stopAgents')
@@ -2437,6 +2445,162 @@ test('an agent drives tabs of its own through the MCP bridge, until Stop lets it
   } finally {
     client.close()
     if (agentWindow) await closeWindow(agentWindow)
+  }
+})
+
+test('an agent works hidden, or in the background of the person’s window, as Settings or the task says', async (win) => {
+  await lit(win, 'openSettings')
+  const settings = await waitFor(() => webContents.getAllWebContents().find((each) => each.getURL().endsWith('/settings.html')), 'Settings')
+  const set = (key, value) => settings.executeJavaScript(`window.lit.settings.set(${JSON.stringify(key)}, ${JSON.stringify(value)})`)
+  await set('allowAgents', true)
+  await set('agentPlace', 'hidden')
+  await waitFor(() => fs.existsSync(path.join(userData, 'agent.sock')), 'Lit to listen')
+  await visit(win, 'Mine')
+  const mine = (await state(win)).activeId
+  const before = new Set(litWindows())
+  const fresh = () => litWindows().find((each) => !before.has(each))
+  const menuItem = () => Menu.getApplicationMenu().getMenuItemById('showHiddenAgents')
+  const hiddenAgents = async () => (await state(win)).hiddenAgents
+  // What is done to windows, which src/quiet.js keeps off the screen.
+  const did = []
+  const { showInactive, hide } = BrowserWindow.prototype
+  BrowserWindow.prototype.showInactive = function () { did.push(['show', this.id]) }
+  BrowserWindow.prototype.hide = function () { did.push(['hide', this.id]) }
+  const client = agentClient()
+  const open = async (page, where) => textOf(await client.call('open', { url: base + page, ...(where && { where }) }))
+  const idOf = (snapshot) => Number(snapshot.match(/- Tab: (\d+)/)[1])
+  try {
+    await client.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } })
+    assert.equal(menuItem().enabled, false)
+    // Hidden, its pages still take input and draw, and other windows say so.
+    const page = await open('/agent')
+    const first = fresh()
+    assert.deepEqual(did, [])
+    assert.match(textOf(await client.call('click', { ref: refOf(page, 'button "Add one"') })), /Count: 1/)
+    assert.equal((await client.call('screenshot')).content[0].type, 'image')
+    await waitFor(async () => (await hiddenAgents()).length === 1, 'the person’s window to say so')
+    assert.equal(await inToolbar(win, "document.getElementById('hidden-agents').innerText.replace(/\\s+/g, ' ').trim()"), 'Claude Code is hidden Show')
+    assert.deepEqual((await state(first)).hiddenAgents, [], 'Its own window names it already')
+    assert.equal(menuItem().enabled, true)
+    // Links from other apps go to a window in sight.
+    app.emit('open-url', { preventDefault() {} }, `${base}/page/External`)
+    await waitFor(async () => (await state(win)).tabs.some((tab) => tab.url.endsWith('/External')), 'the link in the person’s window')
+    // Signing in brings it out, and it goes again after.
+    const login = client.call('request_login')
+    await waitFor(async () => (await state(first)).tabs[0].prompt, 'the request to sign in')
+    assert.deepEqual(did, [['show', first.id]])
+    await first.webContents.executeJavaScript("document.getElementById('prompt-allow').click()")
+    textOf(await login)
+    assert.deepEqual(did.splice(0), [['show', first.id], ['hide', first.id]])
+    // Done, it shows only if something is left in it.
+    const resultId = idOf(await open('/page/Result'))
+    textOf(await client.call('finish', { keep: [resultId] }))
+    await waitFor(async () => (await state(first)).tabs.length === 1, 'only the result')
+    assert.deepEqual(did.splice(0), [['show', first.id]])
+    await waitFor(async () => (await hiddenAgents()).length === 0, 'the note to go')
+    assert.equal(menuItem().enabled, false)
+    await closeWindow(first)
+    await open('/page/Passing')
+    const passing = fresh()
+    textOf(await client.call('finish'))
+    await waitFor(() => passing.isDestroyed(), 'the empty window to close')
+    assert.deepEqual(did, [])
+    // Unless its page objects to closing.
+    const draft = await open('/agent?draft')
+    const kept = fresh()
+    textOf(await client.call('click', { ref: refOf(draft, 'button "Keep me"') }))
+    textOf(await client.call('finish'))
+    await waitFor(() => did.length, 'the page that stayed to show')
+    assert.deepEqual(did.splice(0), [['show', kept.id]])
+    const draftPage = await pageAt(`${base}/agent?draft`)
+    draftPage.once('will-prevent-unload', (event) => event.preventDefault())
+    kept.destroy()
+
+    // Left hidden once done, until the menu shows it.
+    const quietly = idOf(await open('/page/Quiet'))
+    const left = fresh()
+    assert.match(textOf(await client.call('finish', { keep: [quietly], show: false })), /Show Hidden Agent Windows/)
+    await waitFor(async () => (await hiddenAgents()).length === 0, 'no agent at work')
+    assert.deepEqual(did, [])
+    clickMenu('Show Hidden Agent Windows', win)
+    assert.deepEqual(did.splice(0), [['show', left.id]])
+    assert.equal(menuItem().enabled, false)
+    await closeWindow(left)
+    // With every tab kept, it comes out on the result.
+    await set('closeAgentTabs', false)
+    const answer = idOf(await open('/page/Answer'))
+    await open('/page/Aside')
+    const both = fresh()
+    textOf(await client.call('finish', { keep: [answer] }))
+    await waitFor(async () => (await state(both)).activeId === answer, 'the result on show')
+    assert.equal((await state(both)).tabs.length, 2)
+    assert.deepEqual(did.splice(0), [['show', both.id]])
+    await closeWindow(both)
+    // So does one in sight all along.
+    const plain = idOf(await open('/page/Plain', 'window'))
+    await open('/page/Aside')
+    const seenAll = fresh()
+    textOf(await client.call('finish', { keep: [plain] }))
+    await waitFor(async () => (await state(seenAll)).activeId === plain, 'the result on show there')
+    assert.deepEqual(did.splice(0), [['show', seenAll.id]])
+    await set('closeAgentTabs', true)
+    await closeWindow(seenAll)
+    // One in sight hides once done, but not one the person asked to see.
+    await set('agentDone', 'hide')
+    const seen = idOf(await open('/page/Seen', 'window'))
+    const shown = fresh()
+    assert.deepEqual(did.splice(0), [['show', shown.id]])
+    textOf(await client.call('finish', { keep: [seen] }))
+    assert.deepEqual(did.splice(0), [['hide', shown.id]])
+    await closeWindow(shown)
+    const watched = idOf(await open('/page/Watched'))
+    const watching = fresh()
+    await waitFor(async () => (await hiddenAgents()).length === 1, 'the note again')
+    await inToolbar(win, "document.getElementById('show-hidden-agents').click()")
+    await waitFor(() => did.length, 'Show to show it')
+    // Shown by the person, it stays, even if the agent says hidden again.
+    await open('/page/Again', 'hidden')
+    textOf(await client.call('finish', { keep: [watched] }))
+    assert.deepEqual(did.splice(0), [['show', watching.id]])
+    await closeWindow(watching)
+
+    // In the person's window, in the background, popups too.
+    const mineBefore = (await state(win)).tabs.length
+    await lit(win, 'activateTab', mine)
+    const beside = await open('/agent', 'existing')
+    assert.equal(fresh(), undefined)
+    assert.match(textOf(await client.call('click', { ref: refOf(beside, 'button "Add one"') })), /Count: 1/)
+    const page2 = await pageAt(`${base}/agent`)
+    await page2.executeJavaScript(`document.querySelector('button').onclick = () => window.open(${JSON.stringify(`${base}/page/Popup`)}); null`)
+    const popup = textOf(await client.call('click', { ref: refOf(textOf(await client.call('snapshot')), 'button "Add one"') }))
+    assert.match(popup, /A new tab opened/)
+    const now = await state(win)
+    assert.equal(now.activeId, mine)
+    assert.deepEqual(now.agents, ['Claude Code'])
+    assert.equal(now.tabs.filter((tab) => tab.agent).length, 2)
+    textOf(await client.call('finish', { keep: [idOf(popup)] }))
+    await waitFor(async () => (await state(win)).tabs.length === mineBefore + 1, 'only the result to stay')
+    assert.equal((await state(win)).activeId, mine)
+    assert.deepEqual(did, [])
+    // Told to show it, the result comes on show.
+    const wanted = idOf(await open('/page/Wanted', 'existing'))
+    assert.equal((await state(win)).activeId, mine)
+    textOf(await client.call('finish', { keep: [wanted], show: true }))
+    await waitFor(async () => (await state(win)).activeId === wanted, 'the result on show')
+    await lit(win, 'closeTab', wanted)
+    // Stop there lets it go, its tabs and the window staying.
+    await open('/page/Stopped', 'existing')
+    await lit(win, 'stopAgents')
+    assert.equal(await client.exited, 0)
+    assert.equal((await state(win)).tabs.length, mineBefore + 2)
+  } finally {
+    Object.assign(BrowserWindow.prototype, { showInactive, hide })
+    client.close()
+    await set('closeAgentTabs', true)
+    await set('agentPlace', 'window')
+    await set('agentDone', 'show')
+    await set('allowAgents', false)
+    if (fresh()) await closeWindow(fresh())
   }
 })
 

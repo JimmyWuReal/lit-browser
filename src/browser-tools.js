@@ -13,16 +13,24 @@
 //                   being the WebContents; `edited` is set here on one
 //                   with something picked in it
 //   current()       the tab it acts on, or null
-//   select(id)      makes its tab `id` current, and shows it; false if none
+//   select(id, show)  makes its tab `id` current; false if none. Shows it
+//                   too, unless it works in the background of the person's
+//                   window, where only `show` does
 //   close(id)       closes its tab `id` (its window's last is left blank,
 //                   to keep the window, answering 'cleared'); answers,
 //                   once it has closed or its page stayed, false if there
 //                   is none
-//   finish(keep)    hands all its tabs to the person, closing those not in
-//                   `keep`, a Set of ids, unless the person uses them
+//   finish(keep, show)  hands all its tabs to the person, closing those not
+//                   in `keep`, a Set of ids, unless the person uses them.
+//                   `show` says whether they see the results then, their
+//                   setting if undefined; answers whether its window is hidden
 //   inputPage       set here: the page getting the agent's own input, to tell
 //                   it from the person's
-//   open(url)       a new tab of its own on `url`, made current; answers it
+//   handOver()      its tabs became the person's as a sign-in was cancelled:
+//                   leaves its window to them
+//   open(url, where)  a new tab of its own on `url`, made current; answers
+//                   it. `where` (one of PLACES) says where it works, the
+//                   person's setting if undefined
 //   navigate(tab, url)  loads `url` in the tab; answers a promise that
 //                   fails if it doesn't (as Electron's loadURL does)
 //   resolve(input)  the address typed `input` opens, as the address bar
@@ -48,6 +56,10 @@ const ref = { type: 'string', description: 'The element’s ref from the current
 // How far one scroll may go, in CSS pixels.
 const MAX_SCROLL = 10_000
 
+// Where an agent can work: in a window of its own, on show or hidden, or in
+// the background of the person's (the While an agent works setting).
+const PLACES = ['window', 'hidden', 'existing']
+
 const TOOLS = [
   {
     name: 'tabs',
@@ -60,7 +72,10 @@ const TOOLS = [
   {
     name: 'open',
     description: 'Opens a separate tab in the authorized Lit profile, makes it current and returns its snapshot. Use navigate to reuse your current tab.',
-    inputSchema: object({ url: { type: 'string', description: 'A web address, or words to search for.' } }, ['url']),
+    inputSchema: object({
+      url: { type: 'string', description: 'A web address, or words to search for.' },
+      where: { type: 'string', enum: PLACES, description: 'Only if the person said for this task whether they want to see you work; otherwise leave it out, and their setting decides. window: a window of your own they can see. hidden: a window of your own out of sight. existing: the background of the window they have open. Give it with your first open.' },
+    }, ['url']),
   },
   {
     name: 'navigate',
@@ -156,7 +171,10 @@ const TOOLS = [
   {
     name: 'finish',
     description: 'Call once you are done browsing. Your tabs become the person’s: those in `keep` stay open for them, and Lit closes the rest, unless the person is using them or turned that off. You can’t use them after; open starts anew.',
-    inputSchema: object({ keep: { type: 'array', items: { type: 'integer' }, description: 'The ids of the tabs to leave open, such as a result to look at or a form to send. Leave it out to keep none.' } }),
+    inputSchema: object({
+      keep: { type: 'array', items: { type: 'integer' }, description: 'The ids of the tabs to leave open, such as a result to look at or a form to send. Leave it out to keep none.' },
+      show: { type: 'boolean', description: 'Only if the person said for this task whether to show them the results: true brings them up, false leaves them out of sight. Otherwise leave it out, and their setting decides.' },
+    }),
   },
 ]
 
@@ -1006,13 +1024,15 @@ function createBrowserTools(agent) {
 
   const handlers = {
     finish(args) {
-      const { keep = [] } = args
-      if (Object.keys(args).some((key) => key !== 'keep') || !Array.isArray(keep) || !keep.every(Number.isSafeInteger)) throw new ToolError('Give keep as an array of tab IDs.')
+      const { keep = [], show } = args
+      if (show !== undefined && typeof show !== 'boolean') throw new ToolError('`show` is true or false.')
+      if (Object.keys(args).some((key) => key !== 'keep' && key !== 'show') || !Array.isArray(keep) || !keep.every(Number.isSafeInteger)) throw new ToolError('Give keep as an array of tab IDs.')
       const ids = new Set(agent.tabs().map((tab) => tab.id))
       for (const id of keep) if (!ids.has(id)) throw new ToolError(`You have no tab ${id}.`)
       detach()
-      agent.finish(new Set(keep))
-      return reply(keep.length ? `Your tabs are the person’s now, with ${keep.join(', ')} left open.` : 'Your tabs are the person’s now.')
+      const hidden = agent.finish(new Set(keep), show)
+      if (!keep.length) return reply('Your tabs are the person’s now.')
+      return reply(`Your tabs are the person’s now, with ${keep.join(', ')} left open.${hidden ? ' Their window is hidden: tell the person they can see it with Show Hidden Agent Windows in Lit’s Window menu.' : ''}`)
     },
     wait_for: waitFor,
     async tabs({ select, close }) {
@@ -1031,8 +1051,10 @@ function createBrowserTools(agent) {
         : 'A page that isn’t on the web, which agents can’t use')
       return reply(stayed + tabs.map((tab) => `- ${tab.id}: ${line(tab)}${tab === now ? ' (current)' : ''}`).join('\n'))
     },
-    async open({ url }) {
-      const tab = agent.open(address(url))
+    async open({ url, where }) {
+      if (where !== undefined && !PLACES.includes(where)) throw new ToolError(`\`where\` is one of ${PLACES.join(', ')}.`)
+      const tab = agent.open(address(url), where)
+      if (!tab) throw new ToolError('You already have tabs in another window. Call finish first, then open with `where`.')
       await loadEnd(tab.page)
       return reply(await read(tab))
     },

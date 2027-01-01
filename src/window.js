@@ -27,6 +27,8 @@
 // - extensionNewTab, removeExtension: extensions (src/profile-extensions.js).
 // - mediaPages, grantShare: permission requests (src/permission-requests.js).
 // - agentSetup, agents, bridge: the agent sidebar's (src/chat-panel.js).
+// - hiddenChanged: a window was hidden or shown again, or opened or closed
+//   hidden (see `hidden` in createWindow).
 const { BrowserWindow, Menu, WebContentsView, clipboard, dialog, screen, systemPreferences } = require('electron')
 const path = require('node:path')
 const { quiet } = require('./quiet')
@@ -116,10 +118,18 @@ function createWindows({
   extensionNewTab, removeExtension,
   mediaPages, grantShare,
   agentSetup, agents, bridge,
+  hiddenChanged,
 }) {
   // Names a window for Reopen Closed Tab; a reopened window keeps its key,
   // so tabs closed from it earlier still find their way back to it.
   let nextWindowKey = 1
+
+  // An agent began or stopped working hidden: main's menu, and every other
+  // window's toolbar, which says so.
+  function hiddenAgentsChanged() {
+    hiddenChanged()
+    for (const each of openWindows) if (!each.isHidden()) each.redraw()
+  }
 
   // `key`, `tabs`, `activeIndex`, `bounds`, `maximized`, `fullScreen` and
   // `split` reopen a closed window (see `closed`), `split` being its split view
@@ -129,16 +139,17 @@ function createWindows({
   // `profile` is the one it browses as, for good; everything in it, from its
   // session to its settings, is that profile's.
   // `agent` opens it for an agent (see src/agents.js), its first tab, on
-  // `url`, being the agent's; `inactive` shows it without taking focus.
+  // `url`, being the agent's; `inactive` shows it without taking focus, and
+  // `hidden` not at all (see setHidden).
   // `isPrivate` opens a private window: its own in-memory session, no history,
   // nothing to reopen, and no part in the session saved for the next launch.
   // It has its profile's settings and bookmarks, but
   // suggests its own tabs and bookmarks, nothing from history, and starts every site at the default
   // zoom; only the sites' saved Blocks reach it. What changes in it goes when
   // it closes.
-  function createWindow({ key = nextWindowKey++, profile = currentProfile(), isPrivate = false, url, agent = null, inactive = false, tabs: restored = [], pinnedCount = 0, snoozed = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit } = {}) {
+  function createWindow({ key = nextWindowKey++, profile = currentProfile(), isPrivate = false, url, agent = null, inactive = false, hidden = false, tabs: restored = [], pinnedCount = 0, snoozed = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit } = {}) {
     // A profile is chosen, by the picker or otherwise.
-    closePicker()
+    if (!hidden) closePicker()
     // A private window's own permission choices, kept in memory, under the
     // saved Blocks, which always win (choosePermission settles its prompts too).
     const permissionStore = isPrivate
@@ -343,6 +354,8 @@ function createWindows({
         tabs: tabs.map((tab) => tab.forToolbar()),
         // The names of the agents working in the window, for its Stop button.
         agents: [...agentsHere].map((each) => each.name),
+        // And of those at work in hidden windows, for its Show button.
+        hiddenAgents: [...openWindows].filter((each) => each !== controls && each.isHidden()).flatMap((each) => each.agentNames()),
         // Whether the agent sidebar shows, for its button.
         chatOpen: chatPanel.isOpen(),
         // The active page's WebContents id, for its extension buttons'
@@ -523,6 +536,32 @@ function createWindows({
       fullScreenState = state
       if (exit) win.setFullScreen(false)
     }
+
+    // An agent's own window can be hidden, while it works or once it is done
+    // (the While an agent works and When an agent is done settings). Its
+    // pages load, draw and take the agent's input all the same. macOS puts a
+    // hidden window on screen by itself for a question on it (a page's
+    // alert, leaving a page), as request_login does for a sign-in; it is
+    // still `hidden`, and goes again after. `revealed` is whether the person
+    // asked to see it: then it is never hidden again.
+    let revealed = false
+    function setHidden(next) {
+      if (hidden === next || (next && revealed) || win.isDestroyed()) return
+      hidden = next
+      if (hidden) {
+        putLast()
+        win.hide()
+      } else win.showInactive()
+      hiddenAgentsChanged()
+    }
+    // Behind the others in openWindows, so none of what goes to the window
+    // used last goes to one out of sight.
+    function putLast() {
+      const others = [...openWindows].filter((each) => each !== controls)
+      openWindows.clear()
+      for (const each of [controls, ...others]) openWindows.add(each)
+    }
+    win.on('sheet-end', () => { if (hidden && !tabs.some((tab) => tab.login)) win.hide() })
 
     function focusAddress() {
       active()?.leaveFullScreen()
@@ -756,7 +795,7 @@ function createWindows({
         scheduleWake()
       }
       const keepsWindow = tab.cleaningUp === 'keep-window' ||
-        (!tab.cleaningUp && profile.settings.keepLastWindow && openWindows.size === 1)
+        (!tab.cleaningUp && profile.settings.keepLastWindow && ![...openWindows].some((each) => each !== controls && !each.isHidden()))
       const closesWindow = nextId === null && !waiting.length && !keepsWindow
       if (tab.closedByUser && !tab.snooze && !isPrivate) rememberClosed(profile, closesWindow ? closedWindow([history], 0, Number(tab.pinned)) : { windowKey: key, index, history, pinned: tab.pinned })
       // A page gone while full screen never leaves it, so its window does here.
@@ -1335,8 +1374,11 @@ function createWindows({
         return view
       },
       addView(view) {
-        view.setVisible(false)
         win.contentView.addChildView(view)
+        // Its size first: a page never on show is told none after, and an
+        // agent in the background couldn't click in a page of no size.
+        view.setBounds(area)
+        view.setVisible(false)
         // Re-adding a view moves it to the top, so popups stay over new tabs,
         // and the background tab note over them, as it was shown.
         for (const overlay of Object.values(popups)) win.contentView.addChildView(overlay)
@@ -1561,21 +1603,34 @@ function createWindows({
       },
       // An agent's tabs here (see src/agents.js): those it opened, and those
       // their pages opened, less any closing; whether a page is one of an
-      // agent's; whether an agent works here in a window of its own (not one
-      // from the agent sidebar, which works in the person's window); how
-      // many tabs the window has; showing one, or a new one on `url`,
-      // without taking focus; loading `url` in one; and, once the agent has
-      // finished or gone, its tabs made plain ones. Given `keep`, the ids of
-      // those to leave open, it cleans up the others (the Close temporary
-      // agent tabs setting).
+      // agent's; whether an agent works here in a window of its own (not a
+      // guest in the person's); how many tabs the window has; showing one,
+      // without taking focus; a new one on `url`, on show or, for an agent
+      // in the background, not; loading `url` in one; and, once the agent
+      // has finished or gone, its tabs made plain ones. Given `keep`, the
+      // ids of those to leave open, it cleans up the others (the Close
+      // temporary agent tabs setting), and what is left comes on show, or its
+      // window hides, as `show` says, or else the When an agent is done setting.
+      // Without `keep` it was stopped, and what it had always shows.
       agentTabs: (agent, includeClosing) => tabs.filter((tab) => tab.agent === agent && (includeClosing || !tab.closedByUser)),
       isAgentPage: (contents) => Boolean(tabOf(contents)?.agent),
-      hasAgents: () => [...agentsHere].some((agent) => !agent.door),
+      activeTabId: () => activeId,
+      hasAgents: () => [...agentsHere].some((agent) => !agent.guest),
+      agentNames: () => [...agentsHere].map((agent) => agent.name),
+      isHidden: () => hidden,
+      setHidden,
+      // The person asked to see it.
+      reveal() {
+        revealed = true
+        setHidden(false)
+        win.focus()
+      },
+      redraw: () => sync(),
       tabCount: () => tabs.length,
       selectAgentTab: (id) => activate(id, false),
       openAgentTab(agent, url) {
         agentsHere.add(agent)
-        return addTab({ url, agent, focus: false })
+        return addTab({ url, agent, focus: false, background: agent.background })
       },
       // Answers the load's promise (Electron's loadURL), which fails if the
       // page stays, as it does for a download.
@@ -1586,16 +1641,34 @@ function createWindows({
         if (tab.id === activeId) show(tab, false)
         return tab.page.loadURL(url)
       },
-      releaseAgent(agent, keep) {
+      releaseAgent(agent, keep, show = profile.settings.agentDone === 'show') {
         agentsHere.delete(agent)
         const owned = tabs.filter((tab) => tab.agent === agent)
         for (const tab of owned) tab.agent = null
         if (keep && profile.settings.closeAgentTabs && !isQuitting()) {
           for (const tab of owned) {
-            if (!keep.has(tab.id) && !inSplit(tab.id)) tab.closeTemporary(agent.door)
+            if (!keep.has(tab.id) && !inSplit(tab.id)) tab.closeTemporary(agent.guest)
           }
         }
         sync()
+        if (isQuitting() || profile.deleted) return
+        if (!agent.door && keep && show && (agent.guest || !win.isFocused())) {
+          // It is a result they see, not another tab left open; but in the
+          // agent's own window, the tab they are on while they use it.
+          const results = owned.filter((tab) => keep.has(tab.id))
+          const result = results.find((tab) => tab.id === agent.last) ?? results.at(-1)
+          if (result) activate(result.id, false)
+        }
+        if (agent.guest) return
+        if (hidden) hiddenAgentsChanged()
+        if (!keep || show) {
+          // Not for tabs about to close, unless a page objects to it.
+          if (tabs.some((tab) => !tab.cleaningUp)) setHidden(false)
+          else for (const tab of tabs) tab.page.once('will-prevent-unload', () => setHidden(false))
+        } else if (!win.isFocused() && tabs.every((tab) => owned.includes(tab) && !tab.claimed)) {
+          // Never from someone using it.
+          setHidden(true)
+        }
       },
       // An extension's button, clicked by its shortcut or action.openPopup.
       clickExtension: (id) => win.webContents.send('extension-click', id),
@@ -1730,6 +1803,10 @@ function createWindows({
     }
     windowsByToolbar.set(win.webContents, controls)
     openWindows.add(controls)
+    if (hidden) {
+      putLast()
+      hiddenAgentsChanged()
+    }
 
     win.on('resize', () => { hideFillList(); layout() })
     // Another app or window comes to the front.
@@ -1794,6 +1871,7 @@ function createWindows({
       openWindows.delete(controls)
       dropShare()
       changed()
+      if (hidden) hiddenAgentsChanged()
       if (closingWindow) rememberClosed(profile, closingWindow)
       // Its own pages too, read before they close.
       const open = pages()
@@ -1823,7 +1901,7 @@ function createWindows({
     } else if (url) addTab({ url, agent, focus: !inactive })
     else newTab()
     scheduleWake()
-    if (inactive) win.showInactive()
+    if (inactive && !hidden) win.showInactive()
     return controls
   }
 

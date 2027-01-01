@@ -18,6 +18,8 @@ let nextId = 1
 function requestLogin(agent, tab, signal) {
   const { page } = tab
   const id = nextId++
+  // The person's own tab, if this one comes on show in their window.
+  const theirs = agent.background ? agent.window.activeTabId() : null
   return new Promise((resolve) => {
     const cancel = () => finish('cancelled')
     const closed = () => finish('closed')
@@ -32,6 +34,13 @@ function requestLogin(agent, tab, signal) {
       if (outcome !== 'resumed') {
         tab.agent = null
         for (const each of agent.tabs(true)) each.agent = null
+        agent.handOver()
+      } else if (agent.window.isHidden()) {
+        // Out only for this.
+        agent.window.win.hide()
+      } else if (theirs !== null && agent.window.isActive(tab.id)) {
+        // As was this tab: back to the one they were on, if still there.
+        agent.window.selectAgentTab(theirs)
       }
       tab.host.sync()
       resolve(outcome)
@@ -59,9 +68,9 @@ function requestLogin(agent, tab, signal) {
     page.once('destroyed', closed)
     page.once('render-process-gone', closed)
     signal?.addEventListener('abort', cancel, { once: true })
-    if (signal?.aborted || !agent.select(tab.id)) return cancel()
-    // In sight, but without the keyboard, so nothing being typed elsewhere
-    // lands in the page.
+    if (signal?.aborted || !agent.select(tab.id, true)) return cancel()
+    // In sight, even if the agent works hidden, but without the keyboard, so
+    // nothing being typed elsewhere lands in the page.
     agent.window.win.showInactive()
     tab.host.sync()
   })

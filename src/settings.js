@@ -531,6 +531,25 @@ const SECTIONS = [
         },
       ]),
       ...group('Agent tabs', [
+        // Read as an agent opens its first tab, and as it finishes; it can be
+        // told otherwise for one task (`where` and `show` in
+        // src/browser-tools.js).
+        {
+          key: 'agentPlace',
+          label: 'While an agent works',
+          description: 'Show its window, hide it, or open its tabs in the background of the window you already have open. While one works hidden, your windows say so, with a button to show it. You can ask an agent for another choice for one task. Agents in the sidebar always work beside the chat.',
+          type: 'choice',
+          options: [{ value: 'window', label: 'Show its window' }, { value: 'hidden', label: 'Hide its window' }, { value: 'existing', label: 'Use my window' }],
+          default: 'window',
+        },
+        {
+          key: 'agentDone',
+          label: 'When an agent is done',
+          description: 'Bring up the results it leaves, or hide its window until you choose Show Hidden Agent Windows in the Window menu. In your own window, that is whether you are taken to its result or its tab stays in the background. You can ask an agent for another choice for one task.',
+          type: 'choice',
+          options: [{ value: 'show', label: 'Show results' }, { value: 'hide', label: 'Hide results' }],
+          default: 'show',
+        },
         {
           key: 'closeAgentTabs',
           label: 'Close temporary agent tabs',
@@ -543,7 +562,7 @@ const SECTIONS = [
         {
           key: 'allowAgents',
           label: 'Allow agents to control Lit',
-          description: 'Coding agents on this Mac, such as Claude Code, Codex and T3 Code, can browse in a Lit window of their own, signed in as the profile you pick when each first asks. Never in your other tabs or private windows, and never with your saved passwords, addresses or cards. For every profile.',
+          description: 'Coding agents on this Mac, such as Claude Code, Codex and T3 Code, can browse in Lit, signed in as the profile you pick when each first asks. Never in your other tabs or private windows, and never with your saved passwords, addresses or cards. For every profile.',
           type: 'toggle',
           default: false,
           // One socket serves every profile (src/agents.js).
@@ -667,6 +686,7 @@ const SECTIONS = [
         shortcut('profiles', 'Manage Profiles', 'Shift+CmdOrCtrl+M'),
         shortcut('newProfile', 'New Profile', ''),
         shortcut('extensions', 'Extensions', ''),
+        shortcut('showHiddenAgents', 'Show Hidden Agent Windows', ''),
       ]),
     ],
   },

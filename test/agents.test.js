@@ -38,20 +38,23 @@ function fakeWindows() {
   const opened = []
   let nextTab = 1
   const makeTab = (url, agent) => ({ id: nextTab++, title: 'Page', url, agent, page: fakePage(url) })
-  function createWindow({ profile, url, agent, inactive }) {
+  function createWindow({ profile, url, agent, inactive, hidden = false }) {
     const tabs = [makeTab(url, agent)]
     const controls = {
       win: Object.assign(new EventEmitter(), { focused: false, isFocused() { return this.focused } }),
-      profile, inactive, tabs, activeId: tabs[0].id, released: [], kept: [],
+      profile, inactive, hidden, tabs, activeId: tabs[0].id, released: [], kept: [], shows: [],
+      isHidden: () => controls.hidden,
+      setHidden(next) { controls.hidden = next },
       agentTabs: (who) => tabs.filter((tab) => tab.agent === who),
       openAgentTab(who, address) {
         const tab = makeTab(address, who)
         tabs.push(tab)
-        controls.activeId = tab.id
+        if (!who.background) controls.activeId = tab.id
         return tab
       },
       tabCount: () => tabs.length,
       isActive: (id) => id === controls.activeId,
+      activeTabId: () => controls.activeId,
       selectAgentTab(id) { controls.activate(id) },
       activate(id) { controls.activeId = id },
       closeTab(id) {
@@ -60,8 +63,10 @@ function fakeWindows() {
       },
       loadAgentTab(tab, address) { tab.url = address; return Promise.resolve() },
       // `kept` has the ids each clean-up is to leave open, or null for none.
-      releaseAgent(who, keep) {
+      // `shows`, whether each was told to show what is left.
+      releaseAgent(who, keep, show) {
         controls.released.push(who)
+        controls.shows.push(show)
         controls.kept.push(keep && [...keep])
         for (const tab of tabs) if (tab.agent === who) tab.agent = null
       },
@@ -86,6 +91,7 @@ function setUp(answer = () => PROFILES[0], askUser) {
     ask: async (name, signal, request) => { asked.push(name); return answer(name, signal, request) },
     createWindow: windows.createWindow,
     isOpen: windows.isOpen,
+    windowOf: () => windows.person,
     version: '9.9.9',
     warn: (message) => warned.push(message),
   })
@@ -145,6 +151,10 @@ test('both ways in explain task boundaries without disclosing personal context a
   const sidebar = await connect(door.socketPath, 'codex-mcp-client')
   assert.match(external.instructions, /profile they authorize/)
   assert.match(sidebar.instructions, /attached context/)
+  // The sidebar's always work beside the chat, so they have no say in where.
+  const offered = async (client) => (await client.request('tools/list')).result.tools.flatMap((tool) => Object.keys(tool.inputSchema.properties)).filter((name) => name === 'where' || name === 'show')
+  assert.deepEqual(await offered(external), ['where', 'show'])
+  assert.deepEqual(await offered(sidebar), [])
   assert.match(sidebar.instructions, /lose control of your tabs when you answer/)
   for (const { instructions } of [external, sidebar]) {
     assert.doesNotMatch(instructions, /mine\.example|Personal|Work/)
@@ -498,6 +508,134 @@ test('finish hands its tabs and window over, and the agent can start again', asy
   await client.closed
   assert.deepEqual(windows.opened[1].kept, [null], 'Turned off, its tabs stay')
   fs.rmSync(folder, { recursive: true })
+})
+
+test('an agent works hidden as the setting or the task says, and can be shown midway', async (t) => {
+  const profile = { ...PROFILES[0], settings: { ...PROFILES[0].settings, agentPlace: 'hidden' } }
+  const { agents, windows, socket, folder } = setUp(() => profile)
+  t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  await client.call('open', { url: 'https://one.example/' })
+  const [first] = windows.opened
+  assert.equal(first.hidden, true)
+  await client.call('open', { url: 'https://two.example/', where: 'window' })
+  assert.equal(first.hidden, false)
+  // Without `where`, it stays as it is.
+  await client.call('open', { url: 'https://three.example/' })
+  assert.equal(first.hidden, false)
+  // Tabs can't move to another window.
+  const refused = await client.call('open', { url: 'https://four.example/', where: 'existing' })
+  assert.equal(refused.isError, true)
+  assert.match(refused.content[0].text, /finish first/)
+  assert.equal((await client.call('open', { url: 'https://four.example/', where: 'nowhere' })).isError, true)
+  assert.equal(first.tabs.length, 3)
+  assert.equal((await client.call('finish', { show: 'yes' })).isError, true)
+  await client.call('open', { url: 'https://four.example/', where: 'hidden' })
+  const done = await client.call('finish', { keep: [first.tabs[0].id], show: false })
+  assert.match(done.content[0].text, /Show Hidden Agent Windows/)
+  assert.deepEqual(first.shows, [false])
+  // The next task can be on show, whatever the setting; and finishing says
+  // nothing of a choice left to the setting.
+  await client.call('open', { url: 'https://five.example/', where: 'window' })
+  assert.equal(windows.opened[1].hidden, false)
+  assert.doesNotMatch((await client.call('finish', { keep: [windows.opened[1].tabs[0].id] })).content[0].text, /hidden/i)
+  assert.deepEqual(windows.opened[1].shows, [undefined])
+})
+
+test('an agent can work in the background of the person’s window, only in tabs of its own', async (t) => {
+  const { agents, windows, socket, folder } = setUp()
+  t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  // None open: a window of its own, on show.
+  await client.call('open', { url: 'https://none.example/', where: 'existing' })
+  assert.equal(windows.opened.length, 1)
+  assert.equal(windows.opened[0].hidden, false)
+  await client.call('finish')
+
+  const mine = windows.person = windows.createWindow({ profile: PROFILES[0], url: 'https://mine.example/' })
+  const [own] = mine.tabs
+  await client.call('open', { url: 'https://one.example/', where: 'existing' })
+  await client.call('open', { url: 'https://two.example/' })
+  assert.equal(windows.opened.length, 2)
+  assert.equal(mine.tabs.length, 3)
+  assert.doesNotMatch((await client.call('tabs')).content[0].text, /mine\.example/)
+  assert.equal((await client.call('tabs', { select: own.id })).isError, true)
+  // Picking one of its tabs leaves the person's on show.
+  await client.call('tabs', { select: mine.tabs[1].id })
+  assert.match((await client.call('snapshot')).content[0].text, /one\.example/)
+  assert.equal(mine.activeId, own.id)
+  // A sign-in comes on show, as the person has to do it.
+  mine.win.showInactive = () => {}
+  for (const tab of mine.tabs) Object.assign(tab, { host: { sync() {} } })
+  const [, one] = mine.tabs
+  client.call('request_login')
+  while (!one.login) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(mine.activeId, one.id)
+  one.login.answer(one.login.prompt().id, 'allow')
+  assert.equal(mine.activeId, own.id, 'Done, the person’s tab is back')
+  assert.ok(!(await client.call('finish')).isError)
+  assert.equal(mine.win.listenerCount('closed'), 0)
+  mine.win.emit('closed')
+  assert.ok(!(await client.call('tabs')).isError, 'Done there, the window is nothing to it')
+  // Closing the window it works in lets it go.
+  await client.call('open', { url: 'https://three.example/', where: 'existing' })
+  mine.win.emit('closed')
+  await client.closed
+  // So does disconnecting, which leaves nothing behind on it.
+  const other = await connect(socket)
+  await other.call('open', { url: 'https://four.example/', where: 'existing' })
+  const kept = mine.kept.length
+  other.connection.destroy()
+  while (mine.kept.length === kept) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(mine.win.listenerCount('closed'), 0)
+})
+
+test('finish keeps the tab the person is looking at in the agent’s window', async (t) => {
+  const { agents, windows, socket, folder } = setUp()
+  t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  for (const focused of [true, false]) {
+    await client.call('open', { url: 'https://one.example/' })
+    await client.call('open', { url: 'https://two.example/' })
+    const controls = windows.opened.at(-1)
+    controls.win.focused = focused
+    const [result, watched] = controls.tabs.map((tab) => tab.id)
+    await client.call('finish', { keep: [result] })
+    assert.deepEqual(controls.kept, [focused ? [result, watched] : [result]])
+  }
+})
+
+test('a cancelled sign-in leaves the person the window, and the agent goes on in another', async (t) => {
+  const { agents, windows, socket, folder } = setUp()
+  t.after(() => { agents.enable(false); fs.rmSync(folder, { recursive: true }) })
+  agents.enable(true)
+  await listening(agents)
+  const client = await connect(socket)
+  await client.call('open', { url: 'https://one.example/', where: 'hidden' })
+  const [first] = windows.opened
+  const [tab] = first.tabs
+  Object.assign(tab, { host: { sync() {} } })
+  first.win.showInactive = () => {}
+  const asking = client.call('request_login')
+  while (!tab.login) await new Promise((resolve) => setTimeout(resolve, 5))
+  tab.login.answer(tab.login.prompt().id, 'block')
+  assert.equal((await asking).isError, true)
+  assert.deepEqual(first.kept, [undefined], 'All its tabs stay')
+  // Hidden still, as asked for this task, but not with the person's tabs.
+  await client.call('open', { url: 'https://two.example/' })
+  assert.equal(windows.opened.length, 2)
+  assert.equal(windows.opened[1].hidden, true)
+  assert.equal(first.tabs.length, 1)
+  // The next task goes by the setting again.
+  await client.call('finish')
+  await client.call('open', { url: 'https://three.example/' })
+  assert.equal(windows.opened[2].hidden, false)
 })
 
 test('finish asks the person nothing', async () => {

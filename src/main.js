@@ -153,9 +153,11 @@ function openProfile({ id, name, color }) {
 const windowsOf = (profile) => [...openWindows].filter((controls) => controls.profile === profile)
 // The profile's windows the person browses in, newest last, for what comes
 // to Lit from outside a window: not private ones, nor an agent's own while
-// it works there (see src/agents.js). One whose sidebar agent browses is
-// still theirs.
-const browsingWindowsOf = (profile) => windowsOf(profile).filter((controls) => !controls.isPrivate && !controls.hasAgents())
+// it works there (see src/agents.js) or once it left it hidden. One whose
+// sidebar agent browses, or another as a guest, is still theirs.
+const browsingWindowsOf = (profile) => windowsOf(profile).filter((controls) => !controls.isPrivate && !controls.hasAgents() && !controls.isHidden())
+// Windows agents work in, or left their results in, out of sight.
+const hiddenWindows = () => [...openWindows].filter((controls) => controls.isHidden())
 // Settings every profile shares: Keyboard Shortcuts, and those marked
 // `shared` in src/settings.js.
 const shared = () => profiles[0].settings
@@ -306,7 +308,7 @@ async function deleteProfile(win, id) {
   if (currentProfile === profile) currentProfile = profiles[0]
   const windows = windowsOf(profile)
   // Lit stays in view, in another profile.
-  if (windows.length === openWindows.size) switchProfile(profiles[0])
+  if (![...openWindows].some((controls) => controls.profile !== profile && !controls.isHidden())) switchProfile(profiles[0])
   const pages = windows.flatMap((controls) => controls.pages())
   for (const controls of windows) controls.win.destroy()
   // Its extensions stop now; their files go with its folder.
@@ -581,6 +583,7 @@ function reopenClosed(focused) {
   const target = [...openWindows].find((c) => c.key === entry.windowKey) || normal
   if (!target) return createWindow({ profile, tabs: [entry.history], pinnedCount: entry.pinned ? 1 : 0 })
   if (target !== focused) {
+    if (target.isHidden()) target.reveal()
     if (target.win.isMinimized()) target.win.restore()
     target.win.focus()
   }
@@ -730,6 +733,10 @@ const { createWindow } = createWindows({
   // Made below; asked only once a sidebar's agent runs.
   agents: { openDoor: (options) => agents.openDoor(options) },
   bridge: agentBridge(),
+  hiddenChanged() {
+    const item = Menu.getApplicationMenu()?.getMenuItemById('showHiddenAgents')
+    if (item) item.enabled = hiddenWindows().length > 0
+  },
 })
 
 // The application menu (src/app-menu.js).
@@ -737,6 +744,7 @@ const { buildMenu, profileItems } = createAppMenu({
   appName: () => app.name,
   controlsOf,
   openWindows,
+  hiddenWindows,
   profiles: () => profiles,
   currentProfile: () => currentProfile,
   picker: () => picker,
@@ -755,6 +763,7 @@ const agents = createAgents({
   }),
   createWindow: (options) => createWindow(options),
   isOpen: (controls) => openWindows.has(controls),
+  windowOf: (profile) => browsingWindowsOf(profile).at(-1),
   version: app.getVersion(),
   warn: (message, detail) => dialog.showMessageBox({ type: 'warning', message, detail }).catch(() => {}),
   changed: () => { for (const controls of openWindows) controls.agentGrantsChanged() },
@@ -778,6 +787,7 @@ registerMessages({
   makeDefaultBrowser,
   importSources, importFrom, openDiskAccess,
   stopAgents: (controls) => agents.stopIn(controls),
+  showHiddenAgents: () => { for (const controls of hiddenWindows()) controls.reveal() },
   agentClients: clientsNow,
   revokeAgent: (id) => agents.revoke(id),
   pageAccent,
@@ -845,8 +855,9 @@ app.whenReady().then(async () => {
   // Like other Mac browsers, Lit keeps running with no windows open;
   // clicking the Dock icon opens a fresh one, or the profile picker.
   // Registered after the first window so a launch-time activate cannot open
-  // a second. An agent's question (src/questions.js) isn't one to browse in.
-  app.on('activate', () => { if (!openWindows.size && !picker) newWindow() })
+  // a second. An agent's question (src/questions.js) isn't one to browse in,
+  // nor is a window an agent has hidden.
+  app.on('activate', () => { if (openWindows.size === hiddenWindows().length && !picker) newWindow() })
 })
 
 // The session is saved as the quit begins, before windows start closing.

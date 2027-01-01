@@ -905,7 +905,7 @@ test('parseKey turns a key and its modifiers into a key event', () => {
 // person sees it: `tab.login`.
 function loginAgent() {
   const agent = fakeAgent()
-  Object.assign(agent, { name: 'Codex', profile: { name: 'Work' }, window: { win: { showInactive() {} } } })
+  Object.assign(agent, { name: 'Codex', profile: { name: 'Work' }, window: { win: { showInactive() {} }, isHidden: () => false }, handOver() {} })
   agent.tabs = (includeClosing) => agent.list.filter((tab) => tab.agent === agent && (includeClosing || !tab.closedByUser))
   agent.current = () => agent.tabs().find((tab) => tab === agent.now) ?? agent.tabs().at(-1) ?? null
   const open = (url) => Object.assign(agent.open(url), { agent, host: { sync() {} }, pageId: 1 })
