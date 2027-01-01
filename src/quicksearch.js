@@ -39,6 +39,9 @@ const SITES = [
   { id: 'linkedin', name: 'LinkedIn', aliases: ['li', 'linkedin'], home: 'https://www.linkedin.com/', search: 'https://www.linkedin.com/search/results/all/?keywords=%s' },
   { id: 'amazon', name: 'Amazon', aliases: ['amz', 'amazon'], home: 'https://www.amazon.com/', search: 'https://www.amazon.com/s?k=%s' },
   { id: 'imdb', name: 'IMDb', aliases: ['imdb', 'movie'], home: 'https://www.imdb.com/', search: 'https://www.imdb.com/find/?q=%s' },
+  { id: 'spotify', name: 'Spotify', aliases: ['sp', 'spotify'], home: 'https://open.spotify.com/', search: 'https://open.spotify.com/search/%s' },
+  // No storefront (/us/) in the address: Apple Music sends it on to yours.
+  { id: 'applemusic', name: 'Apple Music', aliases: ['am', 'applemusic'], home: 'https://music.apple.com/', search: 'https://music.apple.com/search?term=%s', icon: 'apple-music' },
   { id: 'news', name: 'Google News', aliases: ['news'], home: 'https://news.google.com/', search: 'https://news.google.com/search?q=%s', icon: 'google-news' },
   { id: 'yahoo', name: 'Yahoo', aliases: ['y', 'yahoo'], home: 'https://www.yahoo.com/', search: 'https://search.yahoo.com/search?p=%s' },
 ]

@@ -128,6 +128,8 @@ These sites come with Lit:
 | LinkedIn | `li`, `linkedin` |
 | Amazon | `amz`, `amazon` |
 | IMDb | `imdb`, `movie` |
+| Spotify | `sp`, `spotify` |
+| Apple Music | `am`, `applemusic` |
 | Google News | `news` |
 | Yahoo | `y`, `yahoo` |
 

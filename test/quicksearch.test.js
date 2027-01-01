@@ -59,6 +59,13 @@ test('completes a half-typed shortcut, exact alias first', () => {
   assert.equal(complete('!', '!', EMPTY, 50).length, SITES.length)
 })
 
+test('searches music on Spotify and Apple Music', () => {
+  assert.equal(resolve('!sp lofi beats'), 'https://open.spotify.com/search/lofi%20beats')
+  assert.equal(resolve('周杰倫 !am'), 'https://music.apple.com/search?term=%E5%91%A8%E6%9D%B0%E5%80%AB')
+  assert.equal(resolve('!spotify'), 'https://open.spotify.com/')
+  assert.equal(resolve('!applemusic'), 'https://music.apple.com/')
+})
+
 test('completes nothing once a search follows, or without the prefix', () => {
   assert.deepEqual(complete('!yt lofi'), [])
   assert.deepEqual(complete('yt'), [])
