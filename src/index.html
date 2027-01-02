@@ -2697,9 +2697,9 @@
       if (before !== undefined) window.lit.moveTab(draggedTab, before)
       endTabDrag()
     })
-    // One from another window lands where it is dropped in the strip, or last
+    // One from another window lands where it is dropped among the tabs, or last
     // anywhere else in the toolbar; the pages have main's view over them.
-    const guestDropAt = (event) => (strip.contains(event.target) ? tabDropAt(event) : null)
+    const guestDropAt = (event) => ((vertical() ? tabScroller : strip).contains(event.target) ? tabDropAt(event) : null)
     document.addEventListener('dragover', (event) => {
       if (!isGuest(event)) return
       event.preventDefault()

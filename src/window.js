@@ -34,7 +34,7 @@ const path = require('node:path')
 const { quiet } = require('./quiet')
 const { toUrl, searchUrl, engineOf } = require('./url')
 const quickSearch = require('./quicksearch')
-const { afterClose, step, byNumber, moved, nudged, reopenIndex, onScreen, windowAt, tabsPlace, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, splitIds, mapPanes, splitWithout, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit } = require('./tabs')
+const { afterClose, step, byNumber, moved, nudged, reopenIndex, onScreen, dragEnd, windowAt, tabsPlace, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, splitIds, mapPanes, splitWithout, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit } = require('./tabs')
 const historyStore = require('./history')
 const tileStore = require('./tiles')
 const shortcuts = require('./shortcuts')
@@ -1094,8 +1094,8 @@ function createWindows({
     // take the drag, as the pages would. It asks where the tab would go as it
     // moves (dropPreview), and drops it there (dropTabAt). The drop and the
     // end come from different pages in no set order, so `tabDrag` outlives the
-    // drag by DROP_WAIT. `dropView` is made on the first drag (declared with the layout,
-    // which places it).
+    // drag by DROP_WAIT. `dropView` is made on the first drag (declared with
+    // the layout, which places it).
     function startTabDrag(id) {
       const tab = find(id)
       if (!tab || active()?.fullScreen === 'on') return
@@ -1160,11 +1160,12 @@ function createWindows({
       return !tabs.includes(tab)
     }
 
-    // Opens a window for `tab` at `point`, or, for the window's only tab, moves
+    // Opens a window for `tab` where its drag `ended`, as Chromium says it, or, for the window's only tab, moves
     // the window there. Not inside the window, where it was let go over
     // something that takes no tab.
-    function tearOff(tab, point) {
+    function tearOff(tab, ended) {
       const { x, y, width, height } = win.getBounds()
+      const point = dragEnd(ended, screen.getDisplayMatching({ x, y, width, height }).bounds, screen.getPrimaryDisplay().bounds)
       if (!mayGive(tab) || (point.x >= x && point.x < x + width && point.y >= y && point.y < y + height)) return
       const place = windowAt(point, win.getNormalBounds(), screen.getDisplayNearestPoint({ x: Math.round(point.x), y: Math.round(point.y) }).workArea)
       if (tabs.length === 1 && !win.isFullScreen()) return win.setBounds(place)
