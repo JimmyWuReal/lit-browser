@@ -128,8 +128,12 @@ function registerMessages({
   // for a new split view's blank pane.
   const isPath = (path) => Array.isArray(path) && path.length < SPLIT_MOST && path.every((place) => Number.isInteger(place) && place >= 0)
   ipcMain.on('split-resize', fromToolbar((c, path, index, at) => isPath(path) && Number.isInteger(index) && (at === null || Number.isFinite(at)) && c.resizeSplit(path, index, at)))
-  // A tab dragged from the strip, or null once the drag ends (see dragTab).
-  ipcMain.on('tab-drag', fromToolbar((c, id) => (id === null || Number.isInteger(id)) && c.dragTab(id)))
+  // A tab dragged from the strip, the drag ending, at a point on the screen if
+  // nothing took the tab, and one from another window dropped on this one's
+  // toolbar (see startTabDrag).
+  ipcMain.on('tab-drag', fromToolbar((c, id) => Number.isInteger(id) && c.startTabDrag(id)))
+  ipcMain.handle('tab-drag-end', (event, point) => windowsByToolbar.get(event.sender)?.endTabDrag(isPoint(point) ? { x: point.x, y: point.y } : null) ?? false)
+  ipcMain.on('take-guest-tab', fromToolbar((c, beforeId) => (beforeId === null || Number.isInteger(beforeId)) && c.takeGuestTab(beforeId)))
   // The tab sidebar's edge, dragged to x in the window (`done` on release) or
   // reset (null), or moved by ← or →.
   ipcMain.on('sidebar-resize', fromToolbar((c, x, done) => (x === null || Number.isFinite(x)) && c.resizeSidebar(x, done === true)))
@@ -161,7 +165,7 @@ function registerMessages({
   const fromSettings = (handler) => fromPopup('settings', handler)
   const fromHistory = (handler) => fromPopup('history', handler)
   const fromDownloads = (handler) => fromPopup('downloads', handler)
-  // Where over the pages a dragged tab is, or was dropped (see dragTab).
+  // Where over the pages a dragged tab is, or was dropped (see startTabDrag).
   ipcMain.handle('drop-preview', fromPopup('drop', (c, point) => c.dropPreview(point)))
   // The agent sidebar (src/chat.html, src/chat-panel.js).
   const fromChat = (handler) => fromPopup('chat', handler)

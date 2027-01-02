@@ -561,6 +561,16 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
     return controls.win
   }
 
+  // A tab's page moved to another of the profile's windows, `win`. The library
+  // has no call for it, so its own notes of where the page is are changed.
+  function pageMoved(profile, page, win) {
+    const { ctx: { store }, api } = profile.extensions
+    if (!store.tabs.has(page)) return
+    store.tabToWindow.set(page, win)
+    store.addWindow(win)
+    api.tabs.createTabDetails(page)
+  }
+
   // The new tab page an extension gives (chrome_url_overrides.newtab), the
   // one added last if more do; null if none.
   function extensionNewTab(profile) {
@@ -756,7 +766,7 @@ function createProfileExtensions({ windows, controlsOf, isToolbar, createWindow,
     normal.openLink(url)
   }
 
-  return { setUpExtensions, updateExtensions, extensionNewTab, extensionCommands, setExtensionShortcut, runExtensionCommand, extensionsOf, removeExtension, loadUnpacked, reloadUnpacked, openForProfile }
+  return { setUpExtensions, updateExtensions, pageMoved, extensionNewTab, extensionCommands, setExtensionShortcut, runExtensionCommand, extensionsOf, removeExtension, loadUnpacked, reloadUnpacked, openForProfile }
 }
 
 module.exports = { createProfileExtensions }

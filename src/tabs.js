@@ -85,6 +85,21 @@ const onScreen = (bounds, areas) => areas.some((area) =>
   bounds.x < area.x + area.width && bounds.x + bounds.width > area.x &&
   bounds.y < area.y + area.height && bounds.y + bounds.height > area.y)
 
+// Where a window for a tab dropped at `point` ({ x, y }) goes, on a display's
+// work `area`: as big as the window it came from (`size`), as far as that
+// fits, the pointer on its tab strip, and none of it off the display.
+function windowAt(point, size, area) {
+  const width = Math.min(size.width, area.width)
+  const height = Math.min(size.height, area.height)
+  const within = (value, low, high) => Math.round(Math.min(Math.max(value, low), high))
+  return {
+    x: within(point.x - 120, area.x, area.x + area.width - width),
+    y: within(point.y - 19, area.y, area.y + area.height - height),
+    width,
+    height,
+  }
+}
+
 // Where a window's tabs show, from the Tabs settings: across the top
 // ('top'), in the sidebar down its left ('side'), or nowhere ('none'), while
 // vertical tabs have their sidebar hidden.
@@ -383,4 +398,4 @@ const sleepy = (tab, now, minutes) => minutes > 0 && !tab.shown && !tab.asleep &
   !tab.loading && !tab.error && !tab.audible && !tab.fullScreen && !tab.asking && !tab.edited && !tab.inUse && !tab.keepAwake &&
   now - tab.seen >= minutes * 60_000
 
-module.exports = { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitBeside, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit, sleepy }
+module.exports = { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, windowAt, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitBeside, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit, sleepy }

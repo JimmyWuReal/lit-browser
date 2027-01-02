@@ -416,7 +416,7 @@ const { saveVisited, setVisited, recordVisit, takeBack, setBookmarks, setTiles, 
 // private windows (as in Chrome, where Incognito runs none until allowed).
 // See src/profile-extensions.js; each window tells electron-chrome-extensions
 // of its pages and which is active (newView and sync in createWindow).
-const { setUpExtensions, updateExtensions, extensionNewTab, extensionCommands, setExtensionShortcut, runExtensionCommand, extensionsOf, removeExtension, loadUnpacked, reloadUnpacked, openForProfile } = createProfileExtensions({
+const { setUpExtensions, updateExtensions, pageMoved, extensionNewTab, extensionCommands, setExtensionShortcut, runExtensionCommand, extensionsOf, removeExtension, loadUnpacked, reloadUnpacked, openForProfile } = createProfileExtensions({
   windows: () => openWindows,
   controlsOf,
   isToolbar: (contents) => windowsByToolbar.has(contents),
@@ -727,7 +727,7 @@ const { createWindow } = createWindows({
   privateSession, forgetSession,
   recordVisit, takeBack, setVisited, setBookmarks, setTiles, setPasswords, setAutofill, changeBookmarks, changeTiles, addIcon, addTileIcon, findTileIcon,
   downloadsSummary, downloadsState, dropDownloads, askWhereToSave,
-  extensionNewTab, removeExtension,
+  extensionNewTab, pageMoved, removeExtension,
   mediaPages, grantShare,
   agentSetup,
   // Made below; asked only once a sidebar's agent runs.

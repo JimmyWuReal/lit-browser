@@ -7,7 +7,7 @@
 //
 // Each test opens a window of its own and closes it when done. Nothing here
 // needs the network, the Keychain or a window on screen.
-const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, safeStorage, session, shell, systemPreferences, webContents } = require('electron')
+const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, safeStorage, screen, session, shell, systemPreferences, webContents } = require('electron')
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const crypto = require('node:crypto')
@@ -1322,6 +1322,174 @@ test('Split View shows a new tab beside the active one, and ends', async (win) =
   }, 'Beta to take the blank pane')
   clickMenu('Split View', win)
   await waitFor(async () => (await state(win)).split === null, 'the split to end')
+})
+
+// Drags tab `id` from `win`'s strip. macOS runs a real drag, which a hidden
+// window can't have, so these are the events the toolbar gets of one.
+const TAB_DRAG = `(() => { const data = new DataTransfer(); data.setData('application/x-lit-tab', ''); return data })()`
+const startDrag = (win, id) => inToolbar(win, `tabElements.get(${id}).root.dispatchEvent(new DragEvent('dragstart', { dataTransfer: new DataTransfer(), bubbles: true })); null`)
+// It ends, at { x, y } on the screen if nothing took the tab, else null. Like
+// a drop a page takes, dropEffect 'move'; setting it lasts only in a real one.
+const endDrag = (win, id, point) => inToolbar(win, `(() => {
+  const event = new DragEvent('dragend', { dataTransfer: new DataTransfer(), screenX: ${point?.x ?? 0}, screenY: ${point?.y ?? 0} })
+  Object.defineProperty(event.dataTransfer, 'dropEffect', { value: '${point ? 'none' : 'move'}' })
+  tabElements.get(${id}).root.dispatchEvent(event)
+})()`)
+// Over, then dropped on, `win`'s strip, on tab `over`'s left half.
+const dropOnStrip = (win, over) => inToolbar(win, `(() => {
+  const { root } = tabElements.get(${over})
+  const { left, top } = root.getBoundingClientRect()
+  for (const type of ['dragover', 'drop']) root.dispatchEvent(new DragEvent(type, { dataTransfer: ${TAB_DRAG}, clientX: left + 2, clientY: top + 5, bubbles: true, cancelable: true }))
+})()`)
+// The view over `win`'s pages while a tab is dragged, once it is there.
+const dropViewOf = (win) => waitFor(() => win.contentView.children.find((view) => view.getVisible() && view.webContents?.getURL().endsWith('/drop.html'))?.webContents, 'the drop view')
+// A point well outside `win`, still on its display.
+const outside = (win) => {
+  const { x, y, width, height } = win.getBounds()
+  const area = screen.getDisplayMatching({ x, y, width, height }).workArea
+  return y - area.y > 40 ? { x: x + 200, y: area.y + 5 } : { x: x + 200, y: y + height + 20 }
+}
+const titles = async (win) => (await state(win)).tabs.map((tab) => tab.title)
+
+test('a tab dragged out of its window gets one of its own, its page as it was', async (win) => {
+  win.setBounds({ ...win.getBounds(), width: 800, height: 500 })
+  await visit(win, 'Alpha')
+  await lit(win, 'newTab')
+  const beta = await visit(win, 'Beta')
+  const page = await pageAt(beta.url)
+  await page.executeJavaScript('window.kept = 1; null')
+  // Let go over the window, where nothing takes it: it stays.
+  await startDrag(win, beta.id)
+  const { x, y } = win.getBounds()
+  await endDrag(win, beta.id, { x: x + 300, y: y + 60 })
+  assert.deepEqual(await titles(win), ['Alpha', 'Beta'])
+  // An extension's page, to ask chrome.tabs where the tab is.
+  const options = new BrowserWindow({ show: false })
+  await options.loadURL(`chrome-extension://${extensionId}/options.html`)
+  const extensionSees = () => options.webContents.executeJavaScript(`chrome.tabs.get(${page.id}).then((tab) => tab.windowId)`)
+  await waitFor(async () => await extensionSees() === win.id, 'the extension to see Beta')
+  const point = outside(win)
+  let torn = null
+  try {
+    await startDrag(win, beta.id)
+    torn = await newWindowFrom(() => endDrag(win, beta.id, point))
+    await waitForActive(torn, (tab) => tab.id === beta.id && tab.title === 'Beta', 'Beta in its own window')
+    await waitForActive(win, loaded('Alpha'), 'Alpha left behind')
+    assert.deepEqual(await titles(win), ['Alpha'])
+    assert.equal(await extensionSees(), torn.id)
+    assert.equal(await page.executeJavaScript('window.kept'), 1)
+    assert.equal(BrowserWindow.fromWebContents(page), torn)
+    assert.equal(torn.contentView.children.some((view) => view.webContents === page && view.getVisible()), true)
+    assert.deepEqual(torn.getSize(), win.getSize())
+    // Its toolbar and its page's events go with it.
+    const gamma = await visit(torn, 'Gamma')
+    assert.equal(gamma.id, beta.id)
+    assert.equal(gamma.canGoBack, true)
+    // The only tab of a window takes the window along.
+    await startDrag(torn, beta.id)
+    const before = litWindows().length
+    const away = outside(torn)
+    await endDrag(torn, beta.id, away)
+    await sleep(200)
+    assert.equal(litWindows().length, before)
+    const bounds = torn.getBounds()
+    assert.ok(away.x >= bounds.x && away.x <= bounds.x + bounds.width, 'The window is under the pointer')
+  } finally {
+    options.destroy()
+    if (torn) await closeWindow(torn)
+  }
+})
+
+test('a tab dragged onto another window goes there: into its strip, its tabs, or a split', async (win) => {
+  await visit(win, 'Alpha')
+  await lit(win, 'newTab')
+  const beta = await visit(win, 'Beta')
+  await lit(win, 'newTab')
+  const gamma = await visit(win, 'Gamma')
+  const other = await openWindow()
+  const delta = await visit(other, 'Delta')
+  const page = await pageAt(beta.url)
+  await page.executeJavaScript('window.kept = 1; null')
+  try {
+    // Dropped on the strip, before Delta; it waits for the drag's end.
+    await startDrag(win, beta.id)
+    await waitFor(() => inToolbar(other, 'guestTab !== null'), 'the other window to hear of it')
+    await dropOnStrip(other, delta.id)
+    await sleep(200)
+    assert.deepEqual(await titles(win), ['Alpha', 'Beta', 'Gamma'])
+    await endDrag(win, beta.id, null)
+    await waitForActive(other, (tab) => tab.id === beta.id, 'Beta in the other window')
+    assert.deepEqual(await titles(other), ['Beta', 'Delta'])
+    assert.deepEqual(await titles(win), ['Alpha', 'Gamma'])
+    assert.equal(await page.executeJavaScript('window.kept'), 1)
+    // Near the page's right edge, it splits Beta. The drop can come last.
+    await startDrag(win, gamma.id)
+    let view = await dropViewOf(other)
+    await waitFor(() => view.executeJavaScript('Boolean(window.lit)'), 'the drop view to load')
+    const { width, height } = await view.executeJavaScript('({ width: innerWidth, height: innerHeight })')
+    const rect = await view.executeJavaScript(`window.lit.dropPreview({ x: ${width - 20}, y: ${height / 2} })`)
+    assert.ok(rect.x > width / 3 && rect.width < width * 0.6, 'It would take the right half')
+    const middle = await view.executeJavaScript(`window.lit.dropPreview({ x: ${width / 2}, y: ${height / 2} })`)
+    assert.ok(middle.width > width * 0.9, 'The middle is the whole page')
+    await endDrag(win, gamma.id, null)
+    await view.executeJavaScript(`window.lit.dropTab({ x: ${width - 20}, y: ${height / 2} })`)
+    await waitFor(async () => String((await state(other)).split) === String([beta.id, gamma.id]), 'the split')
+    assert.deepEqual(await titles(other), ['Beta', 'Gamma', 'Delta'])
+    assert.deepEqual(await titles(win), ['Alpha'])
+    // Out of the split and back, onto the middle of the page: a tab.
+    await startDrag(other, gamma.id)
+    view = await dropViewOf(win)
+    await waitFor(() => view.executeJavaScript('Boolean(window.lit)'), 'the drop view to load')
+    await view.executeJavaScript('window.lit.dropTab({ x: innerWidth / 2, y: innerHeight / 2 })')
+    await endDrag(other, gamma.id, null)
+    await waitForActive(win, (tab) => tab.id === gamma.id, 'Gamma back')
+    assert.equal((await state(win)).split, null)
+    assert.equal((await state(other)).split, null)
+    assert.deepEqual(await titles(win), ['Alpha', 'Gamma'])
+    // A window's last tab closes it as it goes.
+    await lit(other, 'closeTab', delta.id)
+    await waitFor(async () => (await titles(other)).length === 1, 'Delta to close')
+    const gone = new Promise((resolve) => other.once('closed', resolve))
+    await startDrag(other, beta.id)
+    await waitFor(() => inToolbar(win, 'guestTab !== null'), 'the window to hear of it')
+    await dropOnStrip(win, gamma.id)
+    endDrag(other, beta.id, null).catch(() => {})
+    await gone
+    await waitFor(async () => String(await titles(win)) === 'Alpha,Beta,Gamma', 'Beta back in its place')
+    assert.equal(await page.executeJavaScript('window.kept'), 1)
+  } finally {
+    await closeWindow(other)
+  }
+})
+
+test('a private window\'s tab dragged out stays in its session, until the last window closes', async (win) => {
+  const secret = await newWindowFrom(() => clickMenu('New Private Window'))
+  let torn = null
+  try {
+    await visit(secret, 'One')
+    await lit(secret, 'newTab')
+    const two = await visit(secret, 'Two')
+    const page = await pageAt(two.url)
+    await page.executeJavaScript("document.cookie = 'kept=1'; null")
+    await startDrag(secret, two.id)
+    // A normal window can't take it.
+    await sleep(200)
+    assert.equal(await inToolbar(win, 'guestTab'), null)
+    torn = await newWindowFrom(() => endDrag(secret, two.id, outside(secret)))
+    await waitForActive(torn, (tab) => tab.id === two.id, 'Two in its own window')
+    assert.match(torn.getTitle(), /\(Private\)$/)
+    assert.equal(torn.webContents.session, secret.webContents.session)
+    await closeWindow(secret)
+    await sleep(300)
+    await visit(torn, 'Three')
+    assert.equal((await page.session.cookies.get({ name: 'kept' })).length, 1)
+    const { session: closed } = page
+    await closeWindow(torn)
+    await waitFor(async () => (await closed.cookies.get({ name: 'kept' })).length === 0, 'the session to be cleared')
+  } finally {
+    await closeWindow(secret)
+    if (torn) await closeWindow(torn)
+  }
 })
 
 test('a tab out of sight falls asleep, and wakes where it was', async (win) => {
