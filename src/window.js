@@ -24,7 +24,7 @@
 //   findTileIcon: the profile's saved data (src/profile-data.js).
 // - downloadsSummary, downloadsState, dropDownloads, askWhereToSave: the
 //   downloads list (src/download-list.js).
-// - extensionNewTab, removeExtension: extensions (src/profile-extensions.js).
+// - extensionNewTab, pageMoved, removeExtension: extensions (src/profile-extensions.js).
 // - mediaPages, grantShare: permission requests (src/permission-requests.js).
 // - agentSetup, agents, bridge: the agent sidebar's (src/chat-panel.js).
 // - hiddenChanged: a window was hidden or shown again, or opened or closed
@@ -34,7 +34,7 @@ const path = require('node:path')
 const { quiet } = require('./quiet')
 const { toUrl, searchUrl, engineOf } = require('./url')
 const quickSearch = require('./quicksearch')
-const { afterClose, step, byNumber, moved, nudged, reopenIndex, onScreen, tabsPlace, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, splitIds, mapPanes, splitWithout, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit } = require('./tabs')
+const { afterClose, step, byNumber, moved, nudged, reopenIndex, onScreen, dragEnd, windowAt, tabsPlace, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, splitIds, mapPanes, splitWithout, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit } = require('./tabs')
 const historyStore = require('./history')
 const tileStore = require('./tiles')
 const shortcuts = require('./shortcuts')
@@ -99,6 +99,8 @@ const easeOut = (t) => 1 - (1 - t) ** 5
 // be while the window has room; pages stay usable shorter than narrower.
 const SPLIT_GAP = 8
 const SPLIT_MIN = { row: 240, column: 120 }
+// How long (ms) after a dragged tab's drag ends its drop may still come.
+const DROP_WAIT = 1000
 // How wide an extension's side panel is, at most half the pages' width.
 const SIDE_PANEL_WIDTH = 360
 
@@ -115,7 +117,7 @@ function createWindows({
   privateSession, forgetSession,
   recordVisit, takeBack, setVisited, setBookmarks, setTiles, setPasswords, setAutofill, changeBookmarks, changeTiles, addIcon, addTileIcon, findTileIcon,
   downloadsSummary, downloadsState, dropDownloads, askWhereToSave,
-  extensionNewTab, removeExtension,
+  extensionNewTab, pageMoved, removeExtension,
   mediaPages, grantShare,
   agentSetup, agents, bridge,
   hiddenChanged,
@@ -123,6 +125,29 @@ function createWindows({
   // Names a window for Reopen Closed Tab; a reopened window keeps its key,
   // so tabs closed from it earlier still find their way back to it.
   let nextWindowKey = 1
+
+  // The tab last dragged from a window's strip (see startTabDrag), or null:
+  // { from, tab, over, drop }, `from` being its window's controls, `over`
+  // whether the drag has ended, and `drop` what to do once it has.
+  let tabDrag = null
+
+  // What a private window keeps while it is open: its session, its own site
+  // zooms (`zooms`), apart from the saved ones, and its own permission
+  // choices, under the saved Blocks, which always win (choosePermission
+  // settles its prompts too). `pages` are those of its windows closed so far.
+  function newPrivacy(key, profile) {
+    let own = new Map()
+    const permissionStore = {
+      get sites() { return permissions.privateView(profile.sitePermissions, own) },
+      choose(site, kinds, choice) {
+        own = permissions.choose(own, site, kinds, choice)
+        for (const each of openWindows) if (each.privacy === privacy) each.settlePrompts()
+        return true
+      },
+    }
+    const privacy = { session: privateSession(key, profile, permissionStore), permissionStore, zooms: new Map(), pages: [] }
+    return privacy
+  }
 
   // An agent began or stopped working hidden: main's menu, and every other
   // window's toolbar, which says so.
@@ -147,23 +172,20 @@ function createWindows({
   // suggests its own tabs and bookmarks, nothing from history, and starts every site at the default
   // zoom; only the sites' saved Blocks reach it. What changes in it goes when
   // it closes.
-  function createWindow({ key = nextWindowKey++, profile = currentProfile(), isPrivate = false, url, agent = null, inactive = false, hidden = false, tabs: restored = [], pinnedCount = 0, snoozed = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit } = {}) {
+  // `moved` ({ from, tab }) opens it for a tab of the window `from` (its
+  // controls), which moves into it. From a private window, it shares that
+  // one's session and all it keeps, its `privacy`.
+  function createWindow({ key = nextWindowKey++, profile = currentProfile(), isPrivate = false, url, agent = null, inactive = false, hidden = false, tabs: restored = [], pinnedCount = 0, snoozed = [], activeIndex = 0, bounds, maximized, fullScreen: startsFullScreen, split: restoredSplit, moved } = {}) {
     // A profile is chosen, by the picker or otherwise.
     if (!hidden) closePicker()
-    // A private window's own permission choices, kept in memory, under the
-    // saved Blocks, which always win (choosePermission settles its prompts too).
-    const permissionStore = isPrivate
-      ? (() => {
-          let own = new Map()
-          return {
-            get sites() { return permissions.privateView(profile.sitePermissions, own) },
-            choose(site, kinds, choice) { own = permissions.choose(own, site, kinds, choice); settlePrompts(); return true },
-          }
-        })()
-      : profile.permissionStore
-    const ses = isPrivate ? privateSession(key, profile, permissionStore) : profile.session
-    // A private window's own site zooms, apart from the saved ones.
-    const privateZooms = new Map()
+    // What a private window keeps, in memory, shared with those opened by
+    // dragging its tabs out, until the last of them closes; null for others.
+    const privacy = isPrivate ? moved?.from.privacy ?? newPrivacy(key, profile) : null
+    const permissionStore = privacy?.permissionStore ?? profile.permissionStore
+    const ses = privacy?.session ?? profile.session
+    const privateZooms = privacy?.zooms
+    // The windows sharing its session: a private one's, or the profile's.
+    const sameSession = () => [...openWindows].filter((each) => each.session === ses)
     const zoomOf = (url) => (isPrivate ? privateZooms.get(zoom.siteOf(url)) ?? profile.settings.defaultZoom : zoomFor(profile, url))
     // Whether the site has a zoom of its own, which the address bar shows.
     const ownZoom = (url) => (isPrivate ? privateZooms : profile.siteZooms).has(zoom.siteOf(url))
@@ -173,7 +195,7 @@ function createWindows({
       if (!site) return
       if (zoom.same(factor, profile.settings.defaultZoom)) privateZooms.delete(site)
       else privateZooms.set(site, factor)
-      controls.applyZoom(site)
+      for (const each of sameSession()) each.applyZoom(site)
     }
     const place = bounds && onScreen(bounds, screen.getAllDisplays().map((display) => display.workArea))
       ? bounds
@@ -407,7 +429,7 @@ function createWindows({
     // (dropTabAt); `below` all of the window under the toolbar's rows.
     let area = { x: 0, y: 0, width: 0, height: 0 }
     let below = { x: 0, y: 0, width: 0, height: 0 }
-    // The view a tab dragged from the strip is dropped on (see dragTab).
+    // The view a tab dragged from the strip is dropped on (see startTabDrag).
     let dropView = null
     function layout() {
       const { width, height } = win.getContentBounds()
@@ -770,15 +792,20 @@ function createWindows({
       sync()
     }
 
+    // Takes `tab`, about to go, out of its split view, which ends once one tab
+    // is left. Answers the tab to show then: one beside it there, if it was
+    // the active one, else as afterClose says.
+    function makeWay(tab) {
+      const partner = inSplit(tab.id) ? afterClose(splitIds(split), activeId, tab.id) : null
+      if (partner !== null) leaveSplit(tab.id)
+      return partner !== null && activeId === tab.id ? partner : afterClose(ids(), activeId, tab.id)
+    }
+
     function removeTab(tab) {
       if (!find(tab.id)) return
       tab.dropPrompts()
       tab.dropSignIns()
-      // It leaves its split view, which ends once one tab is left, and a tab
-      // beside it takes its place.
-      const partner = inSplit(tab.id) ? afterClose(splitIds(split), activeId, tab.id) : null
-      if (partner !== null) leaveSplit(tab.id)
-      const nextId = partner !== null && activeId === tab.id ? partner : afterClose(ids(), activeId, tab.id)
+      const nextId = makeWay(tab)
       const focus = tab.closeFocus ?? true
       const index = tabs.indexOf(tab)
       const history = tab.started ? tab.saveHistory() || tab.closeSnapshot || null : null
@@ -803,6 +830,41 @@ function createWindows({
       if (nextId === null) return closesWindow ? win.close() : newTab(undefined, false, focus)
       if (nextId !== activeId) activate(nextId, focus)
       else sync()
+    }
+
+    // Moving a tab between windows keeps its page as it is: playing, half
+    // filled in, asking. The window it leaves lets go of it (giveTab), then the
+    // other takes it (takeTab), and then the first shows what is left, by the
+    // function giveTab answers; or closes, if that was its last tab, which
+    // must not come before the page has its new window.
+    function giveTab(tab) {
+      hideFillListOf(tab)
+      if (asksToShare(tab)) closePopup(false)
+      const nextId = makeWay(tab)
+      tabs.splice(tabs.indexOf(tab), 1)
+      if (!tab.asleep) win.contentView.removeChildView(tab.view)
+      pageFullScreenDone(tab)
+      return () => {
+        if (nextId !== null) return nextId !== activeId ? activate(nextId, false) : sync()
+        // Its snoozed tabs still return here.
+        if (waiting.length) newTab(undefined, false, false)
+        else win.close()
+      }
+    }
+
+    // Before tab `beforeId`, or last (null), among the pins if it is pinned.
+    function takeTab(tab, beforeId = null) {
+      const at = beforeId === null ? -1 : ids().indexOf(beforeId)
+      const index = at === -1 ? tabs.length : at
+      tab.host = host
+      tabs.splice(tab.pinned ? Math.min(index, pinCount()) : Math.max(index, pinCount()), 0, tab)
+      // A sleeping tab has no page; it gets one here as it wakes.
+      if (tab.asleep) return
+      if (!isPrivate) {
+        pageTabs.set(tab.page, tab)
+        pageMoved(profile, tab.page, win)
+      }
+      host.addView(tab.view)
     }
 
     // Permission prompts, on the tab whose page asks (see askPermission in
@@ -1023,41 +1085,136 @@ function createWindows({
       if (!isPrivate) sessionChanged()
     }
 
-    // Dragging a tab over the pages splits them. While a tab is dragged from
-    // the strip, a transparent view (src/drop.html) lies over everything
-    // under the toolbar's rows to take the drag, as the pages would. It asks
-    // where the tab would go as it moves (dropPreview), and drops it there
-    // (dropTabAt). `draggedTab` is the tab, kept after the drag ends, as the
-    // drop and the end come from different pages in no set order. `dropView`
-    // is made on the first drag (declared with the layout, which places it).
-    let draggedTab = null
-    function dragTab(id) {
-      if (id !== null) {
-        if (!find(id) || active()?.fullScreen === 'on') return
-        draggedTab = id
-        if (!dropView) {
-          dropView = overlay('drop')
-          dropView.webContents.loadFile(path.join(__dirname, 'drop.html'))
-        }
-        dropView.setBounds(below)
-        // Re-adding moves it over the pages.
-        win.contentView.addChildView(dropView)
-        dropView.setVisible(true)
-      } else if (dropView?.getVisible()) {
-        dropView.setVisible(false)
-        dropView.webContents.send('drop-clear')
+    // Dragging a tab. Over the pages of its window, it splits them; over
+    // another window of its session, it goes there, as a tab or into a split;
+    // and dropped outside its window where nothing takes it, it gets a window
+    // of its own. An agent's tab stays in its window while the agent works.
+    // While a tab is dragged, a transparent view (src/drop.html) lies over
+    // everything under the toolbar's rows of each window that can take it, to
+    // take the drag, as the pages would. It asks where the tab would go as it
+    // moves (dropPreview), and drops it there (dropTabAt). The drop and the
+    // end come from different pages in no set order, so `tabDrag` outlives the
+    // drag by DROP_WAIT. `dropView` is made on the first drag (declared with
+    // the layout, which places it).
+    function startTabDrag(id) {
+      const tab = find(id)
+      if (!tab || active()?.fullScreen === 'on') return
+      tabDrag = { from: controls, tab, over: false, drop: null }
+      for (const each of openWindows) each.tabDragStarted()
+    }
+
+    // The dragged tab, if it can go in this window, its own or another; else
+    // null. It may have closed since, or its window.
+    function draggedTab() {
+      if (!tabDrag || win.isDestroyed()) return null
+      const { from, tab } = tabDrag
+      if (from === controls) return find(tab.id) ?? null
+      const may = openWindows.has(from) && from.session === ses && from.mayGive(tab)
+      return may && !hidden && active()?.fullScreen !== 'on' ? tab : null
+    }
+    // Whether `tab` can move to another window.
+    const mayGive = (tab) => tabs.includes(tab) && !tab.agent && !tab.closedByUser && (Boolean(tab.asleep) || !tab.page.isDestroyed())
+
+    function tabDragStarted() {
+      const tab = draggedTab()
+      if (tabDrag.from !== controls) sendGuest(tab && { pinned: Boolean(tab.pinned) })
+      if (!tab) return
+      if (!dropView) {
+        dropView = overlay('drop')
+        dropView.webContents.loadFile(path.join(__dirname, 'drop.html'))
       }
+      dropView.setBounds(below)
+      // Re-adding moves it over the pages.
+      win.contentView.addChildView(dropView)
+      dropView.setVisible(true)
+    }
+
+    // A tab of another window this one's toolbar can take, or null for none.
+    function sendGuest(guest) {
+      if (!win.isDestroyed()) win.webContents.send('guest-tab', guest)
+    }
+
+    function hideDropView() {
+      if (win.isDestroyed() || !dropView?.getVisible()) return
+      dropView.setVisible(false)
+      dropView.webContents.send('drop-clear')
+    }
+
+    // The drag of this window's tab is over, at `point` on the screen if
+    // nothing took the tab, else null. Answers whether the tab left the window.
+    function endTabDrag(point) {
+      if (tabDrag?.from !== controls || tabDrag.over) return false
+      tabDrag.over = true
+      for (const each of openWindows) each.hideDropView()
+      const ended = tabDrag
+      const { tab, drop } = ended
+      // Then nothing dropped later, which a page can make look like a tab,
+      // moves this one.
+      setTimeout(() => {
+        if (tabDrag !== ended) return
+        tabDrag = null
+        for (const each of openWindows) each.sendGuest(null)
+      }, DROP_WAIT)
+      if (drop) drop()
+      else if (point) tearOff(tab, point)
+      return !tabs.includes(tab)
+    }
+
+    // Opens a window for `tab` where its drag `ended`, as Chromium says it, or, for the window's only tab, moves
+    // the window there. Not inside the window, where it was let go over
+    // something that takes no tab.
+    function tearOff(tab, ended) {
+      const { x, y, width, height } = win.getBounds()
+      const point = dragEnd(ended, screen.getDisplayMatching({ x, y, width, height }).bounds, screen.getPrimaryDisplay().bounds)
+      if (!mayGive(tab) || (point.x >= x && point.x < x + width && point.y >= y && point.y < y + height)) return
+      const place = windowAt(point, win.getNormalBounds(), screen.getDisplayNearestPoint({ x: Math.round(point.x), y: Math.round(point.y) }).workArea)
+      if (tabs.length === 1 && !win.isFullScreen()) return win.setBounds(place)
+      createWindow({ profile, isPrivate, bounds: place, moved: { from: controls, tab } })
+    }
+
+    // Moves the dragged tab of another window here, and shows it. `place`
+    // answers where: { beforeId, next }, `next` being the split it makes, if
+    // any. Once the drag is over, as macOS still holds the window it started
+    // in until then, and taking its only tab closes that.
+    function takeDragged(place) {
+      const move = () => {
+        const tab = draggedTab()
+        if (!tab) return
+        const { beforeId, next } = place()
+        const settle = tabDrag.from.giveTab(tab)
+        takeTab(tab, beforeId)
+        if (next) {
+          split = next
+          for (const id of splitIds(split)) claim(id)
+        }
+        closePopup(false)
+        activate(tab.id)
+        settle()
+        win.focus()
+      }
+      if (!draggedTab()) return
+      if (tabDrag.over) move()
+      else tabDrag.drop = move
+    }
+
+    // Dropped on the toolbar, before tab `beforeId` or last (null).
+    function takeGuestTab(beforeId) {
+      if (tabDrag?.from !== controls) takeDragged(() => ({ beforeId }))
     }
 
     // Where the dragged tab would land at `point` in the drop view: the split
-    // that would make, and the tab's place in it, or null.
+    // that would make (`next`) and the tab's place in it, or null. One from
+    // another window can also just join this one's tabs, with no split: in the
+    // middle of a page shown alone, or where the split is full.
     function dropAt(point) {
-      const tab = find(draggedTab)
+      const tab = draggedTab()
       if (!tab || !active() || !Number.isFinite(point?.x) || !Number.isFinite(point?.y)) return null
+      const guest = tabDrag.from !== controls
       const shown = paneTabs() ? splitLayout(split, area, SPLIT_GAP, SPLIT_MIN).panes : [{ id: activeId, ...area }]
-      const drop = splitDrop(shown, { x: point.x + below.x, y: point.y + below.y }, Boolean(paneTabs()))
+      const drop = splitDrop(shown, { x: point.x + below.x, y: point.y + below.y }, guest || Boolean(paneTabs()))
       const next = drop && splitDropped(paneTabs() ? split : null, activeId, tab.id, drop)
-      return next && { next, rect: splitLayout(next, area, SPLIT_GAP, SPLIT_MIN).panes.find((pane) => pane.id === tab.id) }
+      if (!next) return guest ? { next: null, rect: area } : null
+      return { next, rect: splitLayout(next, area, SPLIT_GAP, SPLIT_MIN).panes.find((pane) => pane.id === tab.id) }
     }
 
     // The rect, in the drop view, the tab would fill, or null.
@@ -1071,11 +1228,16 @@ function createWindows({
     // Null, with no point, puts the drop view away.
     function dropTabAt(point) {
       const found = dropAt(point)
-      dragTab(null)
+      hideDropView()
       if (!found) return
+      const { tab, from } = tabDrag
+      if (from !== controls) {
+        // Next to the active tab, looked at again as the drag ends.
+        return takeDragged(() => ({ beforeId: tabs[tabs.indexOf(active()) + 1]?.id ?? null, next: dropAt(point)?.next }))
+      }
       split = found.next
       for (const id of splitIds(split)) claim(id)
-      selectTab(draggedTab)
+      selectTab(tab.id)
     }
 
     // The sidebar's edge can move only while the sidebar shows, and in a
@@ -1446,6 +1608,7 @@ function createWindows({
       key,
       profile,
       isPrivate,
+      privacy,
       session: ses,
       pages,
       newTab: (atEnd) => newTab(undefined, atEnd),
@@ -1741,7 +1904,14 @@ function createWindows({
       toggleSplit,
       removeFromSplit: () => removeFromSplit(activeId),
       resizeSplit,
-      dragTab,
+      startTabDrag,
+      tabDragStarted,
+      endTabDrag,
+      hideDropView,
+      sendGuest,
+      mayGive,
+      giveTab,
+      takeGuestTab,
       dropPreview,
       dropTabAt,
       resizeSidebar,
@@ -1884,8 +2054,12 @@ function createWindows({
       sidePanel?.view.webContents.close()
       chatPanel.closeWindow()
       if (isPrivate) {
-        dropDownloads(ses)
-        forgetSession(ses, open)
+        privacy.pages.push(...open)
+        // Another window may have been opened from its tabs.
+        if (!sameSession().length) {
+          dropDownloads(ses)
+          forgetSession(ses, privacy.pages)
+        }
       }
     })
 
@@ -1898,6 +2072,11 @@ function createWindows({
       const kept = cleanSplit(restoredSplit, tabs.length)
       if (kept) split = mapPanes(kept, (index) => tabs[index].id)
       activate(tabs[Math.min(activeIndex, tabs.length - 1)].id)
+    } else if (moved) {
+      const settle = moved.from.giveTab(moved.tab)
+      takeTab(moved.tab)
+      activate(moved.tab.id)
+      settle()
     } else if (url) addTab({ url, agent, focus: !inactive })
     else newTab()
     scheduleWake()

@@ -62,8 +62,15 @@ contextBridge.exposeInMainWorld('lit', {
   // Drags a split view divider to `at` across the window (x for a 'row'
   // group's, y for a 'column''s), or makes its group even (null).
   resizeSplit: (path, index, at) => ipcRenderer.send('split-resize', path, index, at),
-  // A tab dragged from the strip, or null once the drag is over.
+  // A tab dragged from the strip, and that drag being over: dropped where
+  // nothing took it, at `point` ({ x, y } on the screen), or taken (null).
+  // Answers whether the tab left the window.
   dragTab: (id) => ipcRenderer.send('tab-drag', id),
+  endTabDrag: (point) => ipcRenderer.invoke('tab-drag-end', point),
+  // A tab dragged from another window that this one can take, { pinned }, or
+  // null for one it can't; and taking it, before tab `beforeId` or last (null).
+  onGuestTab: (callback) => on('guest-tab', callback),
+  takeGuestTab: (beforeId) => ipcRenderer.send('take-guest-tab', beforeId),
   // The drop view (src/drop.html): the rect the dragged tab would fill at
   // { x, y }, or null; dropping it there; and the drag being over.
   dropPreview: (point) => ipcRenderer.invoke('drop-preview', point),

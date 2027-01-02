@@ -85,6 +85,27 @@ const onScreen = (bounds, areas) => areas.some((area) =>
   bounds.x < area.x + area.width && bounds.x + bounds.width > area.x &&
   bounds.y < area.y + area.height && bounds.y + bounds.height > area.y)
 
+// Where on the screen a drag ended, for `point` ({ x, y }) as Chromium's
+// dragend has it on a Mac: its height counted from the bottom of the primary
+// display, but taken from the top with the height of the display the dragged
+// window is on (see endedAtPoint in Chromium's web_contents_view_cocoa.mm).
+const dragEnd = ({ x, y }, source, primary) => ({ x, y: y + primary.height - source.height })
+
+// Where a window for a tab dropped at `point` ({ x, y }) goes, on a display's
+// work `area`: as big as the window it came from (`size`), as far as that
+// fits, the pointer on its tab strip, and none of it off the display.
+function windowAt(point, size, area) {
+  const width = Math.min(size.width, area.width)
+  const height = Math.min(size.height, area.height)
+  const within = (value, low, high) => Math.round(Math.min(Math.max(value, low), high))
+  return {
+    x: within(point.x - 120, area.x, area.x + area.width - width),
+    y: within(point.y - 19, area.y, area.y + area.height - height),
+    width,
+    height,
+  }
+}
+
 // Where a window's tabs show, from the Tabs settings: across the top
 // ('top'), in the sidebar down its left ('side'), or nowhere ('none'), while
 // vertical tabs have their sidebar hidden.
@@ -383,4 +404,4 @@ const sleepy = (tab, now, minutes) => minutes > 0 && !tab.shown && !tab.asleep &
   !tab.loading && !tab.error && !tab.audible && !tab.fullScreen && !tab.asking && !tab.edited && !tab.inUse && !tab.keepAwake &&
   now - tab.seen >= minutes * 60_000
 
-module.exports = { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitBeside, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit, sleepy }
+module.exports = { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, dragEnd, windowAt, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, mapPanes, splitWithout, splitBeside, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit, sleepy }

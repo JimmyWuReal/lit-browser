@@ -9,7 +9,8 @@
 //
 // A tab reaches its window only through `host`, so it needs nothing from
 // Electron itself, and test/tab.test.js runs it with stand-ins for both.
-// The window makes one per tab, and gives each the same host:
+// The window makes one per tab, and gives each the same host; a tab dragged
+// to another window gets that one's (see takeTab in src/window.js):
 //
 //   What it browses as: `profile`, `isPrivate`, `permissionStore` (the site
 //   choices it asks and answers from) and `mediaPages` (pages given a
@@ -174,15 +175,15 @@ class Tab {
 
   // Gives the tab a page of its own, in a view under the window's popups:
   // when it opens, and again each time it wakes. Its events act on the
-  // tab while this page is the tab's.
+  // tab while this page is the tab's, and on the window the tab is in by
+  // then (`this.host`), as it can move to another.
   attach(webContents) {
-    const { host } = this
     // A page a tab opened is already in its session.
     // Private pages get no DevTools, which saves its state (breakpoints and
     // the like) to the profile on disk, whatever the session. A page opened
     // by another needs PAGE_PREFERENCES both here and in its opener's
     // setWindowOpenHandler, or its frames miss them.
-    const view = host.newView(webContents, this)
+    const view = this.host.newView(webContents, this)
     // `page` keeps the WebContents itself: once it is destroyed (a popup
     // calling window.close(), or the tab going to sleep), Electron clears
     // `view.webContents`.
@@ -190,14 +191,14 @@ class Tab {
     this.view = view
     this.page = page
     // A page opened by another ignores the devTools preference.
-    if (host.isPrivate) page.on('devtools-opened', () => page.closeDevTools())
+    if (this.host.isPrivate) page.on('devtools-opened', () => page.closeDevTools())
     // Lit sets each page's zoom itself (setZoom). Chromium's own sharing,
     // by URL, would also zoom Lit's toolbar when a tab shows its file.
     page.setZoomMode('isolated')
-    host.addView(view)
+    this.host.addView(view)
 
     page.on('did-start-loading', () => { this.loading = true; this.started = true; this.refresh() })
-    page.on('did-stop-loading', () => { this.loading = false; this.leaving = false; this.settle(); this.dropSignIns(true); host.sync(); this.checkResponse(); this.checkLogin() })
+    page.on('did-stop-loading', () => { this.loading = false; this.leaving = false; this.settle(); this.dropSignIns(true); this.host.sync(); this.checkResponse(); this.checkLogin() })
     // The address being opened, before it commits: a tab duplicated or
     // closed before its first page commits gets it.
     // Whether the page started it (a link, a script) or Lit did (the
@@ -235,14 +236,14 @@ class Tab {
         if (this.agent && this.agent.inputPage !== page) this.claimed = true
       }
       // In split view, clicking another page makes it the active one.
-      if (['mouseDown', 'touchStart'].includes(input.type)) host.pagePressed(this)
-      if (['mouseUp', 'touchEnd', 'touchCancel'].includes(input.type)) host.pageReleased(this)
+      if (['mouseDown', 'touchStart'].includes(input.type)) this.host.pagePressed(this)
+      if (['mouseUp', 'touchEnd', 'touchCancel'].includes(input.type)) this.host.pageReleased(this)
       // Back skips pages that added themselves with no click or key press on
       // them, so one can be what makes it possible, with no other event.
       // Chromium counts it a moment later.
       const canGoBack = () => !page.isDestroyed() && page.navigationHistory.canGoBack()
       if (['mouseDown', 'rawKeyDown', 'keyDown', 'touchEnd'].includes(input.type) && !canGoBack()) {
-        setTimeout(() => { if (canGoBack()) host.sync() }, 200)
+        setTimeout(() => { if (canGoBack()) this.host.sync() }, 200)
       }
     })
     // Each new page opens at its site's zoom. A new page has no title yet; a restored one keeps its entry's title,
@@ -253,7 +254,7 @@ class Tab {
       this.favicon = null
       this.clearTranslation()
       this.pageId = nextPageId++
-      host.mediaPages.delete(page)
+      this.host.mediaPages.delete(page)
       // A new page has nothing typed into it (page-edited).
       this.edited = false
       this.find = findState.reset(this.find)
@@ -266,15 +267,15 @@ class Tab {
       this.pdf = false
       // Leaving the site ends its Stop on This Site Once.
       if (this.adsOnce && permissions.originOf(url) !== this.adsOnce) this.adsOnce = null
-      this.setZoom(host.zoomOf(url))
+      this.setZoom(this.host.zoomOf(url))
       // For checkResponse; a new object for each page.
       this.response = { status }
       this.committed(url, false)
       if (this.error) {
         this.error = null
-        if (host.isActive(this)) host.show(this, false)
+        if (this.host.isActive(this)) this.host.show(this, false)
       }
-      host.sync()
+      this.host.sync()
     })
     // A page that couldn't load, whose address and place in the back/forward
     // list are now the tab's. This event is only for those: a page that
@@ -303,30 +304,30 @@ class Tab {
         this.committed(url, true)
       }
       // A frame's moves are in the back/forward list too.
-      host.sync()
+      this.host.sync()
     })
     // A title goes to the tab's visit once it is recorded; until then the
     // visit takes the tab's latest title when it is.
     page.on('page-title-updated', (_event, title) => {
       this.title = title
       if (this.toRecord) this.toRecord.title = title
-      else if (this.visit && host.profile.settings.saveHistory) host.retitle(this.visit.url, title)
-      host.sync()
+      else if (this.visit && this.host.profile.settings.saveHistory) this.host.retitle(this.visit.url, title)
+      this.host.sync()
     })
     // A bookmark added by hand gets its icon the first time its page shows,
     // and a shortcut without one the first time its site does.
     // Not in a private window, so browsing there changes nothing saved.
     page.on('page-favicon-updated', (_event, favicons) => {
       this.favicon = favicons[0] || null
-      if (!host.isPrivate) host.addIcons(this.url, this.favicon)
-      host.sync()
+      if (!this.host.isPrivate) this.host.addIcons(this.url, this.favicon)
+      this.host.sync()
     })
     // A short silence (between songs) doesn't count as stopping, so the
     // tab's speaker doesn't come and go.
     page.on('audio-state-changed', ({ audible }) => {
       clearTimeout(this.silence)
-      if (audible) { this.audible = true; host.sync() }
-      else this.silence = setTimeout(() => { this.audible = false; host.sync() }, SILENCE_AFTER)
+      if (audible) { this.audible = true; this.host.sync() }
+      else this.silence = setTimeout(() => { this.audible = false; this.host.sync() }, SILENCE_AFTER)
     })
     page.on('did-stop-loading', () => { if (this.fullScreen === 'leaving') this.leaveFullScreen() })
     // The page asked to be full screen (a video's button), or stopped.
@@ -335,22 +336,22 @@ class Tab {
     // with a question in the toolbar, or an agent's, which would hide Stop.
     page.on('enter-html-full-screen', () => {
       this.fullScreen = 'on'
-      host.pageEnteredFullScreen(this)
-      host.sync()
-      if (!host.isActive(this) || this.prompts.length || this.signIns.length || this.agent) this.leaveFullScreen()
+      this.host.pageEnteredFullScreen(this)
+      this.host.sync()
+      if (!this.host.isActive(this) || this.prompts.length || this.signIns.length || this.agent) this.leaveFullScreen()
     })
     page.on('leave-html-full-screen', () => {
       this.fullScreen = null
-      host.pageLeftFullScreen(this)
-      host.sync()
+      this.host.pageLeftFullScreen(this)
+      this.host.sync()
     })
     // Keys for the list under a login field, while it shows; any other goes
     // to the page. Here, so the page never answers them itself. Escape that
     // didn't close the list closes the page's find field too, as in Safari
     // and Firefox; the page still gets it, and an input method keeps its own.
     page.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown' || input.isComposing || !host.isActive(this)) return
-      if (host.fillListKey(input.key)) event.preventDefault()
+      if (input.type !== 'keyDown' || input.isComposing || !this.host.isActive(this)) return
+      if (this.host.fillListKey(input.key)) event.preventDefault()
       else if (input.key === 'Escape' && this.find) this.closeFind()
     })
     // A new page (or a reload) gets the open search run again once its
@@ -367,7 +368,7 @@ class Tab {
       const isPdf = (await page.executeJavaScriptInIsolatedWorld(CHECK_WORLD, [{ code: pdf.IS_PDF }]).catch(() => false)) === true
       if (this.pageId !== pageId || this.pdf === isPdf) return
       this.pdf = isPdf
-      host.sync()
+      this.host.sync()
     }
     page.on('dom-ready', checkPdf)
     page.on('did-stop-loading', checkPdf)
@@ -375,11 +376,11 @@ class Tab {
       const next = findState.result(this.find, result)
       if (next === this.find) return
       this.find = next
-      host.sync()
+      this.host.sync()
       // A step asked for while the search was starting goes now.
       if (next.matches !== null && next.queued !== null) {
         this.find = { ...next, queued: null }
-        if (host.isActive(this)) this.findAgain(next.queued)
+        if (this.host.isActive(this)) this.findAgain(next.queued)
       }
     })
     // A page's process can also end in good order, which is no crash, nor is
@@ -394,7 +395,7 @@ class Tab {
       if (this.page !== page) return
       this.clearTranslation()
       if (this.sleeping && !this.closedByUser) this.fellAsleep()
-      else host.removeTab(this)
+      else this.host.removeTab(this)
     })
     // Electron cancels an unload a page objects to without asking; ask the
     // way other browsers do, both for closing the tab and for leaving the page.
@@ -413,12 +414,12 @@ class Tab {
         this.keepAwake = true
         return
       }
-      if (host.confirmLeave()) event.preventDefault()
+      if (this.host.confirmLeave()) event.preventDefault()
       // Staying cancels a close in progress, so a later close the page
       // makes itself is not taken for one made here.
       else {
         // A quit waits for every page, so staying cancels it too.
-        host.cancelQuit()
+        this.host.cancelQuit()
         delete this.closedByUser
         delete this.closeFocus
         delete this.snooze
@@ -440,13 +441,13 @@ class Tab {
       overrideBrowserWindowOptions: { webPreferences: PAGE_PREFERENCES },
       createWindow: (options) => {
         const toApp = permissions.opensApp(url)
-        const tab = host.addTab({
+        const tab = this.host.addTab({
           webContents: options.webContents,
           // One an agent works in behind the person's own stays there.
-          background: toApp || (this.agent?.background && !host.isActive(this)) || (disposition === 'background-tab' && !host.profile.settings.switchToNewTabs),
+          background: toApp || (this.agent?.background && !this.host.isActive(this)) || (disposition === 'background-tab' && !this.host.profile.settings.switchToNewTabs),
           note: !toApp && !this.agent?.background,
           focus: !this.agent,
-          index: host.indexOf(this) + 1,
+          index: this.host.indexOf(this) + 1,
           agent: this.agent,
         })
         // Perhaps opened by the person, in an agent's tab they use.
@@ -457,7 +458,7 @@ class Tab {
       },
     }))
 
-    page.on('context-menu', (_event, params) => host.contextMenu(page, params))
+    page.on('context-menu', (_event, params) => this.host.contextMenu(page, params))
     return page
   }
 
@@ -900,7 +901,7 @@ class Tab {
     if (!(await this.enterPictureInPicture({ auto: true }))) return
     this.autoPip = true
     // Shown again while it went in.
-    if (host.inSight(this)) this.cameIntoSight()
+    if (this.host.inSight(this)) this.cameIntoSight()
   }
 
   cameIntoSight() {

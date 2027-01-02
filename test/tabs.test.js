@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, splitWithout, splitBeside, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit, sleepy } = require('../src/tabs')
+const { afterClose, step, byNumber, moved, nudged, remember, keepNewest, reopenIndex, onScreen, dragEnd, windowAt, tabsPlace, sidebarToggle, SIDEBAR, sidebarWidth, sidebarNudged, sidebarShowing, SPLIT_MOST, splitIds, splitWithout, splitBeside, splitSwap, splitLayout, splitResize, splitDrop, splitDropped, splitWith, splitFull, cleanSplit, sleepy } = require('../src/tabs')
 
 test('closing a background tab keeps the active one', () => {
   assert.equal(afterClose([1, 2, 3], 1, 3), 1)
@@ -372,4 +372,23 @@ test('trimming a closed window counts only the pins that remain', () => {
   assert.equal(trim(0).pinnedCount, 2)
   assert.equal(trim(3).pinnedCount, 1)
   assert.equal(trim(4).pinnedCount, 0)
+})
+
+test('a drag ends where the pointer was, on displays of any height', () => {
+  const primary = { x: 0, y: 0, width: 1600, height: 1000 }
+  assert.deepEqual(dragEnd({ x: 300, y: 200 }, primary, primary), { x: 300, y: 200 })
+  // 800 up from the primary's bottom is 200 down it, but Chromium says 640
+  // from a display 1440 high.
+  assert.deepEqual(dragEnd({ x: 300, y: 640 }, { x: 1600, y: 0, width: 2560, height: 1440 }, primary), { x: 300, y: 200 })
+})
+
+test('a tab dropped outside its window gets one there, its strip under the pointer, all on the display', () => {
+  const area = { x: 0, y: 25, width: 1600, height: 975 }
+  const size = { width: 800, height: 600 }
+  assert.deepEqual(windowAt({ x: 500, y: 200 }, size, area), { x: 380, y: 181, ...size })
+  // Near the display's edges it stays inside.
+  assert.deepEqual(windowAt({ x: 10, y: 10 }, size, area), { x: 0, y: 25, ...size })
+  assert.deepEqual(windowAt({ x: 1590, y: 990 }, size, area), { x: 800, y: 400, ...size })
+  // On another, smaller display, no bigger than it.
+  assert.deepEqual(windowAt({ x: -300, y: 300 }, { width: 1500, height: 900 }, { x: -1000, y: 0, width: 1000, height: 700 }), { x: -1000, y: 0, width: 1000, height: 700 })
 })
