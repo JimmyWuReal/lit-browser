@@ -1422,6 +1422,13 @@ test('a tab dragged onto another window goes there: into its strip, its tabs, or
     assert.deepEqual(await titles(other), ['Beta', 'Delta'])
     assert.deepEqual(await titles(win), ['Alpha', 'Gamma'])
     assert.equal(await page.executeJavaScript('window.kept'), 1)
+    // Done with, that drag moves nothing more: not for a drop that only looks
+    // like a tab's, as a page's drag can.
+    await waitFor(() => inToolbar(other, 'guestTab === null'), 'the drag to be forgotten')
+    await lit(other, 'takeGuestTab', null)
+    await dropOnStrip(win, gamma.id)
+    await sleep(200)
+    assert.deepEqual(await titles(other), ['Beta', 'Delta'])
     // Near the page's right edge, it splits Beta. The drop can come last.
     await startDrag(win, gamma.id)
     let view = await dropViewOf(other)

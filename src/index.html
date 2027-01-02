@@ -1375,7 +1375,7 @@
         <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2.5 2.9 6.1 6.6.9-4.8 4.6 1.2 6.6-5.9-3.2-5.9 3.2 1.2-6.6L2.5 9.5l6.6-.9z"></path></svg>
       </button>
-      <p class="private-note">Private window. Lit forgets its pages, cookies and site data when you close it.</p>
+      <p class="private-note">Private window. Lit forgets its pages, cookies and site data once you close it and any windows dragged out of it.</p>
     </form>
     <div class="tiles" id="tiles" role="group" aria-label="Shortcuts"></div>
     <div class="find" id="find" role="search" aria-label="Find in page">
@@ -2642,8 +2642,8 @@
     const TAB_DRAG = 'application/x-lit-tab'
     let draggedTab = null
     // A tab of another window being dragged, { pinned }, if this one can take
-    // it. It stays after that drag, until the next, so `isGuest` also looks at
-    // what is dragged.
+    // it. It stays a moment after that drag, for a late drop, so `isGuest` also
+    // looks at what is dragged.
     let guestTab = null
     window.lit.onGuestTab((guest) => { guestTab = guest; markTabDrop(undefined) })
     const isGuest = (event) => draggedTab === null && guestTab !== null && event.dataTransfer.types.includes(TAB_DRAG)

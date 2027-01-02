@@ -99,6 +99,8 @@ const easeOut = (t) => 1 - (1 - t) ** 5
 // be while the window has room; pages stay usable shorter than narrower.
 const SPLIT_GAP = 8
 const SPLIT_MIN = { row: 240, column: 120 }
+// How long (ms) after a dragged tab's drag ends its drop may still come.
+const DROP_WAIT = 1000
 // How wide an extension's side panel is, at most half the pages' width.
 const SIDE_PANEL_WIDTH = 360
 
@@ -1092,7 +1094,7 @@ function createWindows({
     // take the drag, as the pages would. It asks where the tab would go as it
     // moves (dropPreview), and drops it there (dropTabAt). The drop and the
     // end come from different pages in no set order, so `tabDrag` outlives the
-    // drag. `dropView` is made on the first drag (declared with the layout,
+    // drag by DROP_WAIT. `dropView` is made on the first drag (declared with the layout,
     // which places it).
     function startTabDrag(id) {
       const tab = find(id)
@@ -1115,7 +1117,7 @@ function createWindows({
 
     function tabDragStarted() {
       const tab = draggedTab()
-      if (tabDrag.from !== controls) win.webContents.send('guest-tab', tab && { pinned: Boolean(tab.pinned) })
+      if (tabDrag.from !== controls) sendGuest(tab && { pinned: Boolean(tab.pinned) })
       if (!tab) return
       if (!dropView) {
         dropView = overlay('drop')
@@ -1125,6 +1127,11 @@ function createWindows({
       // Re-adding moves it over the pages.
       win.contentView.addChildView(dropView)
       dropView.setVisible(true)
+    }
+
+    // A tab of another window this one's toolbar can take, or null for none.
+    function sendGuest(guest) {
+      if (!win.isDestroyed()) win.webContents.send('guest-tab', guest)
     }
 
     function hideDropView() {
@@ -1139,7 +1146,15 @@ function createWindows({
       if (tabDrag?.from !== controls || tabDrag.over) return false
       tabDrag.over = true
       for (const each of openWindows) each.hideDropView()
-      const { tab, drop } = tabDrag
+      const ended = tabDrag
+      const { tab, drop } = ended
+      // Then nothing dropped later, which a page can make look like a tab,
+      // moves this one.
+      setTimeout(() => {
+        if (tabDrag !== ended) return
+        tabDrag = null
+        for (const each of openWindows) each.sendGuest(null)
+      }, DROP_WAIT)
       if (drop) drop()
       else if (point) tearOff(tab, point)
       return !tabs.includes(tab)
@@ -1892,6 +1907,7 @@ function createWindows({
       tabDragStarted,
       endTabDrag,
       hideDropView,
+      sendGuest,
       mayGive,
       giveTab,
       takeGuestTab,
